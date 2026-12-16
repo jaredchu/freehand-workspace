@@ -33,9 +33,11 @@ private final class ProjectBox {
     }
 
     @discardableResult
-    func session(_ id: String, cwd: String) throws -> LocalSession {
+    func session(_ id: String, cwd: String, interactive: Bool? = nil) throws -> LocalSession {
         try FileManager.default.createDirectory(atPath: home.sessionDirectory(id), withIntermediateDirectories: true)
-        try JSONSerialization.data(withJSONObject: ["id": id, "cwd": cwd, "title": "Synthetic \(id.suffix(6))"])
+        var fields: [String: Any] = ["id": id, "cwd": cwd, "title": "Synthetic \(id.suffix(6))"]
+        if let interactive { fields["interactive"] = interactive }
+        try JSONSerialization.data(withJSONObject: fields)
             .write(to: URL(fileURLWithPath: home.sessionDirectory(id) + "/session.json"))
         return try SessionDiscovery.load(home: home, id: id)
     }
@@ -488,6 +490,11 @@ final class NewSessionTests: XCTestCase {
     /// unrelated folder B; then the list is refreshed. B must not show A's tab or reservation, B's sessions stay
     /// resumable, and B's New Session… starts a new launch confirmation, exactly as the controller decides. Sessions
     /// recorded at A's launch path, and the renamed folder itself, stay reserved.
+    ///
+    /// Round 2, F3: the tab has also found the session it created in A. After the move that session is grouped under B,
+    /// but launch-folder membership applies to it as to the tab: under B its row shows no terminal status, does not open
+    /// the tab, does not replace a placeholder and is not followed as the shown tab's match; in the renamed folder the tab
+    /// keeps its placeholder and its own row lookup.
     @MainActor func testRenamedAndRetargetedLaunchFolderDoesNotMoveTheNewSession() async throws {
         let box = try ProjectBox(script: interactiveCLI)
         defer { box.remove() }
@@ -505,13 +512,32 @@ final class NewSessionTests: XCTestCase {
             return try ResumeLauncher.prepare(session: session, home: home, executable: executable)
         }
         controller.environment = { ["PATH": "/usr/bin:/bin", "OUT_DIR": box.root.path] }
+        controller.sessionSyncInterval = 0.02
         let store = SessionStore(environment: ["FREEHAND_HOME": box.home.path], userHome: "/nonexistent",
                                  storage: MemoryPinStorage())
         await store.pin(box.project).value
-        controller.startNew(.init(folder: box.project, name: "Client's Project", home: box.home), try box.newPlan(box.project))
+        controller.startNew(.init(folder: box.project, name: "Client's Project", home: box.home), try box.newPlan(box.project),
+                            known: [])
         await waitFor("new child") { box.contents("new.started").hasPrefix("started") }
         let fresh = try XCTUnwrap(controller.entry("new-1"))
         XCTAssertTrue(fresh.isNewSession(in: store.info(box.project)), "listed under its pinned folder")
+
+        // The session the tab created in A, found while it runs: in A it is the tab's row.
+        let created = try box.session(ids[2], cwd: box.project, interactive: true)
+        await waitFor("found") { controller.entry("new-1")?.discovered?.id == created.id }
+        store.refresh()
+        await waitFor("refresh") { store.phase == .ready }
+        func newTabs(in info: FolderInfo) -> [EmbeddedTerminal] {
+            NewSessionRows.tabs(controller.terminals, in: info, isHidden: { store.hides($0) })
+        }
+        let infoA = store.info(box.project)
+        let projectA = try XCTUnwrap(store.projects(matching: "").first { $0.folder == box.project })
+        let rowsA = NewSessionRows.split(tabs: newTabs(in: infoA), sessions: projectA.sessions, listing: store.listing)
+        XCTAssertEqual(rowsA.top.map { $0.session?.id }, [created.id], "promoted over the placeholder in A")
+        XCTAssertEqual(controller.tab(forSession: created.id, in: infoA)?.id, "new-1")
+        let foundTab = try XCTUnwrap(controller.entry("new-1"))
+        XCTAssertEqual(NewSessionSelection.shown(foundTab, in: store.listing),
+                       NewSessionSelection.Shown(tab: "new-1", found: created.ref))
 
         let renamed = box.project + " (renamed)"
         try fm.moveItem(atPath: box.project, toPath: renamed)
@@ -524,9 +550,28 @@ final class NewSessionTests: XCTestCase {
         // The old path now groups with B in the catalog, but the tab and its reservation do not follow it there.
         XCTAssertEqual(store.folder(box.project), box.other)
         let projectB = try XCTUnwrap(store.projects(matching: "").first { $0.folder == box.other })
-        XCTAssertEqual(Set(projectB.sessions.map(\.id)), [inOther.id, atLaunchPath.id])
+        XCTAssertEqual(Set(projectB.sessions.map(\.id)), [inOther.id, atLaunchPath.id, created.id])
         let infoB = store.info(projectB.folder)
         XCTAssertFalse(fresh.isNewSession(in: infoB), "no New session row under the unrelated folder")
+
+        // Nor does its found session's row: under B it is a plain saved row (no status, opens its history, not the tab),
+        // it is not promoted, and the shown tab's match is not followed into B.
+        let tab = try XCTUnwrap(controller.entry("new-1"))
+        XCTAssertEqual(tab.discovered?.id, created.id, "still the tab's found session")
+        XCTAssertNil(controller.tab(forSession: created.id, in: infoB))
+        XCTAssertNil(controller.tab(forSession: created.id, in: store.projectInfo(created.cwd)), "as a selection looks it up")
+        let listing = store.listing
+        XCTAssertFalse(listing.lists(created.id, under: tab))
+        let rowsB = NewSessionRows.split(tabs: newTabs(in: infoB), sessions: projectB.sessions, listing: listing)
+        XCTAssertTrue(rowsB.top.isEmpty)
+        XCTAssertEqual(Set(rowsB.rest.map(\.id)), [inOther.id, atLaunchPath.id, created.id])
+        XCTAssertEqual(NewSessionSelection.shown(tab, in: listing), NewSessionSelection.Shown(tab: "new-1"))
+        // In the renamed launch folder (same device and inode) the tab keeps its placeholder and its row lookup.
+        let infoRenamed = FolderInfo.capture(renamed)
+        let rowsRenamed = NewSessionRows.split(tabs: newTabs(in: infoRenamed), sessions: [], listing: listing)
+        XCTAssertEqual(rowsRenamed.top.map(\.tab.id), ["new-1"])
+        XCTAssertNil(rowsRenamed.top.first?.session, "a placeholder, since B's row is not this tab's")
+        XCTAssertEqual(controller.tab(forSession: created.id, in: infoRenamed)?.id, "new-1")
         XCTAssertNil(controller.reservation(matching: infoB), "B's header offers New Session…, not Show New Session")
         XCTAssertNil(controller.reservation(matching: store.info(inOther.cwd)), "Resume Here stays available in B")
         XCTAssertTrue(controller.reservation(matching: store.info(atLaunchPath.cwd))?.id == "new-1",
