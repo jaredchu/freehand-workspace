@@ -9,19 +9,23 @@ desktop workspace.
 
 ## Next session
 
-Start with the [first-release checklist](first-release.md) and [user guide](guide.md).
-The December 16 development checkpoint `b336a31` includes the app icon,
-selection arrow, links, turn status and live session sync. The local installation
-predates the subsequent sync repairs. See the [release checks](first-release.md#session-sync-review)
-for the remaining release work. Independent sync review passed with all 12
-findings addressed. The owner approved the MIT license. Confirm the version,
-distribution format and publication approval before tagging.
+[v0.1.0](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.1.0)
+is the first public source-only prerelease, tagged at `bcddc7d`. Start with the
+[release record](first-release.md) and [user guide](guide.md). The earlier
+`b336a31` checkpoint included the icon, selection arrow, links, turn status
+and live sync; the tag also includes the sync repairs and approved MIT license.
+
+**Next:** check the `NSTableView` reentrancy warning on an interactive rapid
+relaunch. It appeared in isolated tests both before and after the sync repairs.
+Use a disposable project and synthetic sessions. Start a new session, exit it,
+then immediately start another in the same folder. Check whether the warning
+recurs and whether the sidebar shows the correct session only once.
 
 - Run `swift test` using the [build instructions](../README.md#run). After the
   search repair, 124 tests passed (86 Workspace, 38 Core), along with 18
-native scenarios using isolated fixtures. A SwiftUI
-  check verified that searches for a saved ID or title exclude unrelated live
-  rows during a metadata rewrite. The hidden parent alias check also covered
+  native scenarios using isolated fixtures. A SwiftUI check verified that
+  searches for a saved ID or title exclude unrelated live rows during a
+  metadata rewrite. The hidden parent alias check also covered
   first discovery and failed reads. Earlier, 17 separate
   native [link checks](#links) passed after reproducing and fixing incorrect
   Markdown copies and failed Unicode opens. They used a private pasteboard and
@@ -33,6 +37,10 @@ native scenarios using isolated fixtures. A SwiftUI
   not local discovery or resume.
 
 ## Next decision
+
+Whether to ship a prebuilt app in a future release is still open.
+The [distribution checklist](first-release.md#before-publishing) covers signing,
+notarization and testing on a clean Mac. The source release did not ship a binary.
 
 On December 16 the owner dropped the planned comparison with Freehand's `/resume`
 and web UI to focus on new-session behavior. The earlier proposal to proceed only

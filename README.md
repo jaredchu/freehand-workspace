@@ -10,8 +10,10 @@ multiple Freehand terminals in tabs.
 *Mock data in the native app. The projects, conversations and terminal activity
 are fictional. The blue arrow marks the session on screen.*
 
-**Status:** Independent SwiftUI prototype. Build from source for now.
-[First-release checklist](docs/first-release.md) · [User guide](docs/guide.md) ·
+**Status:** Independent SwiftUI prototype. [v0.1.0](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.1.0)
+is a source-only prerelease. Build it on your Mac using the instructions below.
+
+[Release notes and checks](docs/first-release.md) · [User guide](docs/guide.md) ·
 [Report an issue](https://github.com/jaredchu/freehand-workspace/issues)
 
 ## Run

@@ -1,9 +1,15 @@
-# Freehand Workspace: first release preparation
+<a id="freehand-workspace-first-release-preparation"></a>
 
-**Draft, not published.** The December 16, 2026 checkpoint `b336a31` is a
-macOS source preview. The project uses the [MIT License](../LICENSE). No tag or downloadable app is published.
+# Freehand Workspace: first release
 
-## Draft release notes
+**Published December 16, 2026.** [v0.1.0 — macOS Source Preview](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.1.0)
+is an [MIT-licensed](../LICENSE) GitHub prerelease at `bcddc7d`. Its two
+attached assets are `Freehand-Workspace-0.1.0-source.zip` and `SHA256SUMS`.
+No prebuilt Mac app was published.
+
+<a id="draft-release-notes"></a>
+
+## Release summary
 
 Browse Freehand conversations by project, pin folders and page through long
 histories. Resume in an embedded terminal or Terminal.app. Track simultaneous
@@ -40,9 +46,12 @@ On December 16, isolated native checks reproduced and verified repairs for:
 The checkout passed 124 Swift tests and 18 native scenarios using isolated data.
 During rapid relaunch, AppKit logged an `NSTableView` reentrancy
 warning on both the original and repaired builds. Check this separately on a
-normal interactive launch. The installed app predates these changes.
+normal interactive launch.
 
 ## Before publishing
+
+The checked items below apply to the source preview. The remaining checks
+are follow-up work, not a claim that a binary was distributed.
 
 - [x] Verify both metadata recovery cases and rerun the regression suites.
 - [x] Verify hidden project aliases during discovery, metadata failure and recovery.
@@ -51,18 +60,19 @@ normal interactive launch. The installed app predates these changes.
 - [x] Adopt the [MIT License](../LICENSE) and link it from the [README](../README.md#license-and-credits).
 - [ ] Verify distribution rights for the source, icon and screenshot, and include
   the required third-party notices in the release.
-- [ ] Confirm the version and whether to ship source only or a Mac app. For a
-  binary, build from the intended revision, include notices, sign and notarize,
-  verify the downloaded app on a clean Mac and publish its SHA-256. The locally
-  signed prototype is not a distribution build.
-- [ ] Confirm the target commit includes the README and screenshot. Check the
-  public rendering, demo commands and support links from a fresh checkout.
-- [ ] Obtain approval before pushing, tagging or publishing release notes.
+- [x] Confirm v0.1.0 as a source-only prerelease. Obtain approval for the push,
+  tag, release notes and source attachments.
+- [x] Verify the README and screenshot, demo startup, issue tracker and public
+  source downloads.
+- [ ] Before distributing a Mac app, build from the intended revision, include
+  notices, sign with Developer ID, notarize, verify the downloaded app on a
+  clean Mac and publish its SHA-256. The locally signed prototype is not a
+  distribution build.
 
 ## GitHub discovery
 
 The repository name and [About description](https://github.com/jaredchu/freehand-workspace)
-already describe the app. Suggested GitHub topics: `freehand`, `freehand-cli`,
+describe the app. GitHub topics verified at publication: `freehand`, `freehand-cli`,
 `macos`, `swift`, `swiftui`, `swiftterm`, `session-manager`, `developer-tools`.
 These are repository settings, not README keywords. Keep only topics that match
 shipped behavior and avoid linking to a nonexistent download or product site.
@@ -79,7 +89,13 @@ and [repository checklist](https://navseo.com/templates/github-repository-readme
 
 ## Verification so far
 
-On December 16 a fresh local clone of `b336a31` on macOS 27.2.1 (Apple silicon,
+A clean local clone of `bcddc7d` passed 124 tests. The demo launched from the
+extracted source archive with an empty Freehand home. Both public attachments
+matched the local files byte for byte, and the downloaded ZIP passed the
+published checksum. GitHub rendered the README with the mock screenshot.
+These checks did not cover the minimum supported macOS version.
+
+Before release, a December 16 local clone of `b336a31` on macOS 27.2.1 (Apple silicon,
 Swift 6.4.4) passed 116 tests. `swift run freehand-workspace --demo` launched
 with an empty isolated Freehand home and left it empty. This was not a test of
 an unmodified public download or of the minimum supported macOS version.
