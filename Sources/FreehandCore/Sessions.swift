@@ -173,6 +173,21 @@ public enum SessionDiscovery {
         return result
     }
 
+    /// Valid session folder names only: one directory listing, nothing opened inside. Empty when the sessions folder (or
+    /// FREEHAND_HOME) does not exist yet; a symlinked sessions folder is refused, as for `discover`.
+    public static func sessionIDs(home: FreehandHome) throws -> Set<String> {
+        do {
+            close(try SafeFS.openPath(home.path, ["sessions"], directory: true).fd)
+        } catch WorkspaceError.missingFile(_) {
+            return []
+        }
+        do {
+            return Set(try FileManager.default.contentsOfDirectory(atPath: home.sessionsPath).filter(SessionID.isValid))
+        } catch {
+            throw WorkspaceError.unreadable(home.sessionsPath, error.localizedDescription)
+        }
+    }
+
     /// Reads one session's metadata, refusing symlinks and mismatched IDs.
     public static func load(home: FreehandHome, id: String) throws -> LocalSession {
         guard SessionID.isValid(id) else { throw WorkspaceError.invalidSessionID(id) }

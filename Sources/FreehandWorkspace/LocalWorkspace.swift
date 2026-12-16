@@ -162,6 +162,16 @@ final class SessionStore: ObservableObject {
         ProjectCatalog.isHidden(session, hiddenFolders: hiddenFolders, canonical: canonical)
     }
 
+    /// `isHidden`, also for a session no Refresh has captured yet (a new tab's found session): its `cwd` or absolute
+    /// `project` matching a hidden entry's lexical form hides it too.
+    func hides(_ session: LocalSession) -> Bool {
+        if isHidden(session) { return true }
+        let hidden = Set(webProjects.hidden.compactMap(FolderPath.normalized))
+        guard !hidden.isEmpty else { return false }
+        let paths = [session.cwd] + [session.project].compactMap { $0 }.filter { $0.hasPrefix("/") }
+        return paths.contains { FolderPath.normalized($0).map(hidden.contains) ?? false }
+    }
+
     /// Sessions not hidden by config.json: what the sidebar, the preview and the count show.
     var visibleSessions: [LocalSession] {
         let (hidden, canonical) = (hiddenFolders, canonical)
@@ -487,7 +497,7 @@ struct LocalHistory: View {
                                 Text("#\(message.turn)  ›  \(message.queued ? "(queued) " : "")\(message.text.isEmpty ? "[context hidden]" : message.text)")
                                     .foregroundStyle(.mint)
                             } else {
-                                Text(message.text)
+                                AssistantResult(text: message.text, truncated: message.truncated).equatable()
                             }
                             if message.truncated {
                                 Text("… shortened for preview").foregroundStyle(.secondary)
@@ -556,6 +566,8 @@ struct LocalWorkspace: View {
     /// Only for showing why a Quit was refused.
     @ObservedObject private var saves = ResumeController.shared.settingsSaves
     @State private var selection: LocalSession.Ref?
+    /// The selection taken from the shown new-session tab's found session (`NewSessionSelection`), while it still is.
+    @State private var followed: NewSessionSelection.Followed?
     @State private var query = ""
 
     /// How long an informational notice (not an error) stays before it clears itself.
@@ -568,29 +580,59 @@ struct LocalWorkspace: View {
         Binding(get: { selection }, set: { ref in
             guard resume.canSwitch else { return }
             selection = ref
-            resume.select(ref.flatMap { resume.entry($0.id) == nil ? nil : $0.id })
+            followed = nil  // the user's own choice
+            resume.select(ref.flatMap { resume.tab(forSession: $0.id)?.id })
         })
     }
 
     /// Tabs are switched by tab ID, so a tab whose session was filtered out or vanished after Refresh is still
-    /// reachable. A resumed tab also selects its session in the sidebar; a new session has none to select.
+    /// reachable. A resumed tab also selects its session in the sidebar; a new session selects the session found for it.
     private func selectTab(_ entry: EmbeddedTerminal?) {
         guard resume.select(entry?.id) else { return }
-        if case .resume(let target, _)? = entry?.launch { selection = target.session.ref }
+        if case .resume(let target, _)? = entry?.launch {
+            selection = target.session.ref
+            followed = nil
+        } else {
+            followShownNewSession()
+        }
     }
 
+    /// While a new-session tab is shown (whether it was launched, chosen or is running in front), the sidebar selection
+    /// follows the session found for it once the sidebar lists it, so Back to History shows that session. Selections
+    /// behind History or another tab are never changed. Called when the shown tab, its found session or the list change.
+    private func followShownNewSession() {
+        let shown = resume.selected.flatMap { $0.isNew ? $0 : nil }
+        let found = shown?.discovered.flatMap { found in
+            store.visibleSessions.contains { $0.ref == found.ref } ? found.ref : nil
+        }
+        let next = NewSessionSelection.update(.init(selection: selection, followed: followed), shownFresh: shown?.id,
+                                              found: found)
+        if next.selection != selection { selection = next.selection }
+        if next.followed != followed { followed = next.followed }
+    }
+
+    /// Session IDs the sidebar lists anywhere (not hidden).
+    private var listedIDs: Set<String> { Set(store.visibleSessions.map(\.id)) }
+
     var body: some View {
-        NavigationSplitView {
+        WorkspaceSplit(query: $query) {
             let projects = store.projects(matching: query)
+            let listed = listedIDs
             List(selection: guardedSelection) {
                 ForEach(projects) { project in
                     let fresh = newTabs(in: project)
-                    ProjectSection(name: project.name, count: project.sessions.count, query: query) { limit in
-                        ForEach(project.sessions.prefix(limit)) { session in
-                            sessionRow(session).tag(session.ref)
+                    let rows = NewSessionRows.split(tabs: fresh, sessions: project.sessions, listed: listed)
+                    ProjectSection(name: project.name, count: rows.rest.count, query: query) { limit in
+                        // Newest new session first; once its created session is found and listed, that row takes its place.
+                        ForEach(rows.top) { row in
+                            if let session = row.session {
+                                sessionRow(session).tag(session.ref)
+                            } else {
+                                newSessionRow(row.tab)
+                            }
                         }
-                        ForEach(fresh) { entry in
-                            newSessionRow(entry)
+                        ForEach(rows.rest.prefix(limit)) { session in
+                            sessionRow(session).tag(session.ref)
                         }
                         if project.sessions.isEmpty && fresh.isEmpty {
                             emptyProjectRow(project)
@@ -603,25 +645,18 @@ struct LocalWorkspace: View {
             .disabled(!resume.canSwitch)
             .overlay { sidebarOverlay(isEmpty: projects.isEmpty) }
             .safeAreaInset(edge: .bottom) { footer }
-            .searchable(text: $query, prompt: "Project or title")
-            .navigationSplitViewColumnWidth(min: 210, ideal: 255)
-            .toolbar {
-                Button { addProjectFolder() } label: { Label("Add Project Folder…", systemImage: "folder.badge.plus") }
-                    // Held until config.json has been read, and while another hide or add is being saved.
-                    .disabled(!store.canChangeSettings || !resume.canSwitch)
-                    .help("Add an existing folder to Freehand's project list (config.json web_projects.added), or show a hidden one again. It is not pinned, and nothing in the folder changes.")
-                Button { store.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                    .keyboardShortcut("r").disabled(store.phase == .loading || resume.isBusy || store.settingsBusy)
-                    .help("Reload the session list (⌘R)")
-            }
+        } actions: {
+            Button { addProjectFolder() } label: { Label("Add Project Folder…", systemImage: "folder.badge.plus") }
+                // Held until config.json has been read, and while another hide or add is being saved.
+                .disabled(!store.canChangeSettings || !resume.canSwitch)
+                .help("Add an existing folder to Freehand's project list (config.json web_projects.added), or show a hidden one again. It is not pinned, and nothing in the folder changes.")
+            Button { store.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                .keyboardShortcut("r").disabled(store.phase == .loading || resume.isBusy || store.settingsBusy)
+                .help("Reload the session list (⌘R)")
         } detail: {
             VStack(spacing: 0) {
                 // In the detail column, so they stay visible with the sidebar collapsed; never alerts.
                 notices
-                if !resume.terminals.isEmpty {
-                    TerminalTabs(controller: resume, onSelect: selectTab)
-                    Divider()
-                }
                 if let entry = resume.selected {
                     // Driven by the controller's tabs, not the sidebar, so a terminal stays until it is closed.
                     TerminalPane(controller: resume, entry: entry) {
@@ -637,13 +672,33 @@ struct LocalWorkspace: View {
                     ContentUnavailableView("Select a conversation", systemImage: "terminal")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                if !resume.terminals.isEmpty {
+                    Divider()
+                    TerminalTabs(controller: resume, onSelect: selectTab)
+                }
             }
         }
         .frame(minWidth: 760, minHeight: 440)
         .background(WindowReader { resume.window = $0 })
         .task { store.refresh() }
-        // A new session's ID is only known once Freehand has written it; list it after the child exits.
+        // While the app is in the background the selected tab is not being watched: a turn finishing then is unread
+        // until the app is active again.
+        .onAppear { resume.setAppActive(NSApp?.isActive ?? true) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            resume.setAppActive(true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            resume.setAppActive(false)
+        }
+        // A new session is listed as soon as Freehand writes it, and again when its metadata (title) changes, and the
+        // list is reloaded once more when the child exits. Each reload applies the hidden settings and search as usual.
+        .onChange(of: resume.newSessionsChanged) { store.refresh() }
         .onChange(of: resume.newSessionsEnded) { store.refresh() }
+        // The shown new-session tab's found session becomes the sidebar selection once listed: at discovery (also when
+        // already listed), at the Refresh that lists it, and when that tab is shown.
+        .onChange(of: resume.selectedID) { followShownNewSession() }
+        .onChange(of: resume.selected?.discovered?.ref) { followShownNewSession() }
+        .onChange(of: store.sessions) { followShownNewSession() }
         // Informational notices clear themselves; errors stay until dismissed.
         .task(id: store.notice) {
             guard let shown = store.notice else { return }
@@ -700,12 +755,29 @@ struct LocalWorkspace: View {
         if window.firstResponder == nil || window.firstResponder === window { window.makeFirstResponder(view) }
     }
 
-    private func subtitle(_ session: LocalSession) -> String {
-        var parts: [String] = []
-        if let date = session.lastActivity { parts.append(date.formatted(.relative(presentation: .named))) }
-        if session.interactive == false { parts.append("non-interactive") }
-        parts.append(session.id)
-        return parts.joined(separator: " · ")
+    /// Tooltip for a session row: everything the single line leaves out.
+    private func details(_ session: LocalSession) -> String {
+        var lines = [session.displayTitle, session.id]
+        if let date = session.lastActivity {
+            lines.append("Last activity \(date.formatted(date: .abbreviated, time: .shortened))")
+        }
+        if session.interactive == false { lines.append("Non-interactive") }
+        return lines.joined(separator: "\n")
+    }
+
+    /// "now", "5m", "2h", "3d", "2w", "4mo", "1y" since the journal last changed.
+    private static func shortAge(_ date: Date, now: Date = Date()) -> String {
+        let seconds = max(0, now.timeIntervalSince(date))
+        let day = 86_400.0
+        switch seconds {
+        case ..<60.0: return "now"
+        case ..<3_600.0: return "\(Int(seconds / 60))m"
+        case ..<day: return "\(Int(seconds / 3_600))h"
+        case ..<(day * 7): return "\(Int(seconds / day))d"
+        case ..<(day * 30): return "\(Int(seconds / (day * 7)))w"
+        case ..<(day * 365): return "\(Int(seconds / (day * 30)))mo"
+        default: return "\(Int(seconds / (day * 365)))y"
+        }
     }
 
     // MARK: Projects
@@ -713,19 +785,19 @@ struct LocalWorkspace: View {
     /// New-session tabs (live or ended, until closed) launched in this project's folder. Matched by the same launch
     /// path and identity rule as the controller's reservation, against the folder as captured at Refresh, never by
     /// reinterpreting the tab's path through the latest mapping: a launch path that now links to another folder does
-    /// not move its tab there. A tab whose folder no project names stays in the tab strip and the footer menu.
+    /// not move its tab there. A tab whose folder no project names stays in the tab strip and the footer menu, and so
+    /// does one whose found session config.json hides (such as a pinned worktree of a hidden project).
     private func newTabs(in project: ProjectEntry) -> [EmbeddedTerminal] {
-        let info = store.info(project.folder)
-        return resume.terminals.filter { $0.isNewSession(in: info) }
+        NewSessionRows.tabs(resume.terminals, in: store.info(project.folder), isHidden: { store.hides($0) })
     }
 
     /// Open tabs counted in a project header: resumed sessions by the folder their session is grouped under,
-    /// new sessions by the reservation rule. Sessions hidden by config.json are not counted (their tabs keep running).
+    /// new sessions as listed by `newTabs`. Sessions hidden by config.json are not counted (their tabs keep running).
     private func liveTabs(in project: ProjectEntry) -> [EmbeddedTerminal] {
-        let info = store.info(project.folder)
+        let fresh = Set(newTabs(in: project).map(\.id))
         return resume.terminals.filter { entry in
             guard entry.isAlive else { return false }
-            if entry.isNew { return entry.isNewSession(in: info) }
+            if entry.isNew { return fresh.contains(entry.id) }
             if case .resume(let target, _) = entry.launch, store.isHidden(target.session) { return false }
             return store.folder(entry.cwd) == project.folder
         }
@@ -766,39 +838,46 @@ struct LocalWorkspace: View {
 
     private func projectHeader(_ project: ProjectEntry) -> some View {
         let live = liveTabs(in: project)
-        let unseen = live.contains(where: \.unseenOutput)
+        let summary = TerminalSummary(live)
         let reserved = reservation(project) != nil
-        return HStack(spacing: 6) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    if project.isPinned {
-                        Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("pinned")
+        return HStack(spacing: 4) {
+            // The folder path is not shown; it is in the tooltip and the accessibility label.
+            HStack(spacing: 4) {
+                let name = Text(project.name).lineLimit(1).truncationMode(.middle)
+                if let detail = project.disambiguation {
+                    let parent = Text(detail).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 4) { name; parent }.fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 1) { name; parent }
                     }
-                    Text(project.name).lineLimit(1)
-                    if let detail = project.disambiguation {
-                        Text("· \(detail)").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    }
-                    if project.missing {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                            .help("This pinned folder no longer exists").accessibilityLabel("folder not found")
-                    }
+                } else {
+                    name
                 }
-                Text(TextSafety.singleLine(project.folder)).font(.caption2).foregroundStyle(.tertiary)
-                    .lineLimit(1).truncationMode(.middle)
+                if project.missing {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                        .help("This pinned folder no longer exists")
+                }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(headerLabel(project))
             Spacer(minLength: 0)
             if !live.isEmpty {
+                // One glyph for the most urgent tab (unread, running, open) and the open count; shown collapsed too.
                 HStack(spacing: 3) {
-                    if unseen { NewOutputBadge() }
-                    Circle().fill(Color.green).frame(width: 6, height: 6)
-                    Text("\(live.count)").font(.caption2.bold().monospacedDigit()).foregroundStyle(.green)
+                    if summary.newOutput > 0 && summary.unread == 0 { NewOutputBadge() }
+                    TerminalStatusGlyph(status: summary.top)
+                    Text("\(summary.open)").font(.caption2.bold().monospacedDigit()).foregroundStyle(summary.top.color)
                 }
-                .help("\(live.count) Freehand \(live.count == 1 ? "process is" : "processes are") open in this folder\(unseen ? ", with new output" : ""). Open does not mean working on a turn.")
+                .help("Freehand in this folder: \(summary.label). \(summary.top.help)")
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(live.count) open in this folder\(unseen ? ", new output" : "")")
+                .accessibilityLabel("Freehand in this folder: \(summary.label)")
             }
             Button { startNew(project) } label: {
-                Image(systemName: reserved ? "terminal.fill" : "plus.bubble")
+                Image(systemName: reserved ? "terminal.fill" : "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .disabled(!canStartNew(project))
@@ -825,70 +904,110 @@ struct LocalWorkspace: View {
         Button {
             if let path = project.pinnedPath { store.unpin(path) } else { store.pin(project.folder) }
         } label: {
-            Image(systemName: project.isPinned ? "pin.slash" : "pin")
+            // One pin symbol: filled when pinned, outlined when not. Always visible, never hover-only.
+            Image(systemName: project.isPinned ? "pin.fill" : "pin")
+                .font(.system(size: 11))
+                .foregroundStyle(project.isPinned ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .help(project.isPinned ? "Unpin this folder from the sidebar. Nothing on disk changes." : "Pin this folder in the sidebar")
+        .help(project.isPinned ? "Pinned. Click to unpin this folder from the sidebar. Nothing on disk changes." : "Pin this folder in the sidebar")
         .accessibilityLabel(project.isPinned ? "Unpin \(project.name)" : "Pin \(project.name)")
     }
 
+    /// Spoken project header: name, disambiguation, pin and missing state, and the folder the screen leaves out.
+    private func headerLabel(_ project: ProjectEntry) -> String {
+        var parts = ["Project \(project.name)"]
+        if let detail = project.disambiguation { parts.append(detail) }
+        if project.isPinned { parts.append("pinned") }
+        if project.missing { parts.append("folder not found") }
+        parts.append("folder \(TextSafety.singleLine(project.folder))")
+        return parts.joined(separator: ", ")
+    }
+
+    /// One line: title, then a short age, or the terminal status when the session has a tab. The full title, session
+    /// ID, date and non-interactive flag are in the tooltip and the accessibility label.
     private func sessionRow(_ session: LocalSession) -> some View {
-        HStack(spacing: 6) {
-            VStack(alignment: .leading) {
-                Text(session.displayTitle).lineLimit(1)
-                Text(subtitle(session)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        let entry = resume.tab(forSession: session.id)
+        var spoken = [session.displayTitle]
+        if let date = session.lastActivity { spoken.append(date.formatted(.relative(presentation: .named))) }
+        if session.interactive == false { spoken.append("non-interactive") }
+        if let entry { spoken.append(statusSpoken(entry)) }
+        spoken.append("session \(session.id)")
+        let selected = resume.selectedID.map { $0 == entry?.id } ?? (selection == session.ref)
+        return TreeRow(selected: selected) {
+            HStack(spacing: 6) {
+                Text(session.displayTitle).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 4)
+                if let entry {
+                    tabStatus(entry)
+                } else if let date = session.lastActivity {
+                    Text(Self.shortAge(date)).font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+                }
             }
-            Spacer(minLength: 0)
-            if let entry = resume.entry(session.id) { tabStatus(entry) }
-        }.padding(.vertical, 3)
+        }
+        .help(details(session))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken.joined(separator: ", "))
     }
 
     private func newSessionRow(_ entry: EmbeddedTerminal) -> some View {
-        Button { selectTab(entry) } label: {
-            HStack(spacing: 6) {
-                VStack(alignment: .leading) {
-                    Label("New session", systemImage: "sparkles").lineLimit(1)
-                    Text(entry.isAlive ? "No session ID yet · folder reserved until it exits" : "Ended · its session appears after Refresh")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        let detail = entry.isAlive ? "Session not listed yet · folder reserved until it exits" : "Ended"
+        return Button { selectTab(entry) } label: {
+            TreeRow(selected: resume.selectedID == entry.id) {
+                HStack(spacing: 6) {
+                    Text(entry.title).italic().lineLimit(1)
+                    Spacer(minLength: 4)
+                    tabStatus(entry)
                 }
-                Spacer(minLength: 0)
-                tabStatus(entry)
             }
-            .padding(.vertical, 3)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Show this new session's terminal tab")
+        .help("Show this new session's terminal tab\n\(detail)")
+        .accessibilityLabel("New session, \(detail), \(statusSpoken(entry))")
     }
 
-    /// Status of a row's terminal tab: process state, whether it is the shown tab, and new background output.
+    /// New output is not mentioned for an unread tab: the finished turn already says there is something to see.
+    private func showsOutput(_ entry: EmbeddedTerminal) -> Bool { entry.unseenOutput && entry.status != .unread }
+
+    private func statusSpoken(_ entry: EmbeddedTerminal) -> String {
+        let shown = resume.selectedID == entry.id
+        return "Terminal \(entry.status.spoken)\(shown ? ", shown" : "")\(showsOutput(entry) ? ", new output" : "")"
+    }
+
+    /// Status of a row's terminal tab: its status, whether it is the shown tab, and new background output.
     private func tabStatus(_ entry: EmbeddedTerminal) -> some View {
         let shown = resume.selectedID == entry.id
         return HStack(spacing: 4) {
-            if entry.unseenOutput { NewOutputBadge() }
-            if shown { Image(systemName: "eye").font(.caption2).foregroundStyle(.secondary) }
-            Circle().fill(entry.state.color).frame(width: 7, height: 7)
-            Text(entry.state.label).font(.caption2.bold()).foregroundStyle(entry.state.color)
+            if showsOutput(entry) { NewOutputBadge() }
+            TerminalStatusBadge(status: entry.status)
         }
-        .help("Terminal tab: \(entry.state.spoken)\(shown ? ", shown" : "")\(entry.unseenOutput ? ", new output since last shown" : ""). LIVE means the process is open, not that it is working.")
+        .fixedSize()
+        .help("Terminal tab\(shown ? " (shown)" : "")\(showsOutput(entry) ? ", new output since last shown" : ""). \(entry.status.help)")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Terminal \(entry.state.spoken)\(shown ? ", shown" : "")\(entry.unseenOutput ? ", new output" : "")")
+        .accessibilityLabel(statusSpoken(entry))
     }
 
     @ViewBuilder private func emptyProjectRow(_ project: ProjectEntry) -> some View {
         if project.missing {
-            HStack {
-                Label("Folder not found", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                if let path = project.pinnedPath { Button("Unpin") { store.unpin(path) }.controlSize(.small) }
-            }.padding(.vertical, 2)
+            TreeRow {
+                HStack(spacing: 6) {
+                    Label("Folder not found", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    if let path = project.pinnedPath { Button("Unpin") { store.unpin(path) }.controlSize(.small) }
+                }
+            }
         } else {
-            HStack {
-                Text(query.isEmpty ? "No sessions yet" : "No matching sessions").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("New Session") { startNew(project) }.controlSize(.small).disabled(!canStartNew(project))
-                    .help("Check this folder, then start a fresh Freehand in a new tab")
-            }.padding(.vertical, 2)
+            TreeRow {
+                HStack(spacing: 6) {
+                    Text(query.isEmpty ? "No sessions yet" : "No matching sessions").font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button("New Session") { startNew(project) }.controlSize(.small).disabled(!canStartNew(project))
+                        .help("Check this folder, then start a fresh Freehand in a new tab")
+                }
+            }
         }
     }
 
@@ -944,25 +1063,38 @@ struct LocalWorkspace: View {
 
     /// Every terminal tab, whatever the search shows: a way back to an open session.
     private var terminalsMenu: some View {
-        let open = resume.terminals.filter(\.isAlive).count
-        let unseen = resume.terminals.filter(\.unseenOutput).count
+        let summary = TerminalSummary(resume.terminals)
         return Menu {
             ForEach(resume.terminals) { entry in
-                Button("\(entry.projectName) / \(entry.title) — \(entry.state.label)"
-                       + (entry.unseenOutput ? " · new output" : "") + (resume.selectedID == entry.id ? " · shown" : "")) {
+                Button("\(entry.projectName) / \(entry.title) — \(entry.status.label)"
+                       + (showsOutput(entry) ? " · new output" : "") + (resume.selectedID == entry.id ? " · shown" : "")) {
                     selectTab(entry)
                 }
             }
             Divider()
             Button("History") { selectTab(nil) }
         } label: {
-            Label(unseen > 0 ? "\(open) open · \(unseen) new output" : "\(open) open", systemImage: "terminal")
+            ViewThatFits(in: .horizontal) {
+                Label(summary.label, systemImage: "terminal").fixedSize()
+                HStack(spacing: 5) {
+                    Label("\(summary.open)", systemImage: "terminal")
+                    if summary.running > 0 {
+                        TerminalStatusGlyph(status: .running)
+                        Text("\(summary.running)")
+                    }
+                    if summary.unread > 0 {
+                        TerminalStatusGlyph(status: .unread)
+                        Text("\(summary.unread)")
+                    }
+                }.fixedSize()
+                Image(systemName: "terminal")
+            }
         }
         .menuStyle(.borderlessButton)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
         .disabled(!resume.canSwitch)
-        .help("Terminal tabs in this window. Open means Freehand's process is running, not that it is working on a turn.")
-        .accessibilityLabel("Terminals: \(open) open\(unseen > 0 ? ", \(unseen) with new output" : "")")
+        .help("\(summary.label). Terminal tabs in this window. Open: Freehand's process is running. Running: it is working on a turn (best effort). Unread: a turn finished while its tab was not shown.")
+        .accessibilityLabel("Terminals: \(summary.label)")
     }
 }
 

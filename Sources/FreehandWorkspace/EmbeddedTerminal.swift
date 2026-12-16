@@ -65,6 +65,8 @@ final class FreehandTerminalView: LocalProcessTerminalView {
     /// Main thread, at most once per arming of `activity`, with the generation the notification fired in.
     var onBackgroundOutput: ((UInt64) -> Void)?
     let activity = OutputActivity()
+    /// Main actor only. Remember visits between starting a turn sample and receiving its result.
+    fileprivate(set) var turnVisits: UInt64 = 0
 
     /// Emil Löfquist's Kitty Adwaita Dark palette (MIT, see docs/kitty-adwaita-LICENSE.txt).
     /// https://github.com/ewal/kitty-adwaita/blob/main/adwaita_dark.conf
@@ -87,6 +89,46 @@ final class FreehandTerminalView: LocalProcessTerminalView {
         ].compactMap(SwiftTerm.Color.parse))
         // Lift low-contrast text (including explicit CLI colors) without changing the installed palette.
         minimumContrastRatio = 4.5
+        // Links (implicit URLs and OSC 8 hyperlinks, SwiftTerm's default reporting) are highlighted under the pointer.
+        linkHighlightMode = .hover
+    }
+
+    // MARK: Links
+
+    /// Modifiers of the click SwiftTerm is handling, set only for the duration of `mouseUp`. Nil otherwise, so a link
+    /// request outside a click opens nothing.
+    private(set) var clickModifiers: NSEvent.ModifierFlags?
+    /// Copies a link destination. Replaceable for tests so they never touch the general pasteboard.
+    var copyLink: (String) -> Void = { ResultLinks.copy($0) }
+
+    override func mouseUp(with event: NSEvent) {
+        clickModifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        defer { clickModifiers = nil }
+        super.mouseUp(with: event)  // calls `requestOpenLink` synchronously for a click on a link
+    }
+
+    /// ⌥-click copies; a plain click passes only web links to SwiftTerm's own handling; ⌘-click passes any link.
+    override func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
+        guard let modifiers = clickModifiers else { return }
+        handleLink(request.link, modifiers: modifiers) { super.requestOpenLink(source: source, request: request) }
+    }
+
+    /// Applies `ResultLinks.terminalAction`. `open` runs SwiftTerm's own action (tests pass a stub).
+    @discardableResult
+    func handleLink(_ link: String, modifiers: NSEvent.ModifierFlags, open: () -> Void) -> ResultLinks.TerminalAction {
+        let action = ResultLinks.terminalAction(link: link, modifiers: modifiers)
+        switch action {
+        case .open: open()
+        case .copy(let text): copyLink(text)
+        case .ignore: break
+        }
+        return action
+    }
+
+    /// The hand cursor promises that a plain click does something: web links, or any link SwiftTerm accepts while ⌘ is held.
+    override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool {
+        if ResultLinks.webURL(link) != nil { return true }
+        return NSEvent.modifierFlags.contains(.command) && super.pointerShowsHand(overLink: link, isExplicit: isExplicit)
     }
 
     override func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
@@ -146,6 +188,35 @@ struct EmbeddedTerminal: Identifiable {
     fileprivate(set) var state: State
     /// Output arrived while this tab was not shown; cleared when it is shown. It does not mean a turn is running.
     fileprivate(set) var unseenOutput = false
+    /// Turn running or finished unread, from the controller's samples of this tab's own child. Separate from
+    /// `unseenOutput`: output never starts or finishes a turn.
+    fileprivate(set) var turn = TurnActivity()
+    /// New session only: session names that existed before launch, or nil when they could not be listed (then nothing
+    /// is ever matched to this tab).
+    fileprivate(set) var knownSessions: Set<String>?
+    /// New session only: the one session Freehand created in this folder since launch, while exactly one matches
+    /// (`NewSessionSync`). Display only: the tab ID, reservation, stop and launch rules never use it.
+    fileprivate(set) var discovered: LocalSession?
+    /// Sessions matched so far, to tell when the sidebar should reload.
+    fileprivate var syncMatches: [LocalSession] = []
+    fileprivate var syncUnrelated: Set<String> = []
+    /// One more look after the child exits, so the final title is shown.
+    fileprivate var finalSync = false
+    /// Set once a later new session was launched after this tab ended: only names listed before that launch can still be
+    /// this tab's, since anything newer may be the later launch's. Applied to in-flight results too.
+    fileprivate var syncLimit: Set<String>?
+
+    /// Its created session is still looked for: while alive, and once after it ends.
+    var needsSessionSync: Bool { knownSessions != nil && (isAlive || finalSync) }
+
+    /// What every view shows for this tab. Stopping and ended win; then a running turn, then an unread finished one.
+    var status: TerminalStatus {
+        switch state {
+        case .stopping: return .stopping
+        case .ended: return .ended
+        case .running: return turn.isRunning ? .running : (turn.unread ? .unread : .live)
+        }
+    }
 
     var isAlive: Bool { ended == nil }
     var ended: String? {
@@ -188,9 +259,12 @@ struct EmbeddedTerminal: Identifiable {
     var title: String {
         switch launch {
         case .resume(let target, _): return target.session.displayTitle
-        case .fresh: return "New session"
+        case .fresh: return discovered?.displayTitle ?? "New session"
         }
     }
+
+    /// The official ID for a resume, or the ID found for a new session's created session (display only).
+    var shownSessionID: String? { sessionID ?? discovered?.id }
 
     /// One line for dialogs: the session ID, or the folder of a new session.
     var summary: String {
@@ -206,27 +280,12 @@ struct EmbeddedTerminal: Identifiable {
     }
 }
 
-extension EmbeddedTerminal.State {
-    /// LIVE means Freehand's process is open, not that it is working on a turn.
-    var label: String {
-        switch self {
-        case .running: return "LIVE"
-        case .stopping: return "STOPPING…"
-        case .ended: return "ENDED"
-        }
-    }
-
-    var spoken: String {
-        switch self {
-        case .running: return "Freehand open"
-        case .stopping: return "stopping"
-        case .ended: return "ended"
-        }
-    }
-
+extension TerminalStatus {
     var color: SwiftUI.Color {
         switch self {
-        case .running: return .green
+        case .live: return .green
+        case .running: return .blue
+        case .unread: return .purple
         case .stopping: return .orange
         case .ended: return .secondary
         }
@@ -292,26 +351,35 @@ final class ResumeController: ObservableObject {
         didSet {
             updateWindowGuard()
             updateActivity()
+            updateTurnPolling()
+            updateSessionSync()
         }
     }
     /// The tab shown in the detail pane, or nil for the history of the sidebar selection. Showing a tab clears its
     /// new-output mark and starts a new visibility generation for it, so output notifications still queued from
-    /// before it was shown are discarded.
+    /// before it was shown are discarded. While the app is active it also clears the tab's unread turn.
     @Published private(set) var selectedID: String? {
         didSet {
             if let id = selectedID, let index = terminals.firstIndex(where: { $0.id == id }) {
                 if id != oldValue { terminals[index].view.activity.invalidate() }
                 if terminals[index].unseenOutput { terminals[index].unseenOutput = false }
             }
+            acknowledgeShownTurn()
             updateActivity()
         }
     }
+    /// The app is active. While it is not, the selected tab counts as not shown, so a turn finishing then is unread until
+    /// the app is active again. The workspace reports changes; tests set it directly.
+    @Published private(set) var appActive = true
     /// The one child a pending Stop… confirmation is for. Pinned by tab ID, never "the selected one".
     @Published private(set) var stopConfirmation: String?
     /// A quit is waiting for children to be reaped or for the Terminal hand-off to return.
     @Published private(set) var quitPending = false
     /// Counts new-session tabs that ended, so the session list can be refreshed to show what Freehand created.
     @Published private(set) var newSessionsEnded = 0
+    /// Counts changes in the sessions new-session tabs created (one appeared or its metadata, such as the title, changed),
+    /// so the session list can be reloaded while they run.
+    @Published private(set) var newSessionsChanged = 0
     /// Why the last resume or new session was refused or failed. Shown inline (not as an alert) until dismissed.
     @Published var error: String?
     /// The workspace window; it is made non-closable while a child is launching or alive.
@@ -332,6 +400,24 @@ final class ResumeController: ObservableObject {
     var replyToQuit: (Bool) -> Void = { NSApp?.reply(toApplicationShouldTerminate: $0) }
     /// SIGKILL follows SIGTERM if the child is still alive after this delay.
     var killDelay: TimeInterval = 5
+    /// Pause between turn-state rounds. A round samples every running tab once; rounds never overlap.
+    var turnPollInterval: TimeInterval = 0.5
+    /// Samples one child. Always called off the main actor.
+    var probeTurn: @Sendable (TurnProbe.Request) -> TurnSample = { @Sendable request in TurnProbe.sample(request) }
+    private var turnPoll: Task<Void, Never>?
+    private var turnPollGeneration: UInt64 = 0
+    /// Pause between rounds looking for the sessions new-session tabs created.
+    var sessionSyncInterval: TimeInterval = 1
+    /// Lists session names. Always called off the main actor.
+    var listSessions: @Sendable (FreehandHome) throws -> Set<String> = { @Sendable home in
+        try SessionDiscovery.sessionIDs(home: home)
+    }
+    /// Reads one session's metadata. Always called off the main actor.
+    var loadSession: @Sendable (FreehandHome, String) throws -> LocalSession = { @Sendable home, id in
+        try SessionDiscovery.load(home: home, id: id)
+    }
+    private var sessionSync: Task<Void, Never>?
+    private var sessionSyncGeneration: UInt64 = 0
 
     private var token = 0
     private var newCount = 0
@@ -358,6 +444,12 @@ final class ResumeController: ObservableObject {
     var hasChild: Bool { terminals.contains { $0.isAlive } }
 
     func entry(_ id: String) -> EmbeddedTerminal? { terminals.first { $0.id == id } }
+
+    /// The tab a sidebar session row shows: the session's own resume tab, else the new-session tab whose created session
+    /// it was found to be. Display and navigation only; launch checks use `entry` and the folder reservation.
+    func tab(forSession id: String) -> EmbeddedTerminal? {
+        entry(id) ?? terminals.last { $0.discovered?.id == id }
+    }
 
     var selected: EmbeddedTerminal? { selectedID.flatMap(entry) }
 
@@ -550,21 +642,24 @@ final class ResumeController: ObservableObject {
     private func confirmNew(_ target: NewTarget, _ plan: NewSessionPlan) {
         phase = .launchingNew(target, plan)
         token += 1
-        let (current, prepareNew) = (token, prepareNew)
+        let (current, prepareNew, listSessions) = (token, prepareNew, listSessions)
         work = Task {
-            let result = await Task.detached(priority: .userInitiated) { () throws -> NewSessionPlan in
+            let result = await Task.detached(priority: .userInitiated) { () throws -> (NewSessionPlan, Set<String>?) in
+                // Sessions that exist before launch are never taken for the one it creates. Listed before the final
+                // check, so a listing that stalls cannot leave a folder replaced meanwhile unchecked.
+                let known = try? listSessions(FreehandHome(path: plan.freehandHome))
                 let fresh = try prepareNew(target.folder, target.home)
                 guard fresh == plan else {
                     throw WorkspaceError.staleSession("the folder, FREEHAND_HOME or freehand executable changed after confirmation")
                 }
-                return fresh
+                return (fresh, known)
             }.result
             guard current == token, phase == .launchingNew(target, plan), !quitPending else { return }
             switch result {
             case .failure(let failure): fail(failure)
-            case .success(let fresh):
+            case .success(let (fresh, known)):
                 phase = .idle
-                startNew(target, fresh)
+                startNew(target, fresh, known: known)
             }
         }
     }
@@ -604,19 +699,30 @@ final class ResumeController: ObservableObject {
 
     /// Spawns a bare `freehand` in the plan's folder under a fresh local tab ID. A folder that already has a live
     /// new session only shows it. The plan's own path and identity are compared, without touching the file system.
+    /// `known`: session names listed before launch (off the main actor); nil means the created session is never looked for.
     /// Internal so tests can run plans directly.
-    func startNew(_ target: NewTarget, _ plan: NewSessionPlan) {
+    func startNew(_ target: NewTarget, _ plan: NewSessionPlan, known: Set<String>? = nil) {
         guard phase == .idle, !quitPending else { return }
         if let reserved = reservation(matching: plan.folderInfo) {
             selectedID = reserved.id
             return
         }
+        // An ended tab may still take its final look. Whatever appears from now on could be this launch's, so that look
+        // is fenced to names listed before this launch, or dropped when there is no such list.
+        for index in terminals.indices where terminals[index].finalSync {
+            if let known {
+                terminals[index].syncLimit = terminals[index].syncLimit?.intersection(known) ?? known
+            } else {
+                terminals[index].finalSync = false
+            }
+        }
         newCount += 1
         spawn(id: "new-\(newCount)", launch: .fresh(target, plan), arguments: plan.embeddedArguments,
-              environment: plan.embeddedEnvironment(from: environment()))
+              environment: plan.embeddedEnvironment(from: environment()), knownSessions: known)
     }
 
-    private func spawn(id: String, launch: EmbeddedTerminal.Launch, arguments: [String], environment: [String]) {
+    private func spawn(id: String, launch: EmbeddedTerminal.Launch, arguments: [String], environment: [String],
+                       knownSessions: Set<String>? = nil) {
         let view = FreehandTerminalView(frame: CGRect(x: 0, y: 0, width: 800, height: 480))
         // Freehand queries the background when choosing its own palette at startup.
         view.applyAdwaitaDark()
@@ -633,7 +739,9 @@ final class ResumeController: ObservableObject {
             self.noteOutput(view, generation: generation)
         }
         view.watchOutput()
-        terminals.append(EmbeddedTerminal(id: id, launch: launch, view: view, state: .running))
+        var entry = EmbeddedTerminal(id: id, launch: launch, view: view, state: .running)
+        entry.knownSessions = knownSessions
+        terminals.append(entry)
         selectedID = id
         view.startProcess(executable: ResumePlan.embeddedLauncher, args: arguments, environment: environment)
     }
@@ -654,12 +762,203 @@ final class ResumeController: ObservableObject {
         }
     }
 
+    // MARK: Turn state
+
+    /// One tab as it was when a round started. Internal so tests can deliver late or stale samples.
+    struct TurnTarget {
+        let id: String
+        let view: FreehandTerminalView
+        let pid: pid_t
+        let freehandHome: String
+        /// The tab was shown when the round started.
+        let seen: Bool
+        let visits: UInt64
+    }
+
+    /// The workspace reports app activation. Becoming active clears the shown tab's unread turn.
+    func setAppActive(_ active: Bool) {
+        guard appActive != active else { return }
+        appActive = active
+        acknowledgeShownTurn()
+    }
+
+    /// The tab is in front of the user: selected while the app is active.
+    func isAttended(_ id: String) -> Bool { appActive && selectedID == id }
+
+    private func acknowledgeShownTurn() {
+        guard appActive, let id = selectedID, let index = terminals.firstIndex(where: { $0.id == id }) else { return }
+        terminals[index].view.turnVisits &+= 1
+        var turn = terminals[index].turn
+        if turn.acknowledge() { terminals[index].turn = turn }
+    }
+
+    /// Turn sampling runs only while some tab's process is running (not stopping or ended), and stops with the last one.
+    var isPollingTurns: Bool { turnPoll != nil }
+
+    private func updateTurnPolling() {
+        let needed = terminals.contains { $0.state == .running }
+        if needed, turnPoll == nil {
+            turnPollGeneration &+= 1
+            let generation = turnPollGeneration
+            let interval = UInt64(max(0.01, turnPollInterval) * 1_000_000_000)
+            // Self is held only during a round, never while sleeping.
+            turnPoll = Task { [weak self] in
+                while !Task.isCancelled {
+                    guard await self?.pollTurns(generation: generation) == true else { return }
+                    try? await Task.sleep(nanoseconds: interval)
+                }
+            }
+        } else if !needed, let poll = turnPoll {
+            poll.cancel()
+            turnPoll = nil
+            turnPollGeneration &+= 1  // a round still in flight applies nothing
+        }
+    }
+
+    /// One round: samples every running tab's own child off the main actor, then applies each result to the tab it was
+    /// taken for. False when polling has stopped.
+    private func pollTurns(generation: UInt64) async -> Bool {
+        guard generation == turnPollGeneration, !Task.isCancelled else { return false }
+        let targets = terminals.compactMap { entry -> TurnTarget? in
+            let pid = entry.view.process.shellPid
+            guard entry.state == .running, entry.view.process.running, pid > 0 else { return nil }
+            return TurnTarget(id: entry.id, view: entry.view, pid: pid, freehandHome: entry.freehandHome,
+                              seen: isAttended(entry.id), visits: entry.view.turnVisits)
+        }
+        guard !targets.isEmpty else { return true }
+        let probe = probeTurn
+        let requests = targets.map { (pid: $0.pid, home: $0.freehandHome) }
+        let samples = await Task.detached(priority: .utility) { () -> [TurnSample] in
+            var roots: [String: [String]] = [:]
+            return requests.map { request -> TurnSample in
+                let resolved = roots[request.home] ?? TurnProbe.sessionRoots(freehandHome: request.home)
+                roots[request.home] = resolved
+                return probe(TurnProbe.Request(pid: request.pid, sessionRoots: resolved))
+            }
+        }.value
+        guard generation == turnPollGeneration, !Task.isCancelled else { return false }
+        for (target, sample) in zip(targets, samples) { applyTurn(sample, to: target) }
+        return true
+    }
+
+    /// Applies a sample only if its tab is still the same running child: same tab ID and view, process still running
+    /// with the same positive ID. A tab closed, ended, stopping or replaced since changes nothing, and unchanged state is
+    /// not republished. The sample counts as seen if the tab was shown at any time during this round.
+    func applyTurn(_ sample: TurnSample, to target: TurnTarget) {
+        guard let index = terminals.firstIndex(where: { $0.view === target.view }), terminals[index].id == target.id,
+              terminals[index].state == .running, target.view.process.running,
+              target.view.process.shellPid == target.pid else { return }
+        var turn = terminals[index].turn
+        let seen = target.seen || isAttended(target.id) || target.visits != target.view.turnVisits
+        if turn.observe(sample, seen: seen) { terminals[index].turn = turn }
+    }
+
+    // MARK: Created sessions
+
+    /// One new-session tab as it was when a round started. Internal so tests can deliver late or stale results.
+    struct SyncTarget {
+        let id: String
+        let view: FreehandTerminalView
+        let request: NewSessionSync.Request
+        /// The round is the final one after the child ended.
+        let final: Bool
+    }
+
+    /// Looking for created sessions runs only while a new-session tab needs it (`needsSessionSync`).
+    var isSyncingSessions: Bool { sessionSync != nil }
+
+    private func updateSessionSync() {
+        let needed = terminals.contains(where: \.needsSessionSync)
+        if needed, sessionSync == nil {
+            sessionSyncGeneration &+= 1
+            let generation = sessionSyncGeneration
+            let interval = UInt64(max(0.01, sessionSyncInterval) * 1_000_000_000)
+            sessionSync = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: interval)
+                    guard await self?.syncSessions(generation: generation) == true else { return }
+                }
+            }
+        } else if !needed, let sync = sessionSync {
+            sync.cancel()
+            sessionSync = nil
+            sessionSyncGeneration &+= 1  // a round still in flight applies nothing
+        }
+    }
+
+    /// One round: lists and reads off the main actor, then applies each result to the tab it was taken for.
+    private func syncSessions(generation: UInt64) async -> Bool {
+        guard generation == sessionSyncGeneration, !Task.isCancelled else { return false }
+        let targets = terminals.compactMap { entry -> SyncTarget? in
+            guard entry.needsSessionSync, case .fresh(_, let plan) = entry.launch, let known = entry.knownSessions else {
+                return nil
+            }
+            let request = NewSessionSync.Request(home: FreehandHome(path: plan.freehandHome), folder: plan.cwd,
+                                                 known: known, unrelated: entry.syncUnrelated, limit: entry.syncLimit)
+            return SyncTarget(id: entry.id, view: entry.view, request: request, final: !entry.isAlive)
+        }
+        guard !targets.isEmpty else { return true }
+        let (list, load) = (listSessions, loadSession)
+        let requests = targets.map(\.request)
+        let results = await Task.detached(priority: .utility) {
+            requests.map { NewSessionSync.scan($0, list: list, load: load) }
+        }.value
+        guard generation == sessionSyncGeneration, !Task.isCancelled else { return false }
+        for (target, result) in zip(targets, results) { applySync(result, to: target) }
+        return true
+    }
+
+    /// Applies a round's result only to the same tab (ID and view) while it still looks for its session. Publishes only
+    /// real changes; a changed set of matches (a new one, a new title) asks the session list to reload.
+    func applySync(_ result: NewSessionSync.Result?, to target: SyncTarget) {
+        guard let index = terminals.firstIndex(where: { $0.view === target.view }), terminals[index].id == target.id,
+              terminals[index].needsSessionSync else { return }
+        var entry = terminals[index]
+        var changed = false
+        if target.final {
+            entry.finalSync = false
+            changed = true
+        }
+        if var result {
+            // A result taken before a later launch fenced this tab: names outside the fence may be that launch's.
+            if let limit = entry.syncLimit { result.matches.removeAll { !limit.contains($0.id) } }
+            if !result.unrelated.isSubset(of: entry.syncUnrelated) {
+                entry.syncUnrelated.formUnion(result.unrelated)
+                changed = true
+            }
+            if result.matches != entry.syncMatches {
+                entry.syncMatches = result.matches
+                newSessionsChanged &+= 1
+                changed = true
+            }
+            // Two matches are ambiguous whatever is still unreadable. Otherwise show only a unique match; while a new name
+            // is still unreadable, keep what is shown (refreshed if it is the one match), never a different single match.
+            let shown: LocalSession?
+            if result.matches.count > 1 {
+                shown = nil
+            } else if result.complete {
+                shown = result.unique
+            } else if let match = result.matches.first {
+                shown = match.id == entry.discovered?.id ? match : nil
+            } else {
+                shown = entry.discovered
+            }
+            if shown != entry.discovered {
+                entry.discovered = shown
+                changed = true
+            }
+        }
+        if changed { terminals[index] = entry }
+    }
+
     /// Callbacks find their tab by view identity, so a late callback for a closed tab changes nothing,
     /// and an exit never changes the selection or focus.
     private func childEnded(_ view: FreehandTerminalView, code: Int32?, failure: String?) {
         guard let index = terminals.firstIndex(where: { $0.view === view }), terminals[index].isAlive else { return }
         let message = failure ?? exitMessage(code, stopped: terminals[index].state == .stopping)
         terminals[index].view.activity.invalidate()  // lifetime change: pending output notifications are stale
+        terminals[index].turn.end()  // an exit is never a finished turn
+        if terminals[index].knownSessions != nil { terminals[index].finalSync = true }  // before `ended`, so sync continues
         terminals[index].state = .ended(message)
         if stopConfirmation == terminals[index].id { stopConfirmation = nil }
         if terminals[index].isNew { newSessionsEnded += 1 }
@@ -704,6 +1003,7 @@ final class ResumeController: ObservableObject {
     func stop(_ id: String) {
         guard let index = terminals.firstIndex(where: { $0.id == id }), terminals[index].state == .running else { return }
         if stopConfirmation == id { stopConfirmation = nil }
+        terminals[index].turn.end()  // SIGTERM can interrupt a turn; that is not reported as finished
         terminals[index].state = .stopping
         let view = terminals[index].view
         let pid = view.process.shellPid
@@ -854,7 +1154,75 @@ struct NewOutputBadge: View {
     }
 }
 
-/// Compact tab strip shown above the detail pane while any embedded terminal exists.
+/// A dot in the status color, or a check for an unread finished turn. Decoration; the badge or row carries the label.
+struct TerminalStatusGlyph: View {
+    let status: TerminalStatus
+
+    var body: some View {
+        Group {
+            if status == .unread {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 9, weight: .bold))
+            } else {
+                Circle().frame(width: 6, height: 6)
+            }
+        }
+        .foregroundStyle(status.color)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Glyph and label (LIVE, RUNNING, UNREAD, STOPPING…, ENDED), the same everywhere a tab's status is shown.
+struct TerminalStatusBadge: View {
+    let status: TerminalStatus
+
+    var body: some View {
+        HStack(spacing: 4) {
+            TerminalStatusGlyph(status: status)
+            Text(status.label).font(.system(.caption2, design: .monospaced, weight: .bold)).foregroundStyle(status.color)
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(status.spoken)
+    }
+}
+
+/// Counts for a group of tabs (a project header, the footer menu), from the same `status` as each tab.
+struct TerminalSummary: Equatable {
+    let open: Int
+    let stopping: Int
+    let running: Int
+    let unread: Int
+    /// New output on tabs that are not already marked unread.
+    let newOutput: Int
+
+    init(_ entries: [EmbeddedTerminal]) {
+        open = entries.filter(\.isAlive).count
+        stopping = entries.filter { $0.status == .stopping }.count
+        running = entries.filter { $0.status == .running }.count
+        unread = entries.filter { $0.status == .unread }.count
+        newOutput = entries.filter { $0.unseenOutput && $0.status != .unread }.count
+    }
+
+    /// Prefer unseen results and active turns. Never label a group of only stopping children as LIVE.
+    var top: TerminalStatus {
+        if unread > 0 { return .unread }
+        if running > 0 { return .running }
+        if open == 0 { return .ended }
+        return stopping == open ? .stopping : .live
+    }
+
+    /// "2 open · 1 running · 1 unread". New output is mentioned only when no turn state is.
+    var label: String {
+        var parts = ["\(open) open"]
+        if running > 0 { parts.append("\(running) running") }
+        if unread > 0 { parts.append("\(unread) unread") }
+        if stopping > 0 { parts.append("\(stopping) stopping") }
+        if running == 0 && unread == 0 && newOutput > 0 { parts.append("\(newOutput) new output") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Compact tab strip shown at the bottom of the detail pane while any embedded terminal exists.
 struct TerminalTabs: View {
     @ObservedObject var controller: ResumeController
     let onSelect: (EmbeddedTerminal?) -> Void
@@ -871,14 +1239,13 @@ struct TerminalTabs: View {
                     ForEach(controller.terminals) { entry in
                         tab(selected: controller.selectedID == entry.id, closable: !entry.isAlive) {
                             HStack(spacing: 5) {
-                                Circle().fill(entry.state.color).frame(width: 7, height: 7)
                                 Text(entry.projectName).foregroundStyle(.secondary)
                                 Text(entry.title).lineLimit(1).frame(maxWidth: 170, alignment: .leading)
                                 if let suffix = duplicateLabel(entry) {
                                     Text(suffix).font(.caption.monospaced()).foregroundStyle(.secondary)
                                 }
-                                Text(entry.state.label).font(.caption2.bold()).foregroundStyle(entry.state.color)
-                                if entry.unseenOutput { NewOutputBadge() }
+                                TerminalStatusBadge(status: entry.status)
+                                if entry.unseenOutput && entry.status != .unread { NewOutputBadge() }
                             }
                         } select: { onSelect(entry) }
                         .overlay(alignment: .trailing) {
@@ -907,19 +1274,22 @@ struct TerminalTabs: View {
         guard controller.terminals.contains(where: { other in
             other.id != entry.id && other.projectName == entry.projectName && other.title == entry.title
         }) else { return nil }
-        return entry.sessionID.map { String($0.suffix(6)) } ?? FolderPath.displayName((entry.cwd as NSString).deletingLastPathComponent)
+        return entry.shownSessionID.map { String($0.suffix(6)) } ?? FolderPath.displayName((entry.cwd as NSString).deletingLastPathComponent)
     }
 
     private func help(_ entry: EmbeddedTerminal) -> String {
-        let live = entry.state == .running ? "\nLIVE: Freehand's process is open; this does not mean a turn is running." : ""
-        if let id = entry.sessionID { return "\(id)\n\(TextSafety.singleLine(entry.cwd))\(live)" }
-        return "New session (local tab; Freehand assigns the session ID)\n\(TextSafety.singleLine(entry.cwd))\(live)"
+        let status = "\n\(entry.status.help)"
+        if let id = entry.sessionID { return "\(id)\n\(TextSafety.singleLine(entry.cwd))\(status)" }
+        if let found = entry.discovered {
+            return "New session \(found.id) (the one session Freehand created in this folder since it started)\n\(TextSafety.singleLine(entry.cwd))\(status)"
+        }
+        return "New session (local tab; Freehand assigns the session ID)\n\(TextSafety.singleLine(entry.cwd))\(status)"
     }
 
     private func accessibility(_ entry: EmbeddedTerminal) -> String {
-        var parts = [entry.projectName, entry.title, entry.state.spoken]
-        if entry.unseenOutput { parts.append("new output") }
-        parts.append(entry.sessionID.map { "session \($0)" } ?? "no session ID yet")
+        var parts = [entry.projectName, entry.title, entry.status.spoken]
+        if entry.unseenOutput && entry.status != .unread { parts.append("new output") }
+        parts.append(entry.shownSessionID.map { "session \($0)" } ?? "no session ID yet")
         return parts.joined(separator: ", ")
     }
 
@@ -943,6 +1313,12 @@ struct TerminalPane: View {
     let entry: EmbeddedTerminal
     let onBack: () -> Void
 
+    private var idLine: String {
+        if let id = entry.sessionID { return id }
+        if let found = entry.discovered { return "\(found.id) (found in this folder)" }
+        return "New session · ID assigned by Freehand"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -950,41 +1326,37 @@ struct TerminalPane: View {
                 Text("/").foregroundStyle(.tertiary)
                 Text(entry.title).fontWeight(.semibold).lineLimit(1)
                 Spacer()
+                Image(systemName: "link").foregroundStyle(.secondary)
+                    .help(ResultLinks.terminalHelp)
+                    .accessibilityLabel("Links help")
+                    .accessibilityHint(ResultLinks.terminalHelp)
                 switch entry.state {
                 case .ended(let message):
-                    Text("ENDED").font(.caption2.bold()).foregroundStyle(.secondary).help(message)
+                    TerminalStatusBadge(status: .ended).help(message)
                     Button("Back to History", action: onBack).keyboardShortcut(.defaultAction)
                 case .stopping:
-                    Text("STOPPING…").font(.caption2.bold()).foregroundStyle(.orange)
+                    TerminalStatusBadge(status: .stopping).help(TerminalStatus.stopping.help)
                 case .running:
-                    Text("LIVE · FREEHAND").font(.caption2.bold()).foregroundStyle(.green)
-                        .help("Freehand's process is open. This does not show whether it is working on a turn.")
+                    TerminalStatusBadge(status: entry.status).help(entry.status.help)
                     Button("Stop…") { controller.requestStop(entry.id) }
                         .disabled(controller.isBusy || controller.quitPending)
                         .help("Stop Freehand in this tab only. This can interrupt a turn; press Ctrl+D in the terminal to exit cleanly")
                 }
             }.padding([.horizontal, .top])
-            Text("\(entry.sessionID ?? "New session · ID assigned by Freehand")  ·  \(TextSafety.singleLine(entry.cwd))  ·  FREEHAND_HOME=\(TextSafety.singleLine(entry.freehandHome))")
+            Text("\(idLine)  ·  \(TextSafety.singleLine(entry.cwd))  ·  FREEHAND_HOME=\(TextSafety.singleLine(entry.freehandHome))")
                 .font(.caption.monospaced()).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding([.horizontal, .bottom])
+            if let message = entry.ended {
+                Text(message)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding([.horizontal, .bottom])
+            }
             Divider()
             TerminalHost(view: entry.view)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Divider()
-            Text(footer)
-                .font(.callout).foregroundStyle(entry.ended == nil ? Color.secondary : Color.primary)
-                .frame(maxWidth: .infinity, alignment: .leading).padding()
         }
-    }
-
-    private var footer: String {
-        if let ended = entry.ended {
-            return entry.isNew ? ended + " Freehand's new session, if it created one, appears in the sidebar after the list refreshes." : ended
-        }
-        let base = "Type in the terminal. Ctrl+D exits Freehand cleanly. It keeps running while you browse or resume other sessions; closing the window and Quit are held until every Freehand here ends."
-        guard entry.isNew else { return base }
-        return base + " Until this new session exits, its folder is reserved: the app does not resume or start another session there."
     }
 }
