@@ -30,8 +30,13 @@ Local mode reads `$FREEHAND_HOME/sessions`, or `~/.freehand/sessions` when
 - The sidebar groups sessions by project folder. Different paths to one folder (a
   symbolic link, a trailing slash) are merged into one group. Two projects with the same
   name in different folders stay separate, and the name is followed by the parent folder
-  (or the full path) to tell them apart. Search matches project, title, session ID and
-  folder, but not message text. Use **Refresh** (⌘R) to reload the list.
+  (or the full path) to tell them apart. Each project has a bold name and a
+  collapse chevron. Its sessions are indented below it as one-line rows: the title and how
+  long ago it was last active (such as `2h` or `3d`), or its terminal status if it has a tab.
+  Hover a header for its folder, or a session for its full title, session ID and date.
+  Click the magnifying glass at the top of the sidebar or press ⌘F to search by
+  project, title, session ID or folder (not message text). Press Esc in the search field
+  to clear and close it. Use **Refresh** (⌘R) to reload the list.
 - Selecting a session shows the newest 30 user and assistant messages. Use **Older** (⌘[),
   **Newer** (⌘]) and **Latest** (⌘L) to page. Rewound turns, tool events, reasoning,
   context-only messages and leading `<context>` blocks are not shown. Long messages
@@ -39,6 +44,13 @@ Local mode reads `$FREEHAND_HOME/sessions`, or `~/.freehand/sessions` when
   possibly wrong turns, if the journal has a line over 16 MB or a rewind after an
   unreadable line that may have been a prompt. If the journal changes while it is read
   or paged, use **Retry** or **Reload**.
+- Web links (`http`/`https`) in assistant messages are underlined; click one to open it in
+  your browser. A **Link** menu under such a message opens or copies each link, numbered
+  when there are several. The text itself is shown exactly as written (no Markdown) and
+  stays selectable. For `[https://label.example](https://target.example)`, only the
+  destination is linked and copied. URLs with credentials, more than 2,048 UTF-8 bytes
+  as written, or cut off by the preview limit stay plain text. Each message links up
+  to 200 URLs and lists up to 50 in the menu.
 - **Resume Here** checks the session, checks everything again right before starting, and
   then runs Freehand in a new terminal tab in the detail pane. There is no confirmation
   dialog; nothing starts on selection, Refresh or focus, only when you click. It does not
@@ -57,11 +69,12 @@ Local mode reads `$FREEHAND_HOME/sessions`, or `~/.freehand/sessions` when
 
 ### Projects
 
-- **Add Project Folder…** (toolbar, and the empty sidebar) adds an existing folder chosen in
+- **Add Project Folder…** (top of the sidebar or the empty sidebar) adds an existing folder chosen in
   a standard Open panel to Freehand's project list, and shows it again if it was hidden (see
   [Freehand's project settings](#freehands-project-settings)). It does not pin it.
-- Each project header has a pin button (and a context menu) to pin or unpin it, including
-  projects found from sessions. Pinned projects are listed first, even with no sessions yet.
+- Each project header has a pin button (filled when pinned; also in its context menu) to pin
+  or unpin it, including projects found from sessions. Pinned projects are listed first,
+  even with no sessions yet.
   Pins are local to this app and independent of Freehand's project list.
 - Pins are only folder paths, saved in the app's own preferences (`FreehandWorkspace.Projects`),
   separately for each `FREEHAND_HOME`. Unpinning removes the path from that list only.
@@ -116,17 +129,24 @@ Local mode reads `$FREEHAND_HOME/sessions`, or `~/.freehand/sessions` when
 
 ### New session
 
-- Each project header has a **New Session** button (speech bubble with +, also in its context
-  menu); an empty project also shows it in its row. One click checks the folder,
+- Each project header has a **New Session** button (+, also in its context menu); an empty
+  project also shows it in its row. One click checks the folder,
   `FREEHAND_HOME` and the `freehand` executable, checks them again right before starting, and
   starts Freehand in a new tab as `/usr/bin/env -C <folder> <freehand>`: no `--resume`, no
   prompt, no `-p`, nothing typed. There is no confirmation dialog. If Freehand asks whether
   to trust the folder or to sign in, answer it in the terminal.
 - The folder must be the real folder: a path through a symbolic link, with `..`, or one that
   was replaced between the two checks is refused, with the reason shown in the detail pane.
-- Freehand assigns the new session's ID; the app does not guess it. The tab is labelled
-  **New session** with a local tab number that is never shown or used as a session ID. It
-  keeps that tab while it runs and after it ends.
+- A **New session** row appears first under its project. Once Freehand creates
+  the session, Workspace checks for its ID and title while the terminal is open.
+  The sidebar checks about once a second; there's no need to refresh or exit.
+  **Back to History** returns to the matched conversation. A trust prompt can
+  delay creation.
+  Freehand's own session picker may omit an empty session until its first message.
+- Freehand doesn't tell the app which ID it created. For display only, Workspace
+  looks for a single new interactive session in the launch folder. If more than
+  one appears, it keeps the terminal separate rather than picking the latest.
+  The tab retains its own local identity and the folder stays reserved.
 - Until that Freehand exits, its folder is reserved: **New Session** shows the existing tab,
   and **Resume Here** is unavailable for any session in that folder, since one of them may be
   the new session. The folder is the one it started in: its path as started, any alias of it,
@@ -138,17 +158,37 @@ Local mode reads `$FREEHAND_HOME/sessions`, or `~/.freehand/sessions` when
 
 ### Sidebar status
 
-- A session with a terminal tab shows **LIVE**, **STOPPING…** or **ENDED** in its row, an eye
-  when its tab is shown, and a blue dot when it printed output while its tab was not shown.
-  New sessions get their own **New session** row under the project of the folder they started
-  in (if no listed project is that folder any more, the tab strip and footer still have it). A project
-  header shows a green count of open Freehand processes in that folder, whatever the search shows.
-- The sidebar footer lists every terminal tab (open count and new output) for a quick
-  return, even when the search hides it.
-- **LIVE** means Freehand's process is open. Neither it nor new output means Freehand is
-  working on a turn: output can be a redraw, and a quiet terminal can be busy.
-- Output that arrived before you last showed a tab never marks it afterwards, even if you
-  switch away again quickly.
+- Every terminal tab has one status, shown the same way in its sidebar row, the tab strip, the
+  terminal header and the footer menu:
+  - **LIVE** (green): Freehand's process is open and no turn is seen running.
+  - **RUNNING** (blue): Freehand is working on a turn.
+  - **UNREAD** (purple check): a turn finished while the tab was not shown (help: *Turn finished ·
+    unread*). It clears as soon as you show the tab. "Finished" includes an interrupted turn;
+    it says nothing about success.
+  - **STOPPING…** (orange) and **ENDED** (grey): the process is being stopped or has ended.
+    Stopping or exiting never marks a turn as finished.
+- A tab counts as shown when it is selected and the app is active. If a turn in the selected tab
+  finishes while the app is in the background, it is **UNREAD** until you return to the app.
+- RUNNING comes from Freehand's own session lock: during a turn Freehand keeps
+  `sessions/<id>/.state/session.lock` open. About twice a second, and only while a tab's Freehand
+  runs, the app lists the open files of its own direct child process (never any other process)
+  and looks for that file under the tab's `FREEHAND_HOME`. It never opens, reads or locks the file,
+  reads no terminal text and keeps no paths. This is best effort: turns shorter than about half
+  a second can be missed, a finished turn is reported up to about a second late, and if the
+  check fails the status stays as it was. It works the same for resumed and new sessions, also
+  after `/new`. The turn indicator does not identify sessions.
+- A blue arrow before the title marks the current session, whether you're viewing history
+  or a terminal. A blue dot marks new output in a background tab (not repeated next to
+  **UNREAD**). New output is separate from turns: it can
+  be a redraw, and it never makes a tab RUNNING or UNREAD. Output that arrived before you last
+  showed a tab never marks it afterwards, even if you switch away again quickly.
+- New-session rows come before saved history, newest first. If the project is
+  no longer listed, the tab strip and footer still have its terminals. A project
+  header, even when collapsed, shows the count of open processes with one
+  glyph for the most urgent of them (UNREAD, then RUNNING, then LIVE), whatever the search shows;
+  hover for the counts.
+- The sidebar footer lists every terminal tab with its status for a quick return, even when the
+  search hides it, with a short summary such as `2 open · 1 running · 1 unread`.
 
 ### Embedded terminal
 
@@ -157,10 +197,14 @@ Local mode reads `$FREEHAND_HOME/sessions`, or `~/.freehand/sessions` when
   low-contrast text for readability; Freehand can still supply its own colors.
 - Type directly in it. Keyboard, mouse, selection, copy and paste (⌘C, ⌘V) and resizing
   are handled by SwiftTerm. The header shows the project, title, full session ID, folder,
-  `FREEHAND_HOME` and whether Freehand is **LIVE**, **STOPPING…** or **ENDED**.
+  `FREEHAND_HOME` and the tab's status (**LIVE**, **RUNNING**, **STOPPING…** or **ENDED**).
+- Links in the terminal (plain URLs and OSC 8 hyperlinks) are highlighted under the pointer.
+  Click a web (`http`/`https`) link to open it in your browser; ⌥-click any link to copy it
+  without opening it; ⌘-click opens other kinds of links the way SwiftTerm does. Dragging
+  still selects text. Hover the link icon in the header for this summary.
 - Several sessions can run at once, one terminal per session ID (plus new sessions). While any terminal exists,
-  a tab strip above the detail pane lists **History** and one tab per session with its
-  project, title and **LIVE**, **STOPPING…** or **ENDED**. Matching project names and
+  a tab strip at the bottom of the detail pane lists **History** and one tab per session with its
+  project, title and status (see [Sidebar status](#sidebar-status)). Matching project names and
   titles show a short session ID. Hover for the full ID and folder. Choosing a tab, or a
   sidebar session that has one, shows that terminal and gives it keyboard focus. Choosing
   another session or **History** shows a history. Terminals in other tabs keep running,

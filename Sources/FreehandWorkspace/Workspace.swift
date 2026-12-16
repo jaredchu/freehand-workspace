@@ -82,9 +82,9 @@ struct ProjectSection<Header: View, Content: View>: View {
     private let pageSize = 5
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             header()
-                .font(.subheadline.weight(.semibold))
+                .font(.system(.body, design: .monospaced, weight: .bold))
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button { isExpanded.toggle() } label: {
                 Image(systemName: isExpanded ? "chevron.down" : "chevron.forward")
@@ -97,7 +97,11 @@ struct ProjectSection<Header: View, Content: View>: View {
             .accessibilityLabel(isExpanded ? "Collapse \(name)" : "Expand \(name)")
             .help(isExpanded ? "Collapse project" : "Expand project")
         }
-        .padding(.top, 4)
+        .padding(.horizontal, SidebarTree.bandPadding)
+        .padding(.vertical, 2)
+        // Neutral tonal band that follows light and dark appearance.
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .padding(.top, 8)
         .selectionDisabled()
         .onChange(of: query) {
             page = 1
@@ -108,19 +112,179 @@ struct ProjectSection<Header: View, Content: View>: View {
             let limit = page * pageSize
             content(limit)
             if count > pageSize {
-                HStack(spacing: 12) {
-                    if count > limit {
-                        Button("Show more (\(count - limit))") { page += 1 }
+                TreeRow {
+                    HStack(spacing: 12) {
+                        if count > limit {
+                            Button("Show more (\(count - limit))") { page += 1 }
+                        }
+                        if page > 1 {
+                            Button("Show less") { page = 1 }
+                        }
                     }
-                    if page > 1 {
-                        Button("Show less") { page = 1 }
-                    }
+                    .font(.callout)
+                    .buttonStyle(.borderless)
                 }
-                .font(.caption)
-                .buttonStyle(.borderless)
                 .selectionDisabled()
             }
         }
+    }
+}
+
+/// Keep the guide and child titles indented beneath the project name.
+enum SidebarTree {
+    static let bandPadding: CGFloat = 6
+    static let guideX: CGFloat = 14
+    static let indent: CGFloat = 36
+    static let columnMin: CGFloat = 230
+    static let columnIdeal: CGFloat = 290
+}
+
+/// A vertical guide with a short horizontal branch, like `├─` in a file tree.
+struct TreeBranch: Shape {
+    let showBranch: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let x = rect.minX + SidebarTree.guideX.rounded(.down) + 0.5
+        var path = Path()
+        path.move(to: CGPoint(x: x, y: rect.minY))
+        path.addLine(to: CGPoint(x: x, y: rect.maxY))
+        guard showBranch else { return path }
+        path.move(to: CGPoint(x: x, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.minX + SidebarTree.indent - 4, y: rect.midY))
+        return path
+    }
+}
+
+/// One child line of a project: indented under the project with the tree guide on its left. Decoration only; the
+/// content keeps its own controls, tag and accessibility.
+struct TreeRow<Content: View>: View {
+    var selected = false
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .padding(.leading, SidebarTree.indent)
+            .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+            .background(alignment: .leading) {
+                // Slightly taller than the row so consecutive guides read as one line.
+                TreeBranch(showBranch: !selected)
+                    .stroke(.tertiary, lineWidth: 1)
+                    .padding(.vertical, -4)
+                    .accessibilityHidden(true)
+            }
+            .overlay(alignment: .leading) {
+                if selected {
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.blue)
+                        .frame(width: SidebarTree.indent - 3, alignment: .trailing)
+                        .background(SidebarSelectionStyle())
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
+/// Keep the sidebar's native keyboard navigation, but let the arrow mark selection instead of a filled row.
+private struct SidebarSelectionStyle: NSViewRepresentable {
+    final class Marker: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            var parent = superview
+            while let view = parent {
+                if let table = view as? NSTableView {
+                    table.selectionHighlightStyle = .none
+                    return
+                }
+                parent = view.superview
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) {}
+}
+
+/// Keep the window title for the Window menu, but use the sidebar for navigation and search.
+struct WorkspaceSplit<Sidebar: View, Actions: View, Detail: View>: View {
+    @Binding var query: String
+    @ViewBuilder let sidebar: () -> Sidebar
+    @ViewBuilder let actions: () -> Actions
+    @ViewBuilder let detail: () -> Detail
+    @State private var columns: NavigationSplitViewVisibility = .all
+    @State private var searching = false
+    @FocusState private var searchFocused: Bool
+
+    private func closeSearch() {
+        query = ""
+        searching = false
+    }
+
+    private struct ToolIcon: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            Label(configuration).labelStyle(.iconOnly)
+                .frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 2) {
+            Spacer(minLength: 0)
+            Button {
+                columns = columns == .detailOnly ? .all : .detailOnly
+            } label: { Label("Toggle Sidebar", systemImage: "sidebar.left") }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .help("Toggle Sidebar (⌃⌘S)")
+            Button {
+                columns = .all
+                searching = true
+                searchFocused = true
+            } label: { Label("Search", systemImage: "magnifyingglass") }
+                .keyboardShortcut("f")
+                .help("Search projects and sessions (⌘F)")
+            actions()
+        }
+        .labelStyle(ToolIcon())
+        .buttonStyle(.borderless)
+        .controlSize(.large)
+        .padding(.leading, 86) // Leave room for the native window buttons.
+        .padding(.trailing, 12)
+        .frame(height: 40)
+    }
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: $columns) {
+            VStack(spacing: 0) {
+                if columns != .detailOnly { controls }
+                if searching {
+                    HStack {
+                        TextField("Project or title", text: $query)
+                            .textFieldStyle(.roundedBorder)
+                            .focused($searchFocused)
+                            .onAppear { searchFocused = true }
+                            .onExitCommand(perform: closeSearch)
+                        Button(action: closeSearch) { Label("Close Search", systemImage: "xmark.circle.fill") }
+                            .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+                            .help("Close Search (Esc)")
+                    }
+                    .padding(.horizontal, 12).padding(.bottom, 4)
+                }
+                // Switch tables only when entering or leaving filtered results, not on every keystroke.
+                sidebar().id(query.isEmpty)
+            }
+            .ignoresSafeArea(.container, edges: .top)
+            .navigationSplitViewColumnWidth(min: SidebarTree.columnMin, ideal: SidebarTree.columnIdeal)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            VStack(spacing: 0) {
+                if columns == .detailOnly { controls }
+                detail()
+            }
+            .ignoresSafeArea(.container, edges: .top)
+        }
+        .toolbar(.hidden, for: .windowToolbar)
+        .ignoresSafeArea(.container, edges: .top)
     }
 }
 
@@ -129,7 +293,7 @@ struct Workspace: View {
     @State private var query = ""
 
     var body: some View {
-        NavigationSplitView {
+        WorkspaceSplit(query: $query) {
             List(selection: $selected) {
                 ForEach(["Harbor", "Orchard"], id: \.self) { project in
                     let matches = Conversation.examples.filter {
@@ -138,19 +302,28 @@ struct Workspace: View {
                     if !matches.isEmpty {
                         ProjectSection(name: project, count: matches.count, query: query) { limit in
                             ForEach(matches.prefix(limit)) { session in
-                                VStack(alignment: .leading) {
-                                    Text(session.title)
-                                    Text("\(session.turns) turns").font(.caption).foregroundStyle(.secondary)
-                                }.padding(.vertical, 3).tag(session)
+                                TreeRow(selected: selected == session) {
+                                    HStack(spacing: 6) {
+                                        Text(session.title).lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        Text(Self.shortTurns(session.turns))
+                                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+                                    }
+                                }
+                                .help("\(session.title)\n\(session.turns) turns · sample data")
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("\(session.title), \(session.turns) turns")
+                                .tag(session)
                             }
                         } header: {
-                            Text(project)
+                            Text(project).lineLimit(1)
+                                .accessibilityLabel("Project \(project)")
                         }
                     }
                 }
             }
-            .searchable(text: $query, prompt: "Project or title")
-            .navigationSplitViewColumnWidth(min: 210, ideal: 255)
+        } actions: {
+            EmptyView()
         } detail: {
             if let selected {
                 History(session: selected).id(selected.id)
@@ -159,6 +332,11 @@ struct Workspace: View {
             }
         }
         .frame(minWidth: 760, minHeight: 440)
+    }
+
+    /// "42 turns", "10k turns": short enough for one sidebar line; the exact count is in the tooltip.
+    static func shortTurns(_ turns: Int) -> String {
+        turns >= 1_000 ? "\(turns / 1_000)k turns" : "\(turns) \(turns == 1 ? "turn" : "turns")"
     }
 }
 
@@ -177,6 +355,8 @@ struct FreehandWorkspace: App {
                 NSApp.setActivationPolicy(.regular)
                 NSApp.activate(ignoringOtherApps: true)
             }
-        }.defaultSize(width: 1020, height: 680)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1020, height: 680)
     }
 }

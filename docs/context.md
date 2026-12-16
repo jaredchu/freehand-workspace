@@ -4,13 +4,46 @@
 
 Find an earlier answer in a long conversation and continue in the correct
 project using Freehand's own terminal. Keep model, tool and session management
-in Freehand. Several embedded terminals, one per session, can now run side by side
-in tabs; new sessions can be started in pinned or discovered project folders; a fuller
-desktop workspace is still only a possible direction.
+in Freehand. The macOS SwiftUI app is a prototype, not a commitment to a fuller
+desktop workspace.
+
+## Next session
+
+1. Start in this checkout with `git status --short --branch` and `git diff`.
+   At handoff (2026-12-16), [link handling](#links) and [turn status](#activity-indicators)
+   were in progress. `ResultLinks.swift`, `TurnActivity.swift` and their matching
+   `*Tests.swift` files were untracked, so a diff alone misses them.
+2. Run `swift test` using the [build instructions](../README.md#run) after changes.
+   On December 16, all 106 tests passed after the [link fixes](#links). Separate
+   native checks used synthetic events, intercepted opens and a private pasteboard.
+   They reproduced both the wrong Markdown copy and the failed Unicode open before
+   the fixes. All 17 link checks passed afterward, including both menu actions for
+   each case. These checks stopped before launching a browser.
+3. For [new sessions](#new-session-sync), check the first sidebar row in
+   a project that already has more than five saved sessions. Confirm the live title
+   appears without a manual refresh and there is just one saved row after exit.
+   The [demo](../README.md#try-the-demo) covers paging and same-title navigation,
+   not local discovery or resume.
+
+## Next decision
+
+On December 16 the owner dropped the planned comparison with Freehand's `/resume`
+and web UI to focus on new-session behavior. The earlier proposal to proceed only
+if Workspace was faster without wrong-session opens is no longer a gate. No
+comparative timings were collected. [Upstream replay work](https://github.com/microsoft/FreeHand/pull/484)
+remains background, not a prerequisite.
 
 ## Current state
 
-The app has two modes. SwiftUI is still a prototype choice, not a commitment.
+The [app icon](../Assets/AppIcon.png) is a 1024 × 1024 transparent PNG. The
+local macOS bundle uses `AppIcon.icns` with 1× and 2× representations at 16,
+32, 128, 256 and 512 points. The [SwiftPM build](../README.md#run) creates an
+executable, not a Finder app; rebuilding it does not update an installed bundle.
+
+Local mode browses paged histories, resumes sessions in embedded tabs or Terminal.app,
+and starts new sessions in project folders. Multiple tabs can run concurrently;
+only one is visible. Sidebar search matches metadata, not message text.
+See [limitations](#limitations) before interpreting results.
 
 - `--demo` keeps the original mock-up in
   [Workspace.swift](../Sources/FreehandWorkspace/Workspace.swift). It shows four
@@ -45,7 +78,9 @@ The app has two modes. SwiftUI is still a prototype choice, not a commitment.
   so navigation, preview views and tab switches cannot drop, restart or duplicate a child.
   New sessions use the same serialized flow (checkingNew → confirmingNew → launchingNew →
   new tab) and the same tab lifecycle, under a local tab ID `new-N` that never changes.
-  Each tab also carries a "new output while not shown" flag for the sidebar.
+  Each tab also carries a "new output while not shown" flag and, separately, a turn state
+  (running, finished unread) from
+  [TurnActivity.swift](../Sources/FreehandWorkspace/TurnActivity.swift).
 
 ## Freehand 0.1.5 format assumptions
 
@@ -66,9 +101,10 @@ The app has two modes. SwiftUI is still a prototype choice, not a commitment.
 
 ## Safety
 
-- Reads only, except `config.json` `web_projects` when you confirm Hide Project or choose a
-  folder with Add Project Folder (see below). The app makes no network calls and keeps no
-  caches or logs.
+- Browsing is read-only. **Hide Project** (no confirmation dialog) and **Add Project
+  Folder…** are the only actions that change Freehand's `web_projects` in `config.json`.
+  [Pins](#projects-and-new-sessions) live in app preferences. The app makes no network
+  calls and keeps no caches or logs.
   Session folders, `session.json`, `log/` and `journal.jsonl` are opened with
   `O_NOFOLLOW`, so symlinks there are refused. Malformed, mismatched or relative-cwd
   sessions are skipped and counted in the sidebar footer.
@@ -237,9 +273,11 @@ The app has two modes. SwiftUI is still a prototype choice, not a commitment.
   `/usr/bin/env -C <folder> <freehand>`, each value one argv item, with the same
   environment as a resume (`PWD`, `FREEHAND_HOME`, `TERM`). No `--resume`, `-p`, shell or
   input; trust and sign-in prompts are Freehand's own.
-- Freehand 0.1.5 does not report an interactive session's ID when it starts, and the app
-  never infers it (not from the newest session or from files). The tab is keyed by a local
-  `new-N` that is never shown as a session ID, passed to the CLI or saved. To avoid a second
+- Freehand 0.1.5 creates `session.json` after any trust prompt, before the first
+  message, and can set the title later. Its own `all_sessions()` list skips empty
+  sessions. The interactive CLI does not report a session ID at launch. The tab
+  keeps a local `new-N` key that is never shown as a session ID, passed to the CLI
+  or saved. To avoid a second
   writer on the session it may create, the folder is reserved while that child is alive
   (running or stopping): another new session there only shows the existing tab, and an
   embedded resume of any session whose cwd is that folder is refused at request (before any
@@ -263,10 +301,72 @@ The app has two modes. SwiftUI is still a prototype choice, not a commitment.
   ends the reservation ends, the tab stays (ENDED) until closed, and the session list is
   refreshed.
 
+### New-session sync
+
+- Before the final folder re-check, Workspace snapshots session folder names off
+  the main thread. If this fails, the tab stays separate. An ended tab's last scan
+  cannot claim a session created by a later **New Session** launch: only names
+  present before that launch are eligible. This does not cover `/new` typed into
+  a different terminal during that final scan.
+  [SessionSync.swift](../Sources/FreehandWorkspace/SessionSync.swift) looks for new
+  IDs once a second while the tab runs and once after exit. It retries incomplete
+  metadata and ignores pre-existing sessions, other folders and non-interactive jobs.
+  Only new candidates are read (at most 50 per pass); the history list refreshes when
+  the matches or titles change. No writes to Freehand, terminal scraping or prompts.
+- The sidebar puts new tabs first under their project, newest first, outside the
+  saved-session page limit. A unique new interactive session in that folder replaces
+  its placeholder, keeping a single row with the title and terminal status. This is
+  a display match, not proof of ownership. A concurrent external session can look
+  like the only match before this tab creates one. Multiple matches (including
+  `/new`) clear the match even when another candidate is unreadable. A partial
+  write can delay the first match. The folder reservation is unchanged.
+- The sidebar follows the visible match of the selected new tab so **Back to
+  History** opens that conversation. A background match does not change the
+  selection. Hidden matches stay out of sidebar rows and project counts, but
+  the tab remains accessible from the tab strip and footer.
+- December 16: in disposable populated and empty projects, the native sidebar
+  picked up metadata written by Freehand 0.1.5's `session.create` before any
+  messages. Two title updates appeared without Refresh, with one row remaining
+  after exit. The test used a synthetic terminal child calling Freehand's local
+  metadata functions, not a signed-in model session. Separate native checks covered
+  rapid relaunch, hidden projects, ambiguous matches with an incomplete folder,
+  returning to history and preserving another selection.
+
 ### Activity indicators
 
-- Tab state (LIVE, STOPPING…, ENDED) comes from the controller's own process events. LIVE
-  means the process is open, not that a turn is running.
+- A single blue arrow in the sidebar tree gutter marks the displayed session.
+  A shown terminal takes precedence over the saved history selection, including
+  before a new session has an ID. The arrow replaces the filled row and eye icon;
+  status badges and background-output dots are independent.
+- Each tab has one `TerminalStatus`, used by the tab strip, terminal header, sidebar rows,
+  project headers and footer menu: STOPPING… and ENDED from the controller's own process
+  events; otherwise RUNNING while a turn is seen, UNREAD when one finished unseen, else LIVE
+  (process open, no turn seen).
+- Turns: Freehand 0.1.5's `Agent.submit` runs each turn inside
+  `open(<session>/.state/session.lock)` with `flock(LOCK_EX|LOCK_NB)` and closes the file
+  before printing its final summary. Freehand prints no bell and reports no new session ID,
+  so the app watches that open file in its own children. While at least one tab's process is
+  running (not stopping or ended), one polling task runs a round every 0.5 s; rounds never
+  overlap and polling stops with the last running tab. Each round, on the main actor, takes
+  each running tab whose SwiftTerm process is running with a positive pid; off the main actor
+  it resolves the tab's `FREEHAND_HOME/sessions` (lexical, through the resolved home, and
+  resolved itself) and calls `TurnProbe.sample`: `proc_pidinfo(PROC_PIDTBSDINFO)` must show
+  `pbi_ppid == getpid()` (before and after listing), `PROC_PIDLISTFDS` (at most 4096
+  descriptors, else unknown), then `proc_pidfdinfo(PROC_PIDFDVNODEPATHINFO)` for vnode
+  descriptors only, matching exactly `<root>/<valid session ID>/.state/session.lock` byte for
+  byte. Any failure is `unknown`. No other process is enumerated or inspected, no file is
+  opened, read or locked, nothing is logged, and only held/released/unknown is returned. Any
+  valid session ID counts, so `/new` within a tab still works; the ID is never used to bind
+  or guess a session.
+- `TurnActivity` (pure): `held` → running; the first `released` → settling (still shown as
+  RUNNING); a second `released` → finished; `unknown` changes nothing. A finish is unread
+  unless the tab was attended (selected while the app is active) when either released sample
+  was taken, at apply time, or acknowledged in between. Showing the tab (selection, or the app
+  becoming active with it selected) clears unread. Stop and exit reset the state, so neither
+  is ever a completion, and the second sample means a child closing its files while it exits
+  ends the tab before a finish is confirmed. Results are applied only if the tab still has
+  the same ID, view and pid and is still running, and only when the state changed, so late
+  results for closed, stopped, ended or replaced tabs do nothing.
 - New output: each terminal registers SwiftTerm 1.99.6's
   `LocalProcessTerminalView.setProcessOutputHandler`, which carries no data. The handler
   only checks a lock-protected flag, armed while the tab is alive, not shown and not already
@@ -278,6 +378,34 @@ The app has two modes. SwiftUI is still a prototype choice, not a commitment.
   the controller finds the tab by view identity, so late notifications for closed, ended or
   now-shown tabs change nothing. Showing a tab clears its mark; closing a tab removes the
   handler. No polling, no history scans, nothing stored.
+
+### Links
+
+- [ResultLinks.swift](../Sources/FreehandWorkspace/ResultLinks.swift) checks ordinary clicks: a link
+  may be opened only if it is `http`/`https` written as `scheme://`, has a non-empty host, no
+  `@` in the authority (so no user name or password), no whitespace, control or format
+  characters, no backslash, and at most 2,048 UTF-8 bytes in the source text, before
+  percent encoding. Copies refuse control characters (a
+  pasted newline could run a command).
+- Live terminal: SwiftTerm 1.99.6's own link detection and reporting (implicit URLs and
+  OSC 8) with `linkHighlightMode = .hover`. `FreehandTerminalView` records the click's
+  modifiers only for the duration of `mouseUp`, during which SwiftTerm calls
+  `requestOpenLink` synchronously; outside a click a request does nothing. ⌥ copies the full
+  destination without opening; a plain click passes only policy-approved web links to
+  `super.requestOpenLink` (SwiftTerm's own checks and opening); ⌘ passes any link to it;
+  shift and control clicks do nothing. The hand cursor shows for web links, and for others
+  only while ⌘ is held. Selection and ⌘C stay SwiftTerm's.
+- History: assistant text is shown as `Text(AttributedString)` built from the exact text;
+  only link runs get a `.link` URL and an underline, nothing is parsed as Markdown, and the
+  text stays selectable. Detection scans for `http://`/`https://` not preceded by an ASCII
+  letter or digit, runs to whitespace, an angle bracket, a double quote or a backtick, drops trailing punctuation and unmatched
+  closing brackets (so Markdown `[t](url)` and `(url).` work and `…/X_(y)` keeps its
+  parentheses), and skips URLs cut off by the preview or failing the policy. At most 200 links per
+  message. When a URL runs into `](`, the scanner treats it as a Markdown label
+  and resumes looking for the destination. The `openURL` action accepts only web
+  destinations detected in that message. It does not reapply the source length
+  limit to the longer percent-encoded URL. A per-message **Link(s)** menu opens or copies each distinct link
+  (numbered, up to 50).
 
 ## Costs
 
@@ -315,20 +443,31 @@ The app has two modes. SwiftUI is still a prototype choice, not a commitment.
 - A Freehand exit code of 125, 126 or 127 is reported as an `env` or launch problem.
 - If Terminal is not running, macOS may open an extra empty window. Automation permission
   must be granted the first time.
-- Nothing refreshes automatically. **Refresh** reloads the list and, if the open
-  session's journal changed, its preview. Search covers names, IDs and folders, not
-  message text.
+- Outside new-session sync, the list reloads at startup, after a successful
+  project-list save, when a new-session child exits and on **Back to History**.
+  Use **Refresh** for external changes; it also reloads a changed open preview.
 - Change detection relies on file timestamps. On file systems with coarse timestamps
   (such as HFS+), a same-length rewrite within the same second may go unnoticed.
 - Sessions whose cwd contains `..` cannot be resumed from the app.
+- Links: user prompts are not linked; a Markdown link's title is not clickable (its URL is);
+  a URL running directly into following non-space text (such as CJK) includes that text and
+  may be refused. Whether a plain click reaches the app at all, and how SwiftTerm detects
+  links, is SwiftTerm's behavior.
 - New sessions: the folder reservation covers this app only, and only sessions whose cwd
   is exactly that folder. A Freehand that changes folder, or another app, is not covered.
   There is a short window between the re-check and `env -C` where a folder swap is not
-  detected. The new session is found only by Refresh after it exits; while it runs, resuming
+  detected. While the new session runs, resuming
   any other session in that folder is blocked, even ones that cannot be the new one.
 - Activity: "new output" also counts screen redraws, cursor movement and echoed typing;
   it says nothing about whether a turn is running. Output while the window is in the
   background but the tab is shown is not marked. Marks are not kept after relaunch.
+- Turns are best effort and specific to Freehand 0.1.5's lock handling. A turn shorter
+  than the 0.5 s interval can be missed; a finish shows up to about 1 s late. Only the direct
+  child is checked: a `freehand` wrapper that forks the real CLI as a grandchild shows only
+  LIVE. If sampling keeps failing during a turn, RUNNING stays until a later sample or the
+  exit. "Finished" includes interrupted turns and failures. "Attended" means selected while
+  the app is active; a minimized or covered window still counts as attended. Unread marks
+  are not kept after a tab ends or after relaunch.
 - Folder groups, missing-folder warnings and the sidebar's reserved state are computed from
   the last Refresh (or pin); a folder renamed or linked since then shows under its old path
   until the next Refresh. The launch actions capture the folder again, so they can be stricter
@@ -349,7 +488,7 @@ The app has two modes. SwiftUI is still a prototype choice, not a commitment.
 - Folder captures run in background tasks that cannot be interrupted: a request whose
   capture stalls on an unresponsive volume stays busy until it returns, though the window
   stays responsive and Quit drops it.
-- Not yet measured with large real journals or against Freehand's own `/resume`.
+- Indexing time for the largest real journals has not been measured.
 
 ## Tests
 
@@ -369,6 +508,10 @@ tab shown again without restart, a pinned Stop of one child while the other runs
 of Terminal while children live, and quit with two children (decline keeps both; confirm
 stops both, drops a pending check, starts nothing while draining, answers once after both
 are reaped and restores the window guard).
+
+[SessionSyncTests](../Tests/FreehandWorkspaceTests/SessionSyncTests.swift) exercise delayed
+session creation, title changes, placeholder replacement, ambiguous matches, stale results,
+exit and an unavailable launch baseline using synthetic folders and a terminal fixture.
 
 Project and new-session tests: `ProjectTests` covers lexical and `realpath` folders, folder
 identity through a link, pin storage (scoped by `FREEHAND_HOME`, deduplicated by alias,
@@ -413,6 +556,26 @@ save, pins and sessions kept, add not pinning, a failure changing nothing with a
 omits the contents and blocks further saves until dismissed, one save at a time, and a Refresh
 that read the file before a save not overwriting it.
 
+`ResultLinksTests` uses synthetic text only: link detection (trailing punctuation, balanced
+and unmatched parentheses, Markdown links, quotes, backticks, angle brackets, newlines,
+case, Unicode, several links), refusal of other schemes, credentials, missing hosts,
+backslashes, format characters and over-long links, attributed text that keeps every
+character and marks only links, distinct menu labels, the click and open decisions, copying
+to a private disposable pasteboard (refused copies leave it alone), and a disposable
+`FreehandTerminalView` routing ⌥, plain and ⌘ clicks to a stubbed open action or a copy
+closure. Nothing is opened. Real mouse events over a terminal link and the SwiftUI menu are
+not exercised.
+
+`TurnActivityTests` covers the pure turn state (hidden vs seen finishes, acknowledgement
+while settling, unknown and idle samples never completing, stop and exit resetting), status
+labels and help, and exact lock-path matching. With stubbed samples and real PTY children it
+checks background completion unread until shown, completion while shown, an inactive app,
+output marking only the output flag, sampling failures and exit never completing, stale samples
+after close and replacement, stop during a turn, and polling stopping with the last running
+tab. With the real Darwin probe, a synthetic `freehand` holding `.state/session.lock` open is
+seen only while it holds it, only under its own `FREEHAND_HOME`, and other, missing or reaped
+pids are unknown; end to end, a hidden tab goes RUNNING then UNREAD until shown.
+
 `DirectLaunchTests` covers the one-click actions: a direct embedded resume and a direct new
 session (real PTYs) each run the preflight and the final re-check and start exactly one
 child, repeated clicks while checking are ignored, and later clicks only show the existing
@@ -427,9 +590,3 @@ pause before checking that a superseded Refresh was discarded and a delayed lock
 launch failure reported by SwiftTerm itself (fork failure), the Open panel and the SwiftUI
 views themselves (tab strip, sidebar rows and headers, context menu, inline notices, the Stop
 and Quit alerts) are not exercised.
-
-## Next decision
-
-Is project navigation useful even if [web replay improves](https://github.com/microsoft/FreeHand/pull/484)?
-Compare finding an older answer against Freehand's `/resume` and web interfaces, and
-time indexing for the largest real journals.
