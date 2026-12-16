@@ -10,14 +10,19 @@ desktop workspace.
 ## Next session
 
 Start with the [first-release checklist](first-release.md) and [user guide](guide.md).
-The December 16 development checkpoint `b336a31` includes the app icon, selection
-arrow, links, turn status and live session sync. It is not a release. The next
-engineering work is the [open sync review](first-release.md#session-sync-review),
-not the earlier comparison with other clients. Fixes still need approval for
-one more review round.
+The December 16 development checkpoint `b336a31` includes the app icon,
+selection arrow, links, turn status and live session sync. The local installation
+predates the subsequent sync repairs. See the [release checks](first-release.md#session-sync-review)
+for the remaining release work. Independent sync review passed with all 12
+findings addressed. The owner approved the MIT license. Confirm the version,
+distribution format and publication approval before tagging.
 
-- Run `swift test` using the [build instructions](../README.md#run). The clean
-  checkpoint passed 116 tests, including ten sync tests. Earlier, 17 separate
+- Run `swift test` using the [build instructions](../README.md#run). After the
+  search repair, 124 tests passed (86 Workspace, 38 Core), along with 18
+native scenarios using isolated fixtures. A SwiftUI
+  check verified that searches for a saved ID or title exclude unrelated live
+  rows during a metadata rewrite. The hidden parent alias check also covered
+  first discovery and failed reads. Earlier, 17 separate
   native [link checks](#links) passed after reproducing and fixing incorrect
   Markdown copies and failed Unicode opens. They used a private pasteboard and
   intercepted opens before a browser launch.
@@ -289,10 +294,10 @@ See [limitations](#limitations) before interpreting results.
   form, a captured canonical path equal to that path, or the device and inode
   captured at launch. The original path is not reinterpreted through a later
   mapping. If folder A is renamed and replaced by a link to B, a refresh may
-  group saved rows from A under B. B should not show A's terminal, but the
-  [open sync review](first-release.md#session-sync-review) identifies a separate
-  lookup by discovered session ID that may still route a saved row to it.
-  Check the folder and session ID after a move. The reservation still covers
+  group saved rows from A under B. For both row status and navigation, the
+  sidebar checks the captured **project folder** before using a new tab's
+  discovered ID. The saved row under B opens history, not A's terminal. The
+  renamed A keeps its own tab row if listed. The reservation still covers
   sessions at the original launch path and the renamed
   folder (same inode). A tab whose folder no listed project names is still in the tab strip
   and footer menu. The sidebar compares against the Refresh snapshot; the controller
@@ -307,15 +312,21 @@ See [limitations](#limitations) before interpreting results.
 ### New-session sync
 
 - Before the final folder re-check, Workspace snapshots session folder names off
-  the main thread. If this fails, the tab stays separate. An ended tab's last scan
-  cannot claim a session created by a later **New Session** launch: only names
-  present before that launch are eligible. This does not cover `/new` typed into
-  a different terminal during that final scan.
-  [SessionSync.swift](../Sources/FreehandWorkspace/SessionSync.swift) looks for new
-  IDs once a second while the tab runs and once after exit. It retries incomplete
-  metadata and ignores pre-existing sessions, other folders and non-interactive jobs.
-  Only new candidates are read (at most 50 per pass); the history list refreshes when
-  the matches or titles change. No writes to Freehand, terminal scraping or prompts.
+  the main thread. If this fails, the tab stays separate.
+  [SessionSync.swift](../Sources/FreehandWorkspace/SessionSync.swift) polls about
+  once a second, ignoring old IDs, other folders and non-interactive jobs. It reads
+  at most 50 new candidates per pass. No writes to Freehand or terminal scraping.
+- After exit, the first successful directory listing limits subsequent scans to
+  those candidates. An incomplete scan can retry, up to ten scans in total while
+  the tab remains open. A later launch in the same folder further limits the IDs
+  to those present before that launch. A different folder imposes no cutoff.
+  An external session or `/new` before the first listing may still be ambiguous.
+- The store compares the committed catalog (including hidden sessions) with the
+  matches reported by the sync controller, ignoring journal timestamps. If a
+  match is missing or stale it retries after 1, 2, 4, 8 and 16 seconds, stopping
+  when the catalog catches up. A sync change during a slow reload queues one
+  follow-up rather than cancelling that reload. A permanently unreadable file
+  can outlast recovery; use **Refresh** after the file becomes readable.
 - The sidebar puts new tabs first under their project, newest first, outside the
   saved-session page limit. A unique new interactive session in that folder replaces
   its placeholder, keeping a single row with the title and terminal status. This is
@@ -323,13 +334,23 @@ See [limitations](#limitations) before interpreting results.
   like the only match before this tab creates one. Multiple matches (including
   `/new`) clear the match even when another candidate is unreadable. A partial
   write can delay the first match. The folder reservation is unchanged.
-- The sidebar tries to follow the visible match of the selected new tab so
-  **Back to History** opens that conversation. Unhiding a project without a
-  metadata change may leave the previous selection in place. Check the folder
-  and session ID after restoring a project. See the [open sync review](first-release.md#session-sync-review)
-  for this case and overlapping launches in different folders.
-  A background match does not change the selection. Hidden matches stay out of sidebar rows and project counts, but
-  the tab remains accessible from the tab strip and footer.
+- If a metadata rewrite temporarily removes a discovered session from the
+  catalog, its cached row uses the same `LocalSession.matches` predicate as a
+  saved row. Clearing search restores it without duplicating a recovered row.
+  A tab with no session ID yet keeps its placeholder under a listed project.
+  The query does not change the project's live count or the active terminal.
+- The sidebar follows the selected new tab's visible match in its launch
+  folder. It observes the match itself, so changing only a parent project's
+  visibility updates **Back to History** even if session metadata is unchanged.
+  A background match does not change the selection. Tabs remain accessible from
+  the strip and footer even when hidden from project rows and counts.
+- A new tab can retain its discovered session during a metadata rewrite. The
+  store tracks the working folder and absolute parent project of these matches
+  separately from readable catalog entries. It resolves new paths off the main
+  thread and captures them again on each refresh. With hidden projects, it
+  withholds the tab's row and live count until its paths have been checked.
+  A late result cannot overwrite a newer refresh. See the
+  [sync regression checks](first-release.md#session-sync-review).
 - December 16: in disposable populated and empty projects, the native sidebar
   picked up metadata written by Freehand 0.1.5's `session.create` before any
   messages. Two title updates appeared without Refresh, with one row remaining

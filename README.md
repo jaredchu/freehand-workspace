@@ -53,7 +53,7 @@ session IDs and folders, not message text. Select a conversation to preview it.
   idle session in another window may not be detected.
 - **New Session** starts Freehand in the project folder. The new row appears
   first and follows the session title when Workspace finds a single match.
-  [Known sync limitations](docs/first-release.md#session-sync-review) apply.
+  See [how Workspace matches sessions](docs/guide.md#new-session).
 - **RUNNING** means a turn is in progress. **UNREAD** means a turn ended while
   you were away, not that it succeeded. See [terminal status](docs/guide.md#sidebar-status).
 
@@ -75,6 +75,6 @@ verification and [limitations](docs/context.md#limitations).
 
 ## License and credits
 
-No project license has been selected yet. Third-party licenses apply to their
-respective components: [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm/blob/2ac12e98beadedc67cd56e622285a38f369075b8/LICENSE)
+Freehand Workspace is licensed under the [MIT License](LICENSE).
+Third-party licenses apply to their respective components: [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm/blob/2ac12e98beadedc67cd56e622285a38f369075b8/LICENSE)
 and Emil Löfquist’s [Adwaita Dark color scheme](docs/kitty-adwaita-LICENSE.txt).

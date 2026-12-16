@@ -200,13 +200,18 @@ struct EmbeddedTerminal: Identifiable {
     /// Sessions matched so far, to tell when the sidebar should reload.
     fileprivate var syncMatches: [LocalSession] = []
     fileprivate var syncUnrelated: Set<String> = []
-    /// One more look after the child exits, so the final title is shown.
+    /// Looks after the child exits, so the final title is shown: until one reads every candidate, at most `finalLooks`.
     fileprivate var finalSync = false
-    /// Set once a later new session was launched after this tab ended: only names listed before that launch can still be
-    /// this tab's, since anything newer may be the later launch's. Applied to in-flight results too.
+    /// Final looks left; each one, listed or not, uses one, so a name that stays unreadable cannot keep it looking.
+    fileprivate var finalLooks = 0
+    /// The first look after exit has listed the folder; later retries only re-read the names it offered.
+    fileprivate var finalFenced = false
+    /// Only these names can still be this tab's. Set by the first look after exit (to the names it listed), and by a later
+    /// new session launched in this folder after this tab ended (to names listed before that launch, since anything newer
+    /// may be that launch's). Both only narrow it. Applied to in-flight results too.
     fileprivate var syncLimit: Set<String>?
 
-    /// Its created session is still looked for: while alive, and once after it ends.
+    /// Its created session is still looked for: while alive, and for a few looks after it ends.
     var needsSessionSync: Bool { knownSessions != nil && (isAlive || finalSync) }
 
     /// What every view shows for this tab. Stopping and ended win; then a running turn, then an unread finished one.
@@ -408,6 +413,9 @@ final class ResumeController: ObservableObject {
     private var turnPollGeneration: UInt64 = 0
     /// Pause between rounds looking for the sessions new-session tabs created.
     var sessionSyncInterval: TimeInterval = 1
+    /// Looks a new-session tab takes after its child exits, at most (one per round). It stops earlier once a look reads
+    /// every candidate, so metadata still being written (here or by a session in another folder) is retried a few times.
+    var finalSyncLooks = 10
     /// Lists session names. Always called off the main actor.
     var listSessions: @Sendable (FreehandHome) throws -> Set<String> = { @Sendable home in
         try SessionDiscovery.sessionIDs(home: home)
@@ -445,10 +453,26 @@ final class ResumeController: ObservableObject {
 
     func entry(_ id: String) -> EmbeddedTerminal? { terminals.first { $0.id == id } }
 
-    /// The tab a sidebar session row shows: the session's own resume tab, else the new-session tab whose created session
-    /// it was found to be. Display and navigation only; launch checks use `entry` and the folder reservation.
+    /// The session's own resume tab, else the newest new-session tab whose created session it was found to be, wherever
+    /// that tab was launched. The sidebar uses `tab(forSession:in:)`, which also applies launch-folder membership.
     func tab(forSession id: String) -> EmbeddedTerminal? {
         entry(id) ?? terminals.last { $0.discovered?.id == id }
+    }
+
+    /// Every session new-session tabs currently match (each tab's confirmed matches, once per ID), whether or not one is
+    /// shown as the tab's own. The session list reconciles its committed catalog against them.
+    var syncedSessions: [LocalSession] {
+        var seen = Set<String>()
+        return terminals.flatMap(\.syncMatches).filter { seen.insert($0.id).inserted }
+    }
+
+    /// The tab a sidebar session row listed under the project folder `project` (as captured at Refresh) shows and opens:
+    /// the session's own resume tab, else the newest new-session tab whose created session it was found to be and that
+    /// was launched in that folder (`isNewSession`, the rule that lists its placeholder and decides its reservation). A
+    /// found session grouped under an unrelated folder (its launch path was renamed and now links there) neither shows
+    /// that tab's status nor opens it. Display and navigation only; launch checks use `entry` and the folder reservation.
+    func tab(forSession id: String, in project: FolderInfo) -> EmbeddedTerminal? {
+        entry(id) ?? terminals.last { $0.discovered?.id == id && $0.isNewSession(in: project) }
     }
 
     var selected: EmbeddedTerminal? { selectedID.flatMap(entry) }
@@ -707,9 +731,13 @@ final class ResumeController: ObservableObject {
             selectedID = reserved.id
             return
         }
-        // An ended tab may still take its final look. Whatever appears from now on could be this launch's, so that look
-        // is fenced to names listed before this launch, or dropped when there is no such list.
+        // An ended tab may still take its final looks. If it was launched in the folder this launch records (its launch
+        // path or the device and inode captured then, `NewSessionPlan.reserves`), whatever appears from now on could be
+        // this launch's, so those looks are fenced to names listed before this launch, or dropped when there is no such list.
+        // A tab launched in another folder only ever claims sessions recorded in its own folder, which this launch's
+        // session is not, so it keeps looking for its own, also one created after this launch listed its baseline.
         for index in terminals.indices where terminals[index].finalSync {
+            guard case .fresh(_, let earlier) = terminals[index].launch, earlier.reserves(plan.folderInfo) else { continue }
             if let known {
                 terminals[index].syncLimit = terminals[index].syncLimit?.intersection(known) ?? known
             } else {
@@ -889,14 +917,7 @@ final class ResumeController: ObservableObject {
     /// One round: lists and reads off the main actor, then applies each result to the tab it was taken for.
     private func syncSessions(generation: UInt64) async -> Bool {
         guard generation == sessionSyncGeneration, !Task.isCancelled else { return false }
-        let targets = terminals.compactMap { entry -> SyncTarget? in
-            guard entry.needsSessionSync, case .fresh(_, let plan) = entry.launch, let known = entry.knownSessions else {
-                return nil
-            }
-            let request = NewSessionSync.Request(home: FreehandHome(path: plan.freehandHome), folder: plan.cwd,
-                                                 known: known, unrelated: entry.syncUnrelated, limit: entry.syncLimit)
-            return SyncTarget(id: entry.id, view: entry.view, request: request, final: !entry.isAlive)
-        }
+        let targets = syncTargets()
         guard !targets.isEmpty else { return true }
         let (list, load) = (listSessions, loadSession)
         let requests = targets.map(\.request)
@@ -908,19 +929,43 @@ final class ResumeController: ObservableObject {
         return true
     }
 
+    /// Every tab that still looks for its session, with its request as a round takes it now. Internal so tests can take
+    /// and deliver rounds by hand.
+    func syncTargets() -> [SyncTarget] {
+        terminals.compactMap { entry -> SyncTarget? in
+            guard entry.needsSessionSync, case .fresh(_, let plan) = entry.launch, let known = entry.knownSessions else {
+                return nil
+            }
+            let request = NewSessionSync.Request(home: FreehandHome(path: plan.freehandHome), folder: plan.cwd,
+                                                 known: known, unrelated: entry.syncUnrelated, limit: entry.syncLimit)
+            return SyncTarget(id: entry.id, view: entry.view, request: request, final: !entry.isAlive)
+        }
+    }
+
     /// Applies a round's result only to the same tab (ID and view) while it still looks for its session. Publishes only
     /// real changes; a changed set of matches (a new one, a new title) asks the session list to reload.
+    ///
+    /// After the child exits, each look uses one of `finalSyncLooks`; the looks end once one reads every candidate. The
+    /// first look after exit that lists the folder fences the tab to the names it listed, so a retry re-reads only those
+    /// (another folder's session still being written, its own metadata half-written) and never claims a name that
+    /// appeared later. A later launch in this folder narrows the fence further (`startNew`), also while a look is in flight.
     func applySync(_ result: NewSessionSync.Result?, to target: SyncTarget) {
         guard let index = terminals.firstIndex(where: { $0.view === target.view }), terminals[index].id == target.id,
               terminals[index].needsSessionSync else { return }
         var entry = terminals[index]
         var changed = false
         if target.final {
-            entry.finalSync = false
+            entry.finalLooks -= 1
+            if result?.complete == true || entry.finalLooks <= 0 { entry.finalSync = false }
             changed = true
         }
         if var result {
-            // A result taken before a later launch fenced this tab: names outside the fence may be that launch's.
+            if target.final && !entry.finalFenced {
+                entry.finalFenced = true
+                entry.syncLimit = entry.syncLimit?.intersection(result.candidates) ?? result.candidates
+            }
+            // A result taken before the tab was fenced (by a later launch, or by its first look after exit): names outside
+            // the fence may be that launch's, or may have appeared since.
             if let limit = entry.syncLimit { result.matches.removeAll { !limit.contains($0.id) } }
             if !result.unrelated.isSubset(of: entry.syncUnrelated) {
                 entry.syncUnrelated.formUnion(result.unrelated)
@@ -958,7 +1003,10 @@ final class ResumeController: ObservableObject {
         let message = failure ?? exitMessage(code, stopped: terminals[index].state == .stopping)
         terminals[index].view.activity.invalidate()  // lifetime change: pending output notifications are stale
         terminals[index].turn.end()  // an exit is never a finished turn
-        if terminals[index].knownSessions != nil { terminals[index].finalSync = true }  // before `ended`, so sync continues
+        if terminals[index].knownSessions != nil {  // before `ended`, so sync continues
+            terminals[index].finalSync = true
+            terminals[index].finalLooks = max(1, finalSyncLooks)
+        }
         terminals[index].state = .ended(message)
         if stopConfirmation == terminals[index].id { stopConfirmation = nil }
         if terminals[index].isNew { newSessionsEnded += 1 }

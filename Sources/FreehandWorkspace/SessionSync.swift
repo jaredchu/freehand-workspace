@@ -31,6 +31,9 @@ enum NewSessionSync {
         var unrelated: Set<String> = []
         /// Every new name was read. False while one is still being written (retried next round) or over the limit.
         var complete = true
+        /// Every new name this round's listing offered (within the request's limit), read or not. An ended tab's first
+        /// look after exit fences its later retries to these names.
+        var candidates: Set<String> = []
 
         /// The one session to show, when it is unambiguous.
         var unique: LocalSession? { complete && matches.count == 1 ? matches[0] : nil }
@@ -46,6 +49,7 @@ enum NewSessionSync {
         let fresh = names.subtracting(request.known).subtracting(request.unrelated)
             .filter { SessionID.isValid($0) && request.limit?.contains($0) != false }.sorted()
         var result = Result()
+        result.candidates = Set(fresh)
         result.complete = fresh.count <= maxCandidates
         for id in fresh.prefix(maxCandidates) {
             // Missing or half-written metadata: not known yet, so nothing can be called unique this round.
@@ -67,10 +71,52 @@ enum NewSessionSync {
     }
 }
 
+/// Reconciles the sessions new-session tabs confirmed with the session list the store last committed. Pure.
+enum NewSessionCatalog {
+    /// IDs of confirmed matches that the committed raw catalog (hidden rows included) lacks, or lists with other metadata
+    /// (such as a title missed by a refresh that read before it was written). `lastActivity` is not compared.
+    static func outdated(_ expected: [LocalSession], in catalog: [LocalSession]) -> [String] {
+        let listed = Dictionary(catalog.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return expected.filter { match in
+            guard let row = listed[match.id] else { return true }
+            return row.cwd != match.cwd || row.project != match.project || row.title != match.title
+                || row.interactive != match.interactive || row.directory != match.directory
+        }.map(\.id)
+    }
+}
+
+/// Where the sidebar lists each visible session, for launch-folder membership: a new-session tab's found session counts
+/// as that tab's row (status, navigation, promotion over its placeholder and the followed selection) only where it is
+/// listed under a project the tab was launched in (`EmbeddedTerminal.isNewSession`, the rule that lists the tab and
+/// decides its reservation). A found session whose launch path was renamed and now links to an unrelated folder is
+/// grouped under that folder at Refresh, but it is not the tab's row there. Pure: compares captured values only.
+struct SessionListing {
+    /// Sessions the sidebar lists (not hidden), by ID.
+    let visible: [String: LocalSession]
+    /// The Refresh (and pin) captures the catalog grouped them with.
+    let folders: FolderSnapshot
+
+    init(visible: [LocalSession], folders: FolderSnapshot) {
+        self.visible = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        self.folders = folders
+    }
+
+    /// The captured project folder a session cwd is grouped under (`ProjectEntry.folder`), as `newTabs` compares it.
+    func projectInfo(_ cwd: String) -> FolderInfo { folders.info(folders.canonical(cwd)) }
+
+    /// The sidebar lists `id` under a project `tab` was launched in.
+    func lists(_ id: String, under tab: EmbeddedTerminal) -> Bool {
+        visible[id].map { tab.isNewSession(in: projectInfo($0.cwd)) } ?? false
+    }
+}
+
 /// A project's rows for its new-session tabs, newest first, then its other sessions. A tab whose created session was
 /// found and is among this project's (matching) sessions shows that session's row in its place, so the session is
-/// listed once and first. Otherwise the tab keeps its placeholder row, unless the found session is listed elsewhere
-/// (another project, or filtered out by the search), so a session never has both.
+/// listed once and first. Otherwise the tab keeps its placeholder row, unless the found session is listed elsewhere as
+/// this tab's row (another project it was launched in, or filtered out by the search), so a session never has both.
+/// A found session no catalog row lists (its metadata being rewritten, or not refreshed yet) keeps its placeholder, with
+/// its retained title, only while it matches the search as a saved row would (`LocalSession.matches`). A tab with no
+/// found session always keeps its placeholder.
 enum NewSessionRows {
     struct Top: Identifiable {
         let tab: EmbeddedTerminal
@@ -80,8 +126,22 @@ enum NewSessionRows {
     }
 
     /// `tabs` in opening order; `sessions` as the catalog lists them; `listed`: session IDs listed anywhere.
-    static func split(tabs: [EmbeddedTerminal], sessions: [LocalSession],
-                      listed: Set<String>) -> (top: [Top], rest: [LocalSession]) {
+    static func split(tabs: [EmbeddedTerminal], sessions: [LocalSession], listed: Set<String>,
+                      query: String = "") -> (top: [Top], rest: [LocalSession]) {
+        split(tabs: tabs, sessions: sessions, query: query, isListed: { _, id in listed.contains(id) })
+    }
+
+    /// As the sidebar splits them: a found session listed only under folders the tab was not launched in (`listing`)
+    /// does not take the tab's placeholder away. `query`: the sidebar search `sessions` was filtered with.
+    static func split(tabs: [EmbeddedTerminal], sessions: [LocalSession], listing: SessionListing,
+                      query: String = "") -> (top: [Top], rest: [LocalSession]) {
+        split(tabs: tabs, sessions: sessions, query: query, isListed: { tab, id in listing.lists(id, under: tab) })
+    }
+
+    /// `isListed(tab, id)`: whether `id` is listed elsewhere as `tab`'s row. `query`: the search `sessions` was filtered
+    /// with, applied to a found session that is not listed before its retained title is shown as a placeholder.
+    static func split(tabs: [EmbeddedTerminal], sessions: [LocalSession], query: String = "",
+                      isListed: (EmbeddedTerminal, String) -> Bool) -> (top: [Top], rest: [LocalSession]) {
         var used = Set<String>()
         var top: [Top] = []
         for tab in tabs.reversed() {
@@ -91,7 +151,10 @@ enum NewSessionRows {
                     top.append(Top(tab: tab, session: session))
                     continue
                 }
-                if listed.contains(id) { continue }
+                if isListed(tab, id) { continue }
+                // Not listed (such as while its metadata is rewritten): its retained title is shown only where the search
+                // would show the session itself.
+                if let found = tab.discovered, !found.matches(query) { continue }
             }
             top.append(Top(tab: tab, session: nil))
         }
@@ -119,6 +182,23 @@ enum NewSessionSelection {
         var selection: LocalSession.Ref?
         /// The selection taken from a shown new-session tab's found session, while it still is.
         var followed: Followed?
+    }
+
+    /// What `update` follows, computed from the shown tab, its found session and where the sidebar lists it. The
+    /// workspace observes this value rather than the raw session list, so a change of visibility alone (a hidden parent
+    /// project shown again or hidden, with the same metadata) or of folder grouping is followed too.
+    struct Shown: Equatable {
+        /// The shown tab's ID when it is a new-session tab.
+        var tab: String?
+        /// Its found session's reference while the sidebar lists that session under a project the tab was launched in.
+        var found: LocalSession.Ref?
+    }
+
+    static func shown(_ selected: EmbeddedTerminal?, in listing: SessionListing) -> Shown {
+        guard let tab = selected, tab.isNew else { return Shown() }
+        guard let found = tab.discovered, listing.visible[found.id]?.ref == found.ref,
+              listing.lists(found.id, under: tab) else { return Shown(tab: tab.id) }
+        return Shown(tab: tab.id, found: found.ref)
     }
 
     /// `shownFresh`: the shown tab's ID when it is a new-session tab (nil for History or a resumed tab: nothing changes).

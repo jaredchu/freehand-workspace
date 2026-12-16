@@ -1,7 +1,7 @@
 # Freehand Workspace: first release preparation
 
 **Draft, not published.** The December 16, 2026 checkpoint `b336a31` is a
-macOS source preview. No tag, downloadable app or license decision is implied.
+macOS source preview. The project uses the [MIT License](../LICENSE). No tag or downloadable app is published.
 
 ## Draft release notes
 
@@ -17,22 +17,40 @@ the folder and session ID before resuming. [Other limits](context.md#limitations
 
 ## Session sync review
 
-The ordinary paths passed native checks with synthetic projects. The following
-cases came from static review and still need reproduction and a follow-up review.
-Do not treat a green test suite as clearance for release.
+**Sync review passed.** Independent source review found all 12 prior
+findings addressed and no new material regressions. This review covered
+new-session synchronization, not release approval.
 
-1. **Cross-folder launch:** start B in another folder while A creates metadata
-   and exits. A's final scan must still find its own saved row exactly once.
-2. **Unhide a project:** restore the parent project of a selected worktree without
-   changing session metadata. **Back to History** must show the restored session.
-3. **Retarget a folder:** after discovery, rename A and make its old path point
-   to B. B must not display or select A's terminal. A must remain reachable.
+On December 16, isolated native checks reproduced and verified repairs for:
+
+- Launching another project during an exit, restoring a hidden parent without
+  changing metadata, and redirecting a renamed folder's old path.
+- Incomplete metadata during the first scan after exit. Retries now stop after
+  a complete scan or ten attempts and exclude IDs added after the first listing.
+- A missed session or stale title during catalog refresh. Both recovered in
+  about one second in the fixtures without a manual refresh or another edit.
+- A hidden parent referenced through a symbolic link. The title and live count
+  previously appeared at first discovery and during automatic and manual
+  refreshes with unreadable metadata. After repair, both stayed hidden and
+  unhiding restored one row and its live count without closing the terminal.
+- Search during a metadata rewrite. A cached live title no longer appears in
+  unrelated searches by ID or title. The correct row returns once when the
+  query is cleared. The active terminal and project live count stay unchanged.
+
+The checkout passed 124 Swift tests and 18 native scenarios using isolated data.
+During rapid relaunch, AppKit logged an `NSTableView` reentrancy
+warning on both the original and repaired builds. Check this separately on a
+normal interactive launch. The installed app predates these changes.
 
 ## Before publishing
 
-- [ ] Resolve the sync cases above and repeat `swift test` and the native checks.
-- [ ] Choose a project license and confirm rights to distribute source, icon,
-  screenshot and third-party notices. Update the [license section](../README.md#license-and-credits).
+- [x] Verify both metadata recovery cases and rerun the regression suites.
+- [x] Verify hidden project aliases during discovery, metadata failure and recovery.
+- [x] Resolve search filtering during a metadata rewrite and obtain a passing sync review.
+- [ ] Check the AppKit warning during interactive rapid relaunch.
+- [x] Adopt the [MIT License](../LICENSE) and link it from the [README](../README.md#license-and-credits).
+- [ ] Verify distribution rights for the source, icon and screenshot, and include
+  the required third-party notices in the release.
 - [ ] Confirm the version and whether to ship source only or a Mac app. For a
   binary, build from the intended revision, include notices, sign and notarize,
   verify the downloaded app on a clean Mac and publish its SHA-256. The locally

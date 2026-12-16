@@ -132,11 +132,16 @@
   not a different folder reached by replacing its path with a symbolic link.
   When the terminal exits, its reservation ends and the session list refreshes.
 
-**Check the folder and session ID before continuing.** Restoring a hidden
-parent project can leave **Back to History** on a previous conversation.
-Redirecting a renamed folder's old path can associate its saved row with the
-wrong terminal. Starting another project during exit can also leave a duplicate
-row. These [open sync cases](first-release.md#session-sync-review) need more testing.
+**Check the folder and session ID before continuing.** After a folder move,
+a saved row grouped under a different project opens history rather than the
+original terminal. Use the tab strip to return to the running terminal. If
+metadata is temporarily unreadable, Workspace retries automatically. If the
+row is still missing after the file becomes readable, use **Refresh** (⌘R).
+While Workspace checks whether a worktree belongs to a hidden project, its
+row and live count may briefly be withheld. If metadata is temporarily unreadable,
+the cached session title follows the same search rules as a saved session.
+Clearing search restores the row. Search does not change the project's live
+count or switch terminals.
 
 ### Sidebar status
 

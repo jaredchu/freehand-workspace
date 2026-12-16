@@ -138,9 +138,33 @@ final class SessionStore: ObservableObject {
     /// Orders folder captures (refreshes and pins) by when they started.
     private var stamp: UInt64 = 0
     private var work: Task<Snapshot, Never>?
+    /// A Refresh has started and not committed yet (a newer one may have superseded it).
+    private(set) var refreshing = false
+    /// New-session sync changed while a Refresh was running: refresh once more after it commits, never cancelling it.
+    private var refreshQueued = false
+    /// Sessions new-session tabs confirmed (`ResumeController.syncedSessions`), reconciled after each commit.
+    private var expected: [LocalSession] = []
+    /// Recovery refreshes already scheduled for the current `expected` without the catalog catching up.
+    private var recoveryAttempts = 0
+    private var recovery: Task<Void, Never>?
+    /// Folder paths (`cwd` and absolute `project`) of the sessions new-session tabs currently show as found (`track`).
+    /// Every Refresh captures them, also when its discovery skips or cannot read those sessions.
+    @Published private(set) var tracked: Set<String> = []
+    /// Tracked paths whose capture taken since they were tracked has not committed yet, with that capture's stamp. Until
+    /// it commits, an older capture of the path (an alias retargeted meanwhile) is not trusted by `hides`.
+    @Published private(set) var pendingTracked: [String: UInt64] = [:]
+
+    /// Pauses before each recovery Refresh while a confirmed session is missing from, or outdated in, the committed
+    /// catalog (a transient read failure, a title written after a Refresh read it). Its length bounds the attempts.
+    var recoveryDelays: [TimeInterval] = [1, 2, 4, 8, 16]
+
+    /// Lists sessions. Replaceable for tests. Always called off the main thread.
+    var discoverSessions: @Sendable (FreehandHome) throws -> DiscoveryResult = { @Sendable home in
+        try SessionDiscovery.discover(home: home, isCancelled: { Task.isCancelled })
+    }
 
     /// Replaceable for tests. Always called off the main thread.
-    var captureFolders: @Sendable ([String], UInt64) -> FolderSnapshot = { @Sendable paths, stamp in
+    var captureFolders:@Sendable ([String], UInt64) -> FolderSnapshot = { @Sendable paths, stamp in
         FolderSnapshot.capture(paths, stamp: stamp)
     }
 
@@ -162,14 +186,50 @@ final class SessionStore: ObservableObject {
         ProjectCatalog.isHidden(session, hiddenFolders: hiddenFolders, canonical: canonical)
     }
 
-    /// `isHidden`, also for a session no Refresh has captured yet (a new tab's found session): its `cwd` or absolute
-    /// `project` matching a hidden entry's lexical form hides it too.
+    /// The folder paths that decide whether a session is hidden: its `cwd` and its absolute `project`.
+    static func folderPaths(_ session: LocalSession) -> [String] {
+        [session.cwd] + [session.project].compactMap { $0 }.filter { $0.hasPrefix("/") }
+    }
+
+    /// `isHidden`, also for a session no Refresh has listed (a new tab's found session, before it is listed or while its
+    /// metadata cannot be read). While anything is hidden, such a session is hidden until each of its folder paths has
+    /// been captured since it was tracked (`track`), since its `project` may be an alias of a hidden folder that only a
+    /// capture resolves. Its `cwd` or absolute `project` matching a hidden entry's lexical form hides it too.
     func hides(_ session: LocalSession) -> Bool {
         if isHidden(session) { return true }
         let hidden = Set(webProjects.hidden.compactMap(FolderPath.normalized))
         guard !hidden.isEmpty else { return false }
-        let paths = [session.cwd] + [session.project].compactMap { $0 }.filter { $0.hasPrefix("/") }
+        let paths = Self.folderPaths(session)
+        if paths.contains(where: { !tracked.contains($0) || pendingTracked[$0] != nil || !folders.contains($0) }) {
+            return true  // not resolved yet: conservatively hidden
+        }
         return paths.contains { FolderPath.normalized($0).map(hidden.contains) ?? false }
+    }
+
+    /// The sessions new-session tabs show as found changed. Their folder paths are captured off the main thread now, for
+    /// any path newly tracked (also one captured before, which may be stale), and again by every Refresh, so a found
+    /// session hidden through an alias stays hidden when a Refresh cannot read its metadata. Paths no longer tracked are
+    /// dropped from later captures. Returns the work so tests can await it.
+    @discardableResult
+    func track(_ found: [LocalSession]) -> Task<Void, Never> {
+        let paths = Set(found.flatMap(Self.folderPaths))
+        guard paths != tracked else { return Task {} }
+        let added = paths.subtracting(tracked)
+        tracked = paths
+        let kept = pendingTracked.filter { paths.contains($0.key) }
+        if kept != pendingTracked { pendingTracked = kept }
+        guard !added.isEmpty else { return Task {} }
+        stamp += 1
+        let (started, captureFolders, list) = (stamp, captureFolders, Array(added))
+        for path in list { pendingTracked[path] = started }
+        return Task {
+            let captured = await Task.detached(priority: .userInitiated) { captureFolders(list, started) }.value
+            // Only paths still waiting for this capture: not untracked, re-tracked later, or captured by a newer Refresh.
+            let current = list.filter { pendingTracked[$0] == started }
+            guard !current.isEmpty else { return }
+            folders.merge(captured.entries(for: current))
+            for path in current { pendingTracked[path] = nil }
+        }
     }
 
     /// Sessions not hidden by config.json: what the sidebar, the preview and the count show.
@@ -215,6 +275,13 @@ final class SessionStore: ObservableObject {
     /// The captured information for a path, as the launch flow compares it (`FolderInfo.unresolved` if never captured).
     func info(_ path: String) -> FolderInfo { folders.info(path) }
 
+    /// The captured project folder a session cwd is grouped under (`ProjectEntry.folder`), as the sidebar compares
+    /// new-session tabs with it.
+    func projectInfo(_ cwd: String) -> FolderInfo { info(folder(cwd)) }
+
+    /// Where the sidebar lists each visible session, for launch-folder membership of new-session tabs.
+    var listing: SessionListing { SessionListing(visible: visibleSessions, folders: folders) }
+
     func refresh() {
         guard let home else {
             phase = .failed(homeError ?? "FREEHAND_HOME is invalid.")
@@ -223,11 +290,16 @@ final class SessionStore: ObservableObject {
         work?.cancel()
         generation += 1
         stamp += 1
-        let (current, started, captureFolders) = (generation, stamp, captureFolders)
+        // This Refresh reads after any queued sync change, and its commit reconciles again.
+        refreshing = true
+        refreshQueued = false
+        recovery?.cancel()
+        recovery = nil
+        let (current, started, captureFolders, discoverSessions) = (generation, stamp, captureFolders, discoverSessions)
         phase = .loading
-        let (pinnedNow, previousWeb) = (pinned, webProjects)
+        let (pinnedNow, previousWeb, trackedNow) = (pinned, webProjects, tracked)
         let task = Task.detached(priority: .userInitiated) { () -> Snapshot in
-            let found = Result { try SessionDiscovery.discover(home: home, isCancelled: { Task.isCancelled }) }
+            let found = Result { try discoverSessions(home) }
             // Read on every Refresh. After a failed read the last good lists are captured again, so they still apply.
             let config = WebProjectsConfig.load(home: home)
             let web = config.projects ?? previousWeb
@@ -238,7 +310,9 @@ final class SessionStore: ObservableObject {
                 guard let project = session.project, project.hasPrefix("/") else { return nil }
                 return project
             }
-            let paths = listed.map(\.cwd) + projects + pinnedNow + web.added + web.hidden
+            // Found sessions of new-session tabs too, even when this discovery skipped them (metadata being rewritten),
+            // so one whose project is an alias of a hidden folder stays hidden.
+            let paths = listed.map(\.cwd) + projects + pinnedNow + web.added + web.hidden + trackedNow.sorted()
             return Snapshot(found: found, config: config, folders: captureFolders(paths, started))
         }
         work = task
@@ -252,6 +326,9 @@ final class SessionStore: ObservableObject {
             // pin's own capture (and its canonical entry). Newer results still win per path; unpinned entries are dropped.
             next.merge(folders.entries(for: pinned.filter { !snapshot.folders.contains($0) }))
             folders = next
+            // Paths tracked before this Refresh started were captured by it, after they were tracked.
+            let resolved = pendingTracked.filter { !(trackedNow.contains($0.key) && $0.value < started) }
+            if resolved != pendingTracked { pendingTracked = resolved }
             if let web = snapshot.config.projects {
                 webProjects = web
                 configWarning = nil
@@ -270,6 +347,47 @@ final class SessionStore: ObservableObject {
                 skipped = []
                 phase = .failed(describe(error))
             }
+            refreshing = false
+            reconcile()
+        }
+    }
+
+    /// New-session sync's confirmed sessions changed (one appeared, its title changed, a tab ended): reload the list. A
+    /// Refresh still running is not cancelled, so a slow one is never starved by frequent changes; one more Refresh follows
+    /// its commit instead. Unchanged sync results never call this.
+    func syncChanged(_ matches: [LocalSession]) {
+        expected = matches
+        recoveryAttempts = 0
+        if refreshing {
+            refreshQueued = true
+        } else {
+            refresh()
+        }
+    }
+
+    /// After a commit: a queued sync change refreshes at once. Otherwise, while a confirmed session is missing from the
+    /// raw catalog (hidden rows count as listed) or listed with other metadata, a Refresh is retried after a growing
+    /// pause, at most `recoveryDelays.count` times, without user input. A Refresh already running is never interrupted.
+    private func reconcile() {
+        recovery?.cancel()
+        recovery = nil
+        if refreshQueued {
+            refresh()
+            return
+        }
+        guard !NewSessionCatalog.outdated(expected, in: sessions).isEmpty else {
+            recoveryAttempts = 0
+            return
+        }
+        guard recoveryAttempts < recoveryDelays.count else { return }
+        let delay = recoveryDelays[recoveryAttempts]
+        recoveryAttempts += 1
+        recovery = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
+            guard let self, !Task.isCancelled, !self.refreshing,
+                  !NewSessionCatalog.outdated(self.expected, in: self.sessions).isEmpty else { return }
+            self.recovery = nil
+            self.refresh()
         }
     }
 
@@ -581,7 +699,9 @@ struct LocalWorkspace: View {
             guard resume.canSwitch else { return }
             selection = ref
             followed = nil  // the user's own choice
-            resume.select(ref.flatMap { resume.tab(forSession: $0.id)?.id })
+            // The same launch-folder membership as the row's status: a found session listed under an unrelated folder
+            // opens its history, not that tab.
+            resume.select(ref.flatMap { resume.tab(forSession: $0.id, in: store.projectInfo($0.cwd))?.id })
         })
     }
 
@@ -599,40 +719,43 @@ struct LocalWorkspace: View {
 
     /// While a new-session tab is shown (whether it was launched, chosen or is running in front), the sidebar selection
     /// follows the session found for it once the sidebar lists it, so Back to History shows that session. Selections
-    /// behind History or another tab are never changed. Called when the shown tab, its found session or the list change.
+    /// behind History or another tab are never changed. Called when the shown tab or its computed visible match changes
+    /// (`shownNewSession`), and when a tab is chosen.
     private func followShownNewSession() {
-        let shown = resume.selected.flatMap { $0.isNew ? $0 : nil }
-        let found = shown?.discovered.flatMap { found in
-            store.visibleSessions.contains { $0.ref == found.ref } ? found.ref : nil
-        }
-        let next = NewSessionSelection.update(.init(selection: selection, followed: followed), shownFresh: shown?.id,
-                                              found: found)
+        let shown = shownNewSession
+        let next = NewSessionSelection.update(.init(selection: selection, followed: followed), shownFresh: shown.tab,
+                                              found: shown.found)
         if next.selection != selection { selection = next.selection }
         if next.followed != followed { followed = next.followed }
     }
 
-    /// Session IDs the sidebar lists anywhere (not hidden).
-    private var listedIDs: Set<String> { Set(store.visibleSessions.map(\.id)) }
+    /// The shown new-session tab and its found session while the sidebar lists it under a project the tab was launched
+    /// in. Computed from the tab, the found session, the hidden settings and the folder snapshot, so it also changes
+    /// when only visibility changes (a hidden parent project shown again with the same metadata).
+    private var shownNewSession: NewSessionSelection.Shown {
+        NewSessionSelection.shown(resume.selected, in: store.listing)
+    }
 
     var body: some View {
         WorkspaceSplit(query: $query) {
             let projects = store.projects(matching: query)
-            let listed = listedIDs
+            let listing = store.listing
             List(selection: guardedSelection) {
                 ForEach(projects) { project in
                     let fresh = newTabs(in: project)
-                    let rows = NewSessionRows.split(tabs: fresh, sessions: project.sessions, listed: listed)
+                    let folder = store.info(project.folder)
+                    let rows = NewSessionRows.split(tabs: fresh, sessions: project.sessions, listing: listing, query: query)
                     ProjectSection(name: project.name, count: rows.rest.count, query: query) { limit in
                         // Newest new session first; once its created session is found and listed, that row takes its place.
                         ForEach(rows.top) { row in
                             if let session = row.session {
-                                sessionRow(session).tag(session.ref)
+                                sessionRow(session, in: folder).tag(session.ref)
                             } else {
                                 newSessionRow(row.tab)
                             }
                         }
                         ForEach(rows.rest.prefix(limit)) { session in
-                            sessionRow(session).tag(session.ref)
+                            sessionRow(session, in: folder).tag(session.ref)
                         }
                         if project.sessions.isEmpty && fresh.isEmpty {
                             emptyProjectRow(project)
@@ -691,14 +814,18 @@ struct LocalWorkspace: View {
             resume.setAppActive(false)
         }
         // A new session is listed as soon as Freehand writes it, and again when its metadata (title) changes, and the
-        // list is reloaded once more when the child exits. Each reload applies the hidden settings and search as usual.
-        .onChange(of: resume.newSessionsChanged) { store.refresh() }
-        .onChange(of: resume.newSessionsEnded) { store.refresh() }
-        // The shown new-session tab's found session becomes the sidebar selection once listed: at discovery (also when
-        // already listed), at the Refresh that lists it, and when that tab is shown.
-        .onChange(of: resume.selectedID) { followShownNewSession() }
-        .onChange(of: resume.selected?.discovered?.ref) { followShownNewSession() }
-        .onChange(of: store.sessions) { followShownNewSession() }
+        // list is reloaded once more when the child exits. Each reload applies the hidden settings and search as usual. A
+        // reload never cancels one still running, and a confirmed session the committed list lacks (or lists with older
+        // metadata) is retried a few times by the store (`SessionStore.syncChanged`).
+        .onChange(of: resume.newSessionsChanged) { store.syncChanged(resume.syncedSessions) }
+        .onChange(of: resume.newSessionsEnded) { store.syncChanged(resume.syncedSessions) }
+        // The folders of each tab's found session are captured off the main thread as soon as it is found, and at every
+        // Refresh, so one whose project is an alias of a hidden folder stays hidden, also while its metadata is unreadable.
+        .onChange(of: resume.terminals.compactMap(\.discovered), initial: true) { _, found in _ = store.track(found) }
+        // The shown new-session tab's found session becomes the sidebar selection once listed under its launch folder: at
+        // discovery (also when already listed), at the Refresh that lists it, when that tab is shown, and when only its
+        // visibility changes (a hidden parent project shown again or hidden, with unchanged metadata).
+        .onChange(of: shownNewSession) { followShownNewSession() }
         // Informational notices clear themselves; errors stay until dismissed.
         .task(id: store.notice) {
             guard let shown = store.notice else { return }
@@ -927,9 +1054,10 @@ struct LocalWorkspace: View {
     }
 
     /// One line: title, then a short age, or the terminal status when the session has a tab. The full title, session
-    /// ID, date and non-interactive flag are in the tooltip and the accessibility label.
-    private func sessionRow(_ session: LocalSession) -> some View {
-        let entry = resume.tab(forSession: session.id)
+    /// ID, date and non-interactive flag are in the tooltip and the accessibility label. `project`: the captured folder
+    /// of the project the row is listed under; a new-session tab's status is shown only where it was launched.
+    private func sessionRow(_ session: LocalSession, in project: FolderInfo) -> some View {
+        let entry = resume.tab(forSession: session.id, in: project)
         var spoken = [session.displayTitle]
         if let date = session.lastActivity { spoken.append(date.formatted(.relative(presentation: .named))) }
         if session.interactive == false { spoken.append("non-interactive") }
