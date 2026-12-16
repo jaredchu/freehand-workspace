@@ -1,0 +1,119 @@
+import SwiftUI
+
+// The demo can open a deep history without allocating a transcript.
+struct Conversation: Identifiable, Hashable {
+    let project: String
+    let title: String
+    let turns: Int
+    var id: String { project + "/" + title }
+
+    static let examples = [
+        Conversation(project: "Harbor", title: "Trace the preview delay", turns: 10_000),
+        Conversation(project: "Harbor", title: "Fix the preview delay", turns: 42),
+        Conversation(project: "Orchard", title: "Trace the preview delay", turns: 13),
+        Conversation(project: "Orchard", title: "Check the release build", turns: 1)
+    ]
+
+    func reply(at turn: Int) -> String {
+        if turns == 10_000 && turn == 9_980 {
+            return "The image cache missed. Reuse thumbnails between previews."
+        }
+        return "\(project) · Preview ready in \(80 + turn % 17) ms. All checks passed."
+    }
+}
+
+struct History: View {
+    let session: Conversation
+    @State private var page = 0
+    private let size = 20
+    private var last: Int { session.turns - page * size }
+    private var first: Int { max(1, last - size + 1) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Label(session.project, systemImage: "folder")
+                Text("/").foregroundStyle(.tertiary)
+                Text(session.title).fontWeight(.semibold)
+                Spacer()
+                Text("SAMPLE DATA").font(.caption2.bold()).foregroundStyle(.orange)
+            }.padding()
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    ForEach(first...last, id: \.self) { turn in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("#\(turn)  ›  Run preview check").foregroundStyle(.mint)
+                            Text(session.reply(at: turn))
+                        }
+                    }
+                }
+                .font(.system(.body, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+            }
+            .defaultScrollAnchor(.bottom)
+            .id(page)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(white: 0.08))
+            .environment(\.colorScheme, .dark)
+            Divider()
+            HStack {
+                Button("Older") { page += 1 }.disabled(first == 1).keyboardShortcut("[")
+                Button("Newer") { page -= 1 }.disabled(page == 0).keyboardShortcut("]")
+                Spacer()
+                Text("\(first)–\(last) of \(session.turns) turns").monospacedDigit()
+                Button("Latest") { page = 0 }.disabled(page == 0).keyboardShortcut("l")
+            }.padding()
+        }
+    }
+}
+
+struct Workspace: View {
+    @State private var selected: Conversation? = Conversation.examples.first
+    @State private var query = ""
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $selected) {
+                ForEach(["Harbor", "Orchard"], id: \.self) { project in
+                    let matches = Conversation.examples.filter {
+                        $0.project == project && (query.isEmpty || $0.id.localizedCaseInsensitiveContains(query))
+                    }
+                    if !matches.isEmpty {
+                        Section(project) {
+                            ForEach(matches) { session in
+                                VStack(alignment: .leading) {
+                                    Text(session.title)
+                                    Text("\(session.turns) turns").font(.caption).foregroundStyle(.secondary)
+                                }.padding(.vertical, 3).tag(session)
+                            }
+                        }
+                    }
+                }
+            }
+            .searchable(text: $query, prompt: "Project or title")
+            .navigationSplitViewColumnWidth(min: 210, ideal: 255)
+        } detail: {
+            if let selected {
+                History(session: selected).id(selected.id)
+            } else {
+                ContentUnavailableView("Select a conversation", systemImage: "terminal")
+            }
+        }
+        .frame(minWidth: 760, minHeight: 440)
+    }
+}
+
+@main
+struct FreehandWorkspace: App {
+    var body: some Scene {
+        Window("Freehand Workspace — Prototype", id: "workspace") {
+            Workspace().onAppear {
+                NSApp.setActivationPolicy(.regular)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }.defaultSize(width: 1020, height: 680)
+    }
+}
