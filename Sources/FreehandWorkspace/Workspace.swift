@@ -70,6 +70,60 @@ struct History: View {
     }
 }
 
+/// A nonselectable row keeps project actions out of macOS's hover-only section header.
+struct ProjectSection<Header: View, Content: View>: View {
+    let name: String
+    let count: Int
+    let query: String
+    @ViewBuilder let content: (Int) -> Content
+    @ViewBuilder let header: () -> Header
+    @State private var isExpanded = true
+    @State private var page = 1
+    private let pageSize = 5
+
+    var body: some View {
+        HStack(spacing: 4) {
+            header()
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button { isExpanded.toggle() } label: {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.forward")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 22, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isExpanded ? "Collapse \(name)" : "Expand \(name)")
+            .help(isExpanded ? "Collapse project" : "Expand project")
+        }
+        .padding(.top, 4)
+        .selectionDisabled()
+        .onChange(of: query) {
+            page = 1
+            if !query.isEmpty { isExpanded = true }
+        }
+
+        if isExpanded {
+            let limit = page * pageSize
+            content(limit)
+            if count > pageSize {
+                HStack(spacing: 12) {
+                    if count > limit {
+                        Button("Show more (\(count - limit))") { page += 1 }
+                    }
+                    if page > 1 {
+                        Button("Show less") { page = 1 }
+                    }
+                }
+                .font(.caption)
+                .buttonStyle(.borderless)
+                .selectionDisabled()
+            }
+        }
+    }
+}
+
 struct Workspace: View {
     @State private var selected: Conversation? = Conversation.examples.first
     @State private var query = ""
@@ -82,13 +136,15 @@ struct Workspace: View {
                         $0.project == project && (query.isEmpty || $0.id.localizedCaseInsensitiveContains(query))
                     }
                     if !matches.isEmpty {
-                        Section(project) {
-                            ForEach(matches) { session in
+                        ProjectSection(name: project, count: matches.count, query: query) { limit in
+                            ForEach(matches.prefix(limit)) { session in
                                 VStack(alignment: .leading) {
                                     Text(session.title)
                                     Text("\(session.turns) turns").font(.caption).foregroundStyle(.secondary)
                                 }.padding(.vertical, 3).tag(session)
                             }
+                        } header: {
+                            Text(project)
                         }
                     }
                 }

@@ -242,6 +242,8 @@ public struct ProjectEntry: Identifiable, Sendable, Equatable {
     public let pinnedPath: String?
     /// A pinned folder that no longer exists. Shown so it can be unpinned; nothing can start there.
     public let missing: Bool
+    /// Listed only because `config.json` `web_projects.added` names it (no pin, no sessions). Not a pin.
+    public let fromConfig: Bool
 
     public var id: String { folder }
     public var isPinned: Bool { pinnedPath != nil }
@@ -255,29 +257,72 @@ public enum ProjectCatalog {
         return result
     }
 
-    /// Merges sessions and pins by canonical folder. Pinned projects come first in pin order, then the others by
-    /// their most recent session. With a query, a project is kept when a session matches it, or when it is pinned
-    /// and its name or folder matches.
+    static func folder(_ path: String, _ canonical: [String: String]) -> String {
+        canonical[path] ?? FolderPath.normalized(path) ?? path
+    }
+
+    /// Canonical folders that `web_projects.hidden` names.
+    public static func hiddenFolders(_ hidden: [String], canonical: [String: String]) -> Set<String> {
+        Set(hidden.map { folder($0, canonical) })
+    }
+
+    /// A session is hidden when its cwd's folder is hidden, or when its `project` is an absolute path to a hidden
+    /// folder (a worktree recorded with another cwd). Its cwd is never changed.
+    public static func isHidden(_ session: LocalSession, hiddenFolders: Set<String>, canonical: [String: String]) -> Bool {
+        guard !hiddenFolders.isEmpty else { return false }
+        if hiddenFolders.contains(folder(session.cwd, canonical)) { return true }
+        if let project = session.project, project.hasPrefix("/"), hiddenFolders.contains(folder(project, canonical)) {
+            return true
+        }
+        return false
+    }
+
+    /// Merges sessions, pins and `web_projects.added` folders by canonical folder. Pinned projects come first in pin
+    /// order, then the others by their most recent session, then added folders that no pin or session represents,
+    /// newest added (last in the list) first. Hidden folders win over all of them; stored pins are not changed. The
+    /// caller passes only added folders that exist. With a query, a project is kept when a session matches it, or when
+    /// it is pinned or added (also when merged with a pin or sessions) and its name, canonical folder, pinned path or
+    /// configured added path matches.
     public static func entries(sessions: [LocalSession], pinned: [String], canonical: [String: String],
-                               missing: Set<String>, matching query: String) -> [ProjectEntry] {
-        func folder(_ path: String) -> String { canonical[path] ?? FolderPath.normalized(path) ?? path }
+                               missing: Set<String>, matching query: String,
+                               added: [String] = [], hidden: [String] = []) -> [ProjectEntry] {
+        func folder(_ path: String) -> String { Self.folder(path, canonical) }
+        let hiddenKeys = hiddenFolders(hidden, canonical: canonical)
         var order: [String] = []
+        var represented = Set<String>()
         var members: [String: [LocalSession]] = [:]
-        for session in sessions {
+        for session in sessions where !isHidden(session, hiddenFolders: hiddenKeys, canonical: canonical) {
             let key = folder(session.cwd)
             if members[key] == nil { order.append(key) }
             members[key, default: []].append(session)
+            // A worktree already represents its parent project. Keep its actual cwd for resume.
+            if !added.isEmpty, let project = session.project, project.hasPrefix("/") {
+                represented.insert(folder(project))
+            }
         }
         var pins: [String: String] = [:]
         var pinOrder: [String] = []
         for path in pinned {
             let key = folder(path)
-            if pins[key] == nil {
+            if pins[key] == nil && !hiddenKeys.contains(key) {
                 pins[key] = path
                 pinOrder.append(key)
             }
         }
-        let folders = pinOrder + order.filter { pins[$0] == nil }
+        represented.formUnion(pinOrder)
+        represented.formUnion(order)
+        var extra: [String] = []
+        // Configured paths of every visible added folder by canonical folder, including those merged into a pin or a
+        // session group, so search finds them by either path. Not a row marker: `fromConfig` stays config-only rows.
+        var addedPaths: [String: [String]] = [:]
+        for path in added.reversed() {
+            let key = folder(path)
+            guard !hiddenKeys.contains(key) else { continue }
+            addedPaths[key, default: []].append(path)
+            if represented.insert(key).inserted { extra.append(key) }
+        }
+        let fromConfig = Set(extra)
+        let folders = pinOrder + order.filter { pins[$0] == nil } + extra
         let names = folders.map { members[$0]?.first?.projectName ?? FolderPath.displayName($0) }
 
         // Disambiguate over every project, not just the matching ones, so labels do not change while searching.
@@ -296,11 +341,16 @@ public enum ProjectCatalog {
             let all = members[key] ?? []
             let matching = all.filter { $0.matches(query) }
             let pin = pins[key]
+            let configured = addedPaths[key] ?? []
             let named = query.isEmpty || names[index].localizedCaseInsensitiveContains(query)
                 || key.localizedCaseInsensitiveContains(query) || (pin?.localizedCaseInsensitiveContains(query) ?? false)
-            guard !matching.isEmpty || (pin != nil && named) else { return nil }
+                || configured.contains { $0.localizedCaseInsensitiveContains(query) }
+            // Pinned or added (alone or merged with sessions): listed by its name or folder even if no session matches.
+            let listedAlone = pin != nil || !configured.isEmpty
+            guard !matching.isEmpty || (listedAlone && named) else { return nil }
             return ProjectEntry(folder: key, name: names[index], disambiguation: details[index], sessions: matching,
-                                pinnedPath: pin, missing: pin.map(missing.contains) ?? false)
+                                pinnedPath: pin, missing: pin.map(missing.contains) ?? false,
+                                fromConfig: fromConfig.contains(key))
         }
     }
 }
