@@ -108,9 +108,16 @@ struct Workspace: View {
 
 @main
 struct FreehandWorkspace: App {
+    // `--demo` shows the generated sample sessions; otherwise local Freehand sessions are read.
+    private let demo = CommandLine.arguments.dropFirst().contains("--demo")
+    // Holds ⌘Q (and closing the last window) while an embedded Freehand is running.
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     var body: some Scene {
-        Window("Freehand Workspace — Prototype", id: "workspace") {
-            Workspace().onAppear {
+        Window(demo ? "Freehand Workspace — Sample Data" : "Freehand Workspace", id: "workspace") {
+            Group {
+                if demo { Workspace() } else { LocalWorkspace() }
+            }.onAppear {
                 NSApp.setActivationPolicy(.regular)
                 NSApp.activate(ignoringOtherApps: true)
             }

@@ -5,5 +5,17 @@ let package = Package(
     name: "FreehandWorkspace",
     platforms: [.macOS(.v14)],
     products: [.executable(name: "freehand-workspace", targets: ["FreehandWorkspace"])],
-    targets: [.executableTarget(name: "FreehandWorkspace")]
+    dependencies: [
+        // Terminal emulator for the embedded resume. Needs a Swift 6.2 or later toolchain.
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.99.6")
+    ],
+    targets: [
+        // Read-only session access, journal paging and resume preparation. No UI.
+        .target(name: "FreehandCore"),
+        .executableTarget(name: "FreehandWorkspace",
+                          dependencies: ["FreehandCore", .product(name: "SwiftTerm", package: "SwiftTerm")]),
+        .testTarget(name: "FreehandCoreTests", dependencies: ["FreehandCore"]),
+        // Resume flow and a real PTY run with a synthetic `freehand` script.
+        .testTarget(name: "FreehandWorkspaceTests", dependencies: ["FreehandWorkspace", "FreehandCore"])
+    ]
 )
