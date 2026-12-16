@@ -66,6 +66,29 @@ final class FreehandTerminalView: LocalProcessTerminalView {
     var onBackgroundOutput: ((UInt64) -> Void)?
     let activity = OutputActivity()
 
+    /// Emil Löfquist's Kitty Adwaita Dark palette (MIT, see docs/kitty-adwaita-LICENSE.txt).
+    /// https://github.com/ewal/kitty-adwaita/blob/main/adwaita_dark.conf
+    func applyAdwaitaDark() {
+        func rgb(_ hex: UInt32) -> NSColor {
+            NSColor(srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat((hex >> 8) & 255) / 255,
+                    blue: CGFloat(hex & 255) / 255, alpha: 1)
+        }
+
+        nativeBackgroundColor = rgb(0x1d1d20)
+        nativeForegroundColor = rgb(0xdeddda)
+        caretColor = nativeForegroundColor
+        caretTextColor = nativeBackgroundColor
+        selectedTextBackgroundColor = rgb(0x303030)
+        selectedTextForegroundColor = rgb(0xc0bfbc)
+        linkColor = rgb(0x1a5fb4)
+        installColors([
+            "#1d1d20", "#ed333b", "#57e389", "#ff7800", "#62a0ea", "#9141ac", "#5bc8af", "#deddda",
+            "#9a9996", "#f66151", "#8ff0a4", "#ffa348", "#99c1f1", "#dc8add", "#93ddc2", "#f6f5f4"
+        ].compactMap(SwiftTerm.Color.parse))
+        // Lift low-contrast text (including explicit CLI colors) without changing the installed palette.
+        minimumContrastRatio = 4.5
+    }
+
     override func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
         super.processTerminated(source, exitCode: exitCode)
         onExit?(exitCode)
@@ -289,6 +312,7 @@ final class ResumeController: ObservableObject {
     @Published private(set) var quitPending = false
     /// Counts new-session tabs that ended, so the session list can be refreshed to show what Freehand created.
     @Published private(set) var newSessionsEnded = 0
+    /// Why the last resume or new session was refused or failed. Shown inline (not as an alert) until dismissed.
     @Published var error: String?
     /// The workspace window; it is made non-closable while a child is launching or alive.
     weak var window: NSWindow? { didSet { updateWindowGuard() } }
@@ -313,6 +337,15 @@ final class ResumeController: ObservableObject {
     private var newCount = 0
     /// The latest main-actor step of the flow; tests await it instead of polling.
     private(set) var work: Task<Void, Never>?
+    /// Project-list saves (Hide Project, Add Project Folder). While one runs or its failure is unacknowledged, Quit is
+    /// refused and the window is not closable. One per controller, never shared between controllers.
+    let settingsSaves: SettingsSaveGuard
+
+    init() {
+        settingsSaves = SettingsSaveGuard()
+        settingsSaves.onChange = { [weak self] in self?.updateWindowGuard() }
+        settingsSaves.isQuitting = { [weak self] in self?.quitPending ?? false }
+    }
 
     /// A request is being checked, confirmed or handed off. Launch actions and Refresh wait for it.
     var isBusy: Bool { phase != .idle }
@@ -370,9 +403,34 @@ final class ResumeController: ObservableObject {
         return true
     }
 
-    /// Step 1: check the session off the main thread, then ask for confirmation. Never launches.
-    /// A session that already has a tab (running or ended, whatever its metadata now says) is only shown.
-    func request(_ session: LocalSession, home: FreehandHome, destination: Destination) {
+    /// Explicit Resume Here / Resume in Terminal: the same checks as `request` followed by `confirm`, without waiting in
+    /// between. The preflight runs first; only if it succeeds and the request is still current does the final re-check
+    /// start, and only that re-check's result launches. Any failure, refusal or quit stops the request.
+    func launch(_ session: LocalSession, home: FreehandHome, destination: Destination) {
+        request(session, home: home, destination: destination, direct: true)
+    }
+
+    /// Explicit New Session: the same checks as `requestNew` followed by `confirm`, without waiting in between.
+    func launchNew(folder: String, name: String, home: FreehandHome) {
+        requestNew(folder: folder, name: name, home: home, direct: true)
+    }
+
+    /// Publishes a checked plan. For a direct action it goes straight on to the final re-check; it is never left
+    /// waiting for a confirmation nobody will see.
+    private func checked(_ next: Phase, direct: Bool) {
+        phase = next
+        guard direct else { return }
+        confirm()
+        switch phase {
+        case .confirming, .confirmingNew: phase = .idle
+        default: break
+        }
+    }
+
+    /// Step 1: check the session off the main thread, then wait for `confirm` (or, with `direct`, continue at once).
+    /// Never launches by itself. A session that already has a tab (running or ended, whatever its metadata now says)
+    /// is only shown.
+    func request(_ session: LocalSession, home: FreehandHome, destination: Destination, direct: Bool = false) {
         guard phase == .idle, canSwitch else { return }
         if destination == .embedded, entry(session.id) != nil {
             selectedID = session.id
@@ -403,16 +461,17 @@ final class ResumeController: ObservableObject {
             let result = await Task.detached(priority: .userInitiated) { try prepare(session, home) }.result
             guard current == token, phase == .checking(target) else { return }
             switch result {
-            case .success(let plan): phase = .confirming(target, plan)
+            case .success(let plan): checked(.confirming(target, plan), direct: direct)
             case .failure(let failure): fail(failure)
             }
         }
     }
 
-    /// Step 1 for a new session: check the folder, `FREEHAND_HOME` and executable off the main thread, then ask for
-    /// confirmation. A folder that already has a live new session only shows that tab: at once when the path matches
-    /// its launch path, otherwise once the folder has been captured off the main thread, before any check.
-    func requestNew(folder: String, name: String, home: FreehandHome) {
+    /// Step 1 for a new session: check the folder, `FREEHAND_HOME` and executable off the main thread, then wait for
+    /// `confirm` (or, with `direct`, continue at once). A folder that already has a live new session only shows that
+    /// tab: at once when the path matches its launch path, otherwise once the folder has been captured off the main
+    /// thread, before any check.
+    func requestNew(folder: String, name: String, home: FreehandHome, direct: Bool = false) {
         guard phase == .idle, canSwitch else { return }
         if let reserved = reservation(matching: .unresolved(folder)) {
             selectedID = reserved.id
@@ -433,7 +492,7 @@ final class ResumeController: ObservableObject {
             let result = await Task.detached(priority: .userInitiated) { try prepareNew(folder, home) }.result
             guard current == token, phase == .checkingNew(target) else { return }
             switch result {
-            case .success(let plan): phase = .confirmingNew(target, plan)
+            case .success(let plan): checked(.confirmingNew(target, plan), direct: direct)
             case .failure(let failure): fail(failure)
             }
         }
@@ -446,8 +505,8 @@ final class ResumeController: ObservableObject {
         }
     }
 
-    /// Step 2: after the user confirmed, check everything again (including the lock for a resume) off the main
-    /// thread. The re-check has no side effects and is cancellable; only back on the main actor, if it is still
+    /// Step 2: after the checked request is confirmed (directly by `launch`/`launchNew`), check everything again
+    /// (including the lock for a resume) off the main thread. The re-check has no side effects and is cancellable; only back on the main actor, if it is still
     /// current and unchanged, does the controller commit.
     func confirm() {
         guard !quitPending else { return }
@@ -559,6 +618,8 @@ final class ResumeController: ObservableObject {
 
     private func spawn(id: String, launch: EmbeddedTerminal.Launch, arguments: [String], environment: [String]) {
         let view = FreehandTerminalView(frame: CGRect(x: 0, y: 0, width: 800, height: 480))
+        // Freehand queries the background when choosing its own palette at startup.
+        view.applyAdwaitaDark()
         view.onExit = { [weak self, weak view] code in
             guard let self, let view else { return }
             self.childEnded(view, code: code, failure: nil)
@@ -669,17 +730,23 @@ final class ResumeController: ObservableObject {
     /// nothing launches during or after the quit dialog. Live children (resumed and new) are stopped only after one
     /// confirmation listing all of them, and quitting waits until every one has been reaped. A committed Terminal
     /// hand-off (never concurrent with embedded children) is waited for as well.
+    ///
+    /// A project-list save in progress, or its failure not yet acknowledged, refuses the quit after a pending check,
+    /// confirmation or re-check has been dropped (so it still launches nothing), but before a committed Terminal hand-off
+    /// is waited for or any child confirmation is shown; the reason is shown inline in the sidebar.
     func prepareToQuit(confirm: ([EmbeddedTerminal]) -> Bool) -> NSApplication.TerminateReply {
         if quitPending { return .terminateCancel }
         switch phase {
-        case .openingTerminal:
-            quitPending = true  // answered when osascript has returned
-            return .terminateLater
         case .checking, .confirming, .launching, .checkingNew, .confirmingNew, .launchingNew:
             token += 1
             phase = .idle
-        case .idle:
+        case .openingTerminal, .idle:
             break
+        }
+        if settingsSaves.refuseQuit() { return .terminateCancel }
+        if case .openingTerminal = phase {
+            quitPending = true  // answered when osascript has returned
+            return .terminateLater
         }
         let running = terminals.filter { $0.state == .running }
         if !running.isEmpty, !confirm(running) { return .terminateCancel }
@@ -697,7 +764,7 @@ final class ResumeController: ObservableObject {
 
     private func updateWindowGuard() {
         guard let window else { return }
-        var guarded = hasChild
+        var guarded = hasChild || settingsSaves.isHolding
         switch phase {
         case .launching(let target, _) where target.destination == .embedded: guarded = true
         case .launchingNew, .openingTerminal: guarded = true
@@ -709,8 +776,11 @@ final class ResumeController: ObservableObject {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Nil in the app (the shared controller); tests set their own so the real termination path never touches it.
+    var controller: ResumeController?
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        ResumeController.shared.prepareToQuit { entries in
+        (controller ?? ResumeController.shared).prepareToQuit { entries in
             let alert = NSAlert()
             alert.messageText = entries.count == 1 ? "Freehand is still running" : "Freehand is running in \(entries.count) tabs"
             alert.informativeText = """

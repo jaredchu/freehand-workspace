@@ -6,10 +6,77 @@ func describe(_ error: Error) -> String {
     error is CancellationError ? "Cancelled." : error.localizedDescription
 }
 
+/// Hide Project and Add Project Folder saves that Quit and closing the window must not interrupt. Main actor only: a save
+/// is registered synchronously, before its first suspension, and every change calls `onChange` at once (the owner's
+/// window guard), so neither Quit nor the close button depends on a SwiftUI update. Each `ResumeController` owns one;
+/// there is no global instance, and a `SessionStore` created without one (as in tests) registers nothing.
+///
+/// While a save runs, or its failure has not been acknowledged (dismissing the inline error clears
+/// `SessionStore.settingsError`), Quit is refused with `quitRefusal` shown inline, and the window cannot be closed, so a
+/// requested change is neither cut short nor its failure lost.
+@MainActor
+final class SettingsSaveGuard: ObservableObject {
+    static let savingRefusal = "Saving the project list… Try quitting again when the save finishes."
+    static let failureRefusal = "Couldn’t save the project list. Dismiss that error (✕ or ⇧⌘D), then quit again."
+
+    /// Saves started and not yet finished.
+    @Published private(set) var saving = 0
+    /// A save failed and its error has not been dismissed yet.
+    @Published private(set) var failurePending = false
+    /// Why the last Quit was refused, while that reason still holds.
+    @Published private(set) var quitRefusal: String?
+    /// Called synchronously after every change.
+    var onChange: (@MainActor () -> Void)?
+    /// A quit is already pending (the owner is draining children or a Terminal hand-off); no save starts then.
+    var isQuitting: (@MainActor () -> Bool)?
+
+    /// Quit is refused and the window kept open.
+    var isHolding: Bool { reason != nil }
+
+    private var reason: String? {
+        if saving > 0 { return Self.savingRefusal }
+        return failurePending ? Self.failureRefusal : nil
+    }
+
+    /// Registers a save before it starts. False, and nothing registered, while a quit is pending.
+    func begin() -> Bool {
+        if isQuitting?() == true { return false }
+        saving += 1
+        changed()
+        return true
+    }
+
+    func end(failed: Bool) {
+        saving = max(0, saving - 1)
+        if failed { failurePending = true }
+        changed()
+    }
+
+    func acknowledgeFailure() {
+        guard failurePending else { return }
+        failurePending = false
+        changed()
+    }
+
+    /// True when Quit must be refused; records why, for the sidebar.
+    func refuseQuit() -> Bool {
+        guard let reason else { return false }
+        quitRefusal = reason
+        return true
+    }
+
+    private func changed() {
+        if quitRefusal != nil { quitRefusal = reason }
+        onChange?()
+    }
+}
+
 /// Session list and pinned project folders. Discovery and every folder resolution (`realpath`, `stat`) run off the main
 /// thread, at Refresh and when pinning, into one `FolderSnapshot`; the sidebar only compares captured values. A newer
 /// refresh cancels and supersedes older ones, and folder captures merge by start order, so an older capture never
-/// replaces a newer one.
+/// replaces a newer one. `config.json` `web_projects` is read in the same background step. Refresh never writes it; only
+/// an explicit Hide Project or Add Project Folder does, off the main thread, followed by a Refresh that supersedes any
+/// older one still running and publishes the saved lists with matching folder captures.
 @MainActor
 final class SessionStore: ObservableObject {
     enum Phase: Equatable { case loading, ready, failed(String) }
@@ -17,8 +84,21 @@ final class SessionStore: ObservableObject {
     /// App-specific preferences domain. Only pinned folder paths are stored, keyed by `FREEHAND_HOME`.
     static let defaultsSuite = "FreehandWorkspace.Projects"
 
+    /// Generic on purpose: it never repeats the file's contents.
+    static let configWarningText = "Could not read web_projects from config.json in FREEHAND_HOME. The project list keeps the last settings read successfully. Fix the file, then Refresh."
+    static let hiddenPinNotice = "This folder is pinned, but config.json web_projects.hidden hides it, so it is not listed. The pin is kept and appears once the folder is no longer hidden."
+
+    /// Short feedback after a successful Hide Project, with how to undo it. Shown inline, never as an alert.
+    static func hiddenNotice(name: String, missing: Bool) -> String {
+        let restore = missing
+            ? "To show it again, remove it from web_projects.hidden in config.json."
+            : "To show it again, use Add Project Folder… and choose it."
+        return "Hid \(TextSafety.singleLine(name)). Sessions, pins and open terminals are kept. \(restore)"
+    }
+
     private struct Snapshot: Sendable {
         let found: Result<DiscoveryResult, Error>
+        let config: WebProjectsConfig.Loaded
         let folders: FolderSnapshot
     }
 
@@ -31,9 +111,29 @@ final class SessionStore: ObservableObject {
     /// Canonical path, lexical form and folder identity of each session cwd and pinned path (and of each canonical
     /// path), captured off the main thread at Refresh and when a folder is pinned.
     @Published private(set) var folders = FolderSnapshot()
+    /// `web_projects` from `config.json`, read at each Refresh. A failed read keeps the last good lists (so hidden folders
+    /// stay hidden) and sets `configWarning`; a missing file means nothing is added or hidden.
+    @Published private(set) var webProjects = WebProjects.empty
+    @Published private(set) var configWarning: String?
+    /// A Refresh (with its `config.json` read) has committed at least once. Until then no project is listed, so a stored
+    /// pin that config.json hides is never shown, searched or acted on while the first snapshot is pending. Later
+    /// refreshes keep showing the last committed catalog.
+    @Published private(set) var configured = false
+    /// A one-off informational message, such as a pin that config.json hides or a project just hidden. Shown inline;
+    /// the view clears it after a while or when dismissed.
+    @Published var notice: String?
+    /// A hide or add is being saved to config.json. Other hides and adds wait for it.
+    @Published private(set) var settingsBusy = false
+    /// Why the last hide or add was not saved. Names files and folders, never config.json's contents. Shown inline until
+    /// dismissed; clearing it acknowledges the failure, which releases the quit and window guard and allows saving again.
+    @Published var settingsError: String? {
+        didSet { if settingsError == nil { saveGuard?.acknowledgeFailure() } }
+    }
     let home: FreehandHome?
     private let homeError: String?
     private let pins: ProjectPins?
+    /// Holds Quit and window close during a save and until its failure is acknowledged. Nil in tests unless passed.
+    private let saveGuard: SettingsSaveGuard?
     private var generation = 0
     /// Orders folder captures (refreshes and pins) by when they started.
     private var stamp: UInt64 = 0
@@ -44,20 +144,46 @@ final class SessionStore: ObservableObject {
         FolderSnapshot.capture(paths, stamp: stamp)
     }
 
+    /// Saves a hide or add to config.json. Replaceable for tests. Always called off the main thread.
+    var applySettings: @Sendable (ProjectSettings.Change, FreehandHome) throws -> ProjectSettings.Outcome = { @Sendable change, home in
+        try ProjectSettings.apply(change, home: home)
+    }
+
     /// Canonical folder for each captured session cwd and pinned path.
     var canonical: [String: String] { folders.canonicalMap }
 
     /// Pinned paths that were not folders when last captured, whether that was at Refresh or when they were pinned.
     var missingPins: Set<String> { Set(pinned.filter(folders.isMissing)) }
 
-    /// The sidebar's projects for a search.
-    func projects(matching query: String) -> [ProjectEntry] {
-        ProjectCatalog.entries(sessions: sessions, pinned: pinned, canonical: canonical, missing: missingPins, matching: query)
+    /// Canonical folders hidden by config.json.
+    var hiddenFolders: Set<String> { ProjectCatalog.hiddenFolders(webProjects.hidden, canonical: canonical) }
+
+    func isHidden(_ session: LocalSession) -> Bool {
+        ProjectCatalog.isHidden(session, hiddenFolders: hiddenFolders, canonical: canonical)
     }
 
-    /// `storage` defaults to the app's own `UserDefaults` suite; tests pass memory storage.
+    /// Sessions not hidden by config.json: what the sidebar, the preview and the count show.
+    var visibleSessions: [LocalSession] {
+        let (hidden, canonical) = (hiddenFolders, canonical)
+        guard !hidden.isEmpty else { return sessions }
+        return sessions.filter { !ProjectCatalog.isHidden($0, hiddenFolders: hidden, canonical: canonical) }
+    }
+
+    /// Added folders that were folders when last captured.
+    var addedFolders: [String] { webProjects.added.filter { folders.info($0).identity != nil } }
+
+    /// The sidebar's projects for a search. Empty until the first config-aware snapshot has committed.
+    func projects(matching query: String) -> [ProjectEntry] {
+        guard configured else { return [] }
+        return ProjectCatalog.entries(sessions: sessions, pinned: pinned, canonical: canonical, missing: missingPins, matching: query,
+                               added: addedFolders, hidden: webProjects.hidden)
+    }
+
+    /// `storage` defaults to the app's own `UserDefaults` suite; tests pass memory storage. The app passes its
+    /// controller's `saveGuard`; without one, saves hold nothing beyond this store.
     init(environment: [String: String] = ProcessInfo.processInfo.environment, userHome: String = NSHomeDirectory(),
-         storage: PinStorage? = nil) {
+         storage: PinStorage? = nil, saveGuard: SettingsSaveGuard? = nil) {
+        self.saveGuard = saveGuard
         do {
             home = try FreehandHome.resolve(environment: environment, userHome: userHome)
             homeError = nil
@@ -89,12 +215,21 @@ final class SessionStore: ObservableObject {
         stamp += 1
         let (current, started, captureFolders) = (generation, stamp, captureFolders)
         phase = .loading
-        let pinnedNow = pinned
+        let (pinnedNow, previousWeb) = (pinned, webProjects)
         let task = Task.detached(priority: .userInitiated) { () -> Snapshot in
             let found = Result { try SessionDiscovery.discover(home: home, isCancelled: { Task.isCancelled }) }
-            // Pins are captured even when discovery fails, so their availability is still known.
-            let cwds = (try? found.get())?.sessions.map(\.cwd) ?? []
-            return Snapshot(found: found, folders: captureFolders(cwds + pinnedNow, started))
+            // Read on every Refresh. After a failed read the last good lists are captured again, so they still apply.
+            let config = WebProjectsConfig.load(home: home)
+            let web = config.projects ?? previousWeb
+            // Pins are captured even when discovery fails, so their availability is still known. Absolute `project`
+            // paths are captured so a hidden folder also hides its worktree sessions recorded with another cwd.
+            let listed = (try? found.get())?.sessions ?? []
+            let projects = listed.compactMap { session -> String? in
+                guard let project = session.project, project.hasPrefix("/") else { return nil }
+                return project
+            }
+            let paths = listed.map(\.cwd) + projects + pinnedNow + web.added + web.hidden
+            return Snapshot(found: found, config: config, folders: captureFolders(paths, started))
         }
         work = task
         Task {
@@ -107,6 +242,13 @@ final class SessionStore: ObservableObject {
             // pin's own capture (and its canonical entry). Newer results still win per path; unpinned entries are dropped.
             next.merge(folders.entries(for: pinned.filter { !snapshot.folders.contains($0) }))
             folders = next
+            if let web = snapshot.config.projects {
+                webProjects = web
+                configWarning = nil
+            } else {
+                configWarning = Self.configWarningText  // keep the last good lists
+            }
+            configured = true
             switch snapshot.found {
             case .success(let found):
                 sessions = found.sessions
@@ -133,6 +275,8 @@ final class SessionStore: ObservableObject {
             let captured = await Task.detached(priority: .userInitiated) { captureFolders([path] + known, started) }.value
             folders.merge(captured)
             pinned = pins.pin(path, folders: folders)
+            // Hidden wins over pins; the pin is still stored, so say why it does not appear.
+            if hiddenFolders.contains(folders.canonical(path)) { notice = Self.hiddenPinNotice }
         }
     }
 
@@ -140,6 +284,58 @@ final class SessionStore: ObservableObject {
     func unpin(_ path: String) {
         guard let pins else { return }
         pinned = pins.unpin(path)
+    }
+
+    /// Hide and add are offered once config.json has been read, one at a time, and not while a failed save's error is
+    /// still shown (so it cannot be replaced or buried by another one).
+    var canChangeSettings: Bool { home != nil && configured && !settingsBusy && settingsError == nil }
+
+    /// Adds the folder to config.json `web_projects.hidden` (and removes it from `added`). Pins and sessions are kept.
+    /// On success `notice` says how to show it again. Returns the work so tests can await it.
+    @discardableResult
+    func hide(_ folder: String, name: String? = nil) -> Task<Void, Never> {
+        save(.hide(folder), name: name ?? FolderPath.displayName(folder))
+    }
+
+    /// Adds an existing folder to config.json `web_projects.added` (and removes it from `hidden`). It is not pinned.
+    @discardableResult
+    func add(_ path: String) -> Task<Void, Never> { save(.add(path), name: nil) }
+
+    /// Saves off the main thread. Only a successful save changes the sidebar: a saved hide applies at once, and a
+    /// Refresh follows, superseding any Refresh that read config.json before the save. A failure changes nothing and
+    /// sets `settingsError`.
+    ///
+    /// The saved lists are not published by themselves: they can name paths this folder snapshot never captured (such as
+    /// an alias another writer put in `hidden`), which would fall back to their lexical form and could show a hidden
+    /// folder until the Refresh commits. So the lists that match the current snapshot are kept, plus the hidden folder,
+    /// until the Refresh publishes the saved lists together with their own captures. An added folder appears then.
+    ///
+    /// The save is registered with `saveGuard` here, synchronously, so Quit and window close are held before anything is
+    /// written. A failure stays registered until `settingsError` is cleared. No save starts while a quit is pending.
+    private func save(_ change: ProjectSettings.Change, name: String?) -> Task<Void, Never> {
+        guard let home, canChangeSettings, saveGuard?.begin() ?? true else { return Task {} }
+        settingsBusy = true
+        let (apply, saveGuard) = (applySettings, saveGuard)
+        return Task {
+            let result = await Task.detached(priority: .userInitiated) { try apply(change, home) }.result
+            settingsBusy = false
+            switch result {
+            case .success(let outcome):
+                if case .hide(let folder) = change {
+                    if !webProjects.hidden.contains(outcome.path) {
+                        webProjects = WebProjects(added: webProjects.added, hidden: webProjects.hidden + [outcome.path])
+                    }
+                    notice = Self.hiddenNotice(name: name ?? FolderPath.displayName(folder),
+                                               missing: folders.isMissing(folder))
+                }
+                refresh()
+                saveGuard?.end(failed: false)
+            case .failure(let error):
+                // Both before any suspension: the failure is held until the inline error showing it is dismissed.
+                saveGuard?.end(failed: true)
+                settingsError = describe(error)
+            }
+        }
     }
 }
 
@@ -256,24 +452,25 @@ struct LocalHistory: View {
                         .disabled(!resume.canSwitch)
                         .help("This session already has a terminal tab here")
                 } else if reserved {
-                    Button("Resume Here… (folder reserved)") {}
+                    Button("Resume Here (folder reserved)") {}
                         .disabled(true)
                         .help("A new Freehand session is open in this folder. Its ID is not known yet and could be this session, so resuming here waits until it exits.")
                 } else {
+                    if resume.isBusy { ProgressView().controlSize(.small).accessibilityLabel("Checking") }
                     Menu {
-                        Button(resume.hasChild ? "Resume in Terminal… (unavailable while Freehand runs here)" : "Resume in Terminal…") {
-                            resume.request(session, home: model.home, destination: .terminalApp)
+                        Button(resume.hasChild ? "Resume in Terminal (unavailable while Freehand runs here)" : "Resume in Terminal") {
+                            resume.launch(session, home: model.home, destination: .terminalApp)
                         }
                         .disabled(resume.hasChild)
-                        .help("Open a new Terminal window running freehand --resume in the session's folder")
+                        .help("Check the session, then open a new Terminal window running freehand --resume in its folder")
                     } label: {
-                        Text("Resume Here…")
+                        Text("Resume Here")
                     } primaryAction: {
-                        resume.request(session, home: model.home, destination: .embedded)
+                        resume.launch(session, home: model.home, destination: .embedded)
                     }
                     .fixedSize()
                     .disabled(resume.isBusy || !resume.canSwitch)
-                    .help("Run freehand --resume in a new tab in this window after confirmation. The menu opens Terminal instead.")
+                    .help("Check the session, then run freehand --resume in a new tab in this window. No prompt is sent. The menu opens Terminal instead.")
                 }
             }.padding([.horizontal, .top])
             Text("\(session.id)  ·  \(TextSafety.singleLine(session.cwd))")
@@ -353,12 +550,18 @@ struct LocalHistory: View {
 }
 
 struct LocalWorkspace: View {
-    @StateObject private var store = SessionStore()
+    /// Its saves are registered with the controller's guard, which the quit and window-close guards consult directly.
+    @StateObject private var store = SessionStore(saveGuard: ResumeController.shared.settingsSaves)
     @ObservedObject private var resume = ResumeController.shared
+    /// Only for showing why a Quit was refused.
+    @ObservedObject private var saves = ResumeController.shared.settingsSaves
     @State private var selection: LocalSession.Ref?
     @State private var query = ""
 
-    /// Selection cannot change while a resume is being checked, confirmed or handed off, a stop is being
+    /// How long an informational notice (not an error) stays before it clears itself.
+    private static let noticeLifetime: Duration = .seconds(10)
+
+    /// Selection cannot change while a resume is being checked or handed off, a stop is being
     /// confirmed or a quit is pending. Choosing a session that has a terminal tab shows that tab; any other
     /// session shows its history while every terminal keeps running in its tab.
     private var guardedSelection: Binding<LocalSession.Ref?> {
@@ -382,8 +585,8 @@ struct LocalWorkspace: View {
             List(selection: guardedSelection) {
                 ForEach(projects) { project in
                     let fresh = newTabs(in: project)
-                    Section {
-                        ForEach(project.sessions) { session in
+                    ProjectSection(name: project.name, count: project.sessions.count, query: query) { limit in
+                        ForEach(project.sessions.prefix(limit)) { session in
                             sessionRow(session).tag(session.ref)
                         }
                         ForEach(fresh) { entry in
@@ -404,13 +607,17 @@ struct LocalWorkspace: View {
             .navigationSplitViewColumnWidth(min: 210, ideal: 255)
             .toolbar {
                 Button { addProjectFolder() } label: { Label("Add Project Folder…", systemImage: "folder.badge.plus") }
-                    .disabled(store.home == nil || !resume.canSwitch)
-                    .help("Pin an existing folder in the sidebar to start new sessions there. Nothing in the folder changes.")
+                    // Held until config.json has been read, and while another hide or add is being saved.
+                    .disabled(!store.canChangeSettings || !resume.canSwitch)
+                    .help("Add an existing folder to Freehand's project list (config.json web_projects.added), or show a hidden one again. It is not pinned, and nothing in the folder changes.")
                 Button { store.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                    .keyboardShortcut("r").disabled(store.phase == .loading || resume.isBusy).help("Reload the session list (⌘R)")
+                    .keyboardShortcut("r").disabled(store.phase == .loading || resume.isBusy || store.settingsBusy)
+                    .help("Reload the session list (⌘R)")
             }
         } detail: {
             VStack(spacing: 0) {
+                // In the detail column, so they stay visible with the sidebar collapsed; never alerts.
+                notices
                 if !resume.terminals.isEmpty {
                     TerminalTabs(controller: resume, onSelect: selectTab)
                     Divider()
@@ -421,7 +628,8 @@ struct LocalWorkspace: View {
                         resume.close(entry.id)
                         store.refresh()  // the journal changed; the history reloads when it reappears
                     }
-                } else if let selection, let home = store.home, let session = store.sessions.first(where: { $0.ref == selection }) {
+                } else if let selection, let home = store.home,
+                          let session = store.visibleSessions.first(where: { $0.ref == selection }) {
                     // Keyed on the whole value, so Refresh reloads the preview when the journal's mtime changed.
                     LocalHistory(session: session, home: home, resume: resume,
                                  reserved: resume.reservation(matching: store.info(session.cwd)) != nil).id(session)
@@ -436,23 +644,14 @@ struct LocalWorkspace: View {
         .task { store.refresh() }
         // A new session's ID is only known once Freehand has written it; list it after the child exits.
         .onChange(of: resume.newSessionsEnded) { store.refresh() }
-        .alert("Start a new Freehand session?",
-               isPresented: Binding(get: { resume.newConfirmation != nil }, set: { if !$0 { resume.cancelConfirmation() } }),
-               presenting: resume.newConfirmation) { _ in
-            Button("Start Here") { resume.confirm() }
-            Button("Cancel", role: .cancel) { resume.cancelConfirmation() }
-        } message: { pending in
-            Text(newSessionText(pending.target, pending.plan))
+        // Informational notices clear themselves; errors stay until dismissed.
+        .task(id: store.notice) {
+            guard let shown = store.notice else { return }
+            try? await Task.sleep(for: Self.noticeLifetime)
+            if !Task.isCancelled, store.notice == shown { store.notice = nil }
         }
-        .alert(resume.confirmation?.target.destination == .terminalApp ? "Resume in Terminal?" : "Resume here?",
-               isPresented: Binding(get: { resume.confirmation != nil }, set: { if !$0 { resume.cancelConfirmation() } }),
-               presenting: resume.confirmation) { pending in
-            Button(pending.target.destination == .terminalApp ? "Open Terminal" : "Resume Here") { resume.confirm() }
-            Button("Cancel", role: .cancel) { resume.cancelConfirmation() }
-        } message: { pending in
-            Text(confirmationText(pending.target.destination, pending.plan))
-        }
-        // Pinned to one session ID: it stops that child only, whichever tab is shown, and closes if it ends.
+        // The only confirmation besides Quit: it can interrupt a turn. Pinned to one session ID: it stops that child
+        // only, whichever tab is shown, and closes if it ends.
         .alert("Stop Freehand?", isPresented: Binding(get: { resume.stopConfirmation != nil }, set: { if !$0 { resume.cancelStop() } }),
                presenting: resume.stopConfirmation) { id in
             Button("Stop", role: .destructive) { resume.confirmStop(id) }
@@ -460,36 +659,45 @@ struct LocalWorkspace: View {
         } message: { id in
             Text("Stopping sends SIGTERM to Freehand in \(resume.entry(id)?.summary ?? "session \(id)") only and can interrupt a turn in progress. To exit cleanly, cancel and press Ctrl+D in its terminal.")
         }
-        .alert("Can't start Freehand", isPresented: Binding(get: { resume.error != nil }, set: { if !$0 { resume.error = nil } }),
-               presenting: resume.error) { _ in
-            Button("OK") {}
-        } message: { Text($0) }
     }
 
-    private func confirmationText(_ destination: ResumeController.Destination, _ plan: ResumePlan) -> String {
-        let place = destination == .terminalApp
-            ? "Opens a new Terminal window in\n\(plan.cwd)\nand runs\n\(plan.executable) --resume \(plan.sessionID)"
-            : "Runs Freehand in this window, in\n\(plan.cwd)\nas\n\(ResumePlan.embeddedLauncher) \(plan.embeddedArguments.joined(separator: " "))"
-        return """
-        Session \(plan.sessionID)
-        \(place)
-        with FREEHAND_HOME=\(plan.freehandHome)
-
-        No prompt is sent. The busy check only sees a turn in progress; a Freehand window that is open but idle on this session is not detected.
-        """
+    /// Errors first (each until dismissed), then why a Quit was refused, then a short self-clearing notice. ⇧⌘D dismisses
+    /// only the highest-priority dismissible one shown (settings error, then launch error, then notice); the quit refusal
+    /// is not dismissible and never takes it.
+    @ViewBuilder private var notices: some View {
+        if let message = store.settingsError {
+            InlineNotice(style: .error, title: "Can't change the project list", message: message, shortcut: true) {
+                store.settingsError = nil  // acknowledges the failure: releases the quit guard and allows saving again
+                keepTerminalFocus()
+            }
+            Divider()
+        }
+        if let message = resume.error {
+            InlineNotice(style: .error, title: "Can't start Freehand", message: message,
+                         shortcut: store.settingsError == nil) {
+                resume.error = nil
+                keepTerminalFocus()
+            }
+            Divider()
+        }
+        if let refusal = saves.quitRefusal {
+            InlineNotice(style: .warning, title: nil, message: refusal, onDismiss: nil)
+            Divider()
+        }
+        if let message = store.notice {
+            InlineNotice(style: .info, title: nil, message: message,
+                         shortcut: store.settingsError == nil && resume.error == nil) {
+                store.notice = nil
+                keepTerminalFocus()
+            }
+            Divider()
+        }
     }
 
-    private func newSessionText(_ target: ResumeController.NewTarget, _ plan: NewSessionPlan) -> String {
-        """
-        New session in \(target.name)
-        Runs Freehand in this window, in
-        \(plan.cwd)
-        as
-        \(NewSessionPlan.embeddedLauncher) \(plan.embeddedArguments.joined(separator: " "))
-        with FREEHAND_HOME=\(plan.freehandHome)
-
-        No session is resumed and nothing is typed. If Freehand asks whether to trust this folder or to log in, answer it in the terminal. Freehand assigns the session ID; the app does not guess it. Until this Freehand exits, the app does not resume or start another session in this folder. When it exits, the list refreshes.
-        """
+    /// After a notice is dismissed with the mouse, typing still goes to the shown terminal if nothing else took focus.
+    private func keepTerminalFocus() {
+        guard let view = resume.terminal, let window = view.window else { return }
+        if window.firstResponder == nil || window.firstResponder === window { window.makeFirstResponder(view) }
     }
 
     private func subtitle(_ session: LocalSession) -> String {
@@ -512,11 +720,14 @@ struct LocalWorkspace: View {
     }
 
     /// Open tabs counted in a project header: resumed sessions by the folder their session is grouped under,
-    /// new sessions by the reservation rule.
+    /// new sessions by the reservation rule. Sessions hidden by config.json are not counted (their tabs keep running).
     private func liveTabs(in project: ProjectEntry) -> [EmbeddedTerminal] {
         let info = store.info(project.folder)
         return resume.terminals.filter { entry in
-            entry.isAlive && (entry.isNew ? entry.isNewSession(in: info) : store.folder(entry.cwd) == project.folder)
+            guard entry.isAlive else { return false }
+            if entry.isNew { return entry.isNewSession(in: info) }
+            if case .resume(let target, _) = entry.launch, store.isHidden(target.session) { return false }
+            return store.folder(entry.cwd) == project.folder
         }
     }
 
@@ -526,28 +737,32 @@ struct LocalWorkspace: View {
         resume.reservation(matching: store.info(project.folder))
     }
 
-    private func requestNew(_ project: ProjectEntry) {
+    /// Explicit New Session: checked, re-checked, then started in a new tab (or the reserving tab is shown).
+    private func startNew(_ project: ProjectEntry) {
         guard let home = store.home else { return }
-        resume.requestNew(folder: project.folder, name: project.name, home: home)
+        resume.launchNew(folder: project.folder, name: project.name, home: home)
     }
 
     private func canStartNew(_ project: ProjectEntry) -> Bool {
         store.home != nil && !project.missing && !resume.isBusy && resume.canSwitch
     }
 
-    /// Lets the user pick an existing folder and pins it. The panel cannot create folders; nothing is written there.
+    /// Lets the user pick an existing folder and adds it to config.json `web_projects.added` (showing it again if it was
+    /// hidden). It is not pinned. The panel cannot create folders; nothing is written there.
     private func addProjectFolder() {
-        guard resume.canSwitch else { return }
+        guard resume.canSwitch, store.canChangeSettings else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = false
         panel.prompt = "Add Project"
-        panel.message = "Choose a project folder to pin in the sidebar. Nothing in it is changed."
+        panel.message = "Choose a project folder to add to Freehand's project list (config.json in FREEHAND_HOME). A hidden folder is shown again. Nothing in the folder is changed."
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        store.pin(url.path)
+        store.add(url.path)
     }
+
+    private func canHide(_ project: ProjectEntry) -> Bool { store.canChangeSettings && resume.canSwitch }
 
     private func projectHeader(_ project: ProjectEntry) -> some View {
         let live = liveTabs(in: project)
@@ -582,24 +797,27 @@ struct LocalWorkspace: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(live.count) open in this folder\(unseen ? ", new output" : "")")
             }
-            Button { requestNew(project) } label: {
+            Button { startNew(project) } label: {
                 Image(systemName: reserved ? "terminal.fill" : "plus.bubble")
             }
             .buttonStyle(.borderless)
             .disabled(!canStartNew(project))
             .help(reserved ? "Show the new session that is open in this folder"
-                           : "New Session… — start a fresh Freehand in this folder after confirmation")
+                           : "New Session — check this folder, then start a fresh Freehand in a new tab")
             .accessibilityLabel(reserved ? "Show new session in \(project.name)" : "New session in \(project.name)")
             pinButton(project)
         }
         .help(TextSafety.singleLine(project.folder))
         .contextMenu {
-            Button(reserved ? "Show New Session" : "New Session…") { requestNew(project) }.disabled(!canStartNew(project))
+            Button(reserved ? "Show New Session" : "New Session") { startNew(project) }.disabled(!canStartNew(project))
             if let path = project.pinnedPath {
                 Button("Unpin Project") { store.unpin(path) }
             } else {
                 Button("Pin Project") { store.pin(project.folder) }
             }
+            Divider()
+            // Reversible: Add Project Folder shows it again. Feedback is an inline notice, not a dialog.
+            Button("Hide Project") { store.hide(project.folder, name: project.name) }.disabled(!canHide(project))
         }
     }
 
@@ -668,8 +886,8 @@ struct LocalWorkspace: View {
             HStack {
                 Text(query.isEmpty ? "No sessions yet" : "No matching sessions").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("New Session…") { requestNew(project) }.controlSize(.small).disabled(!canStartNew(project))
-                    .help("Start a fresh Freehand in this folder after confirmation")
+                Button("New Session") { startNew(project) }.controlSize(.small).disabled(!canStartNew(project))
+                    .help("Check this folder, then start a fresh Freehand in a new tab")
             }.padding(.vertical, 2)
         }
     }
@@ -677,20 +895,21 @@ struct LocalWorkspace: View {
     @ViewBuilder private func sidebarOverlay(isEmpty: Bool) -> some View {
         switch store.phase {
         case .loading:
-            if store.sessions.isEmpty && store.pinned.isEmpty { ProgressView("Reading sessions…") }
+            if store.projects(matching: "").isEmpty { ProgressView("Reading sessions…") }
         case .failed(let message):
             ContentUnavailableView {
                 Label("Can't list sessions", systemImage: "exclamationmark.triangle")
             } description: { Text(message) } actions: { Button("Retry") { store.refresh() } }
         case .ready:
-            if store.sessions.isEmpty && store.pinned.isEmpty {
+            // Any listed project (pinned, discovered or added by config.json) means the sidebar is not empty.
+            if store.projects(matching: "").isEmpty {
                 ContentUnavailableView {
                     Label("No Freehand sessions", systemImage: "tray")
                 } description: {
                     Text((store.folderMissing ? "No sessions folder in \(store.home?.path ?? "FREEHAND_HOME"). " : "")
                          + "Add a project folder to start a new session there, or start one with freehand and refresh.")
                 } actions: {
-                    Button("Add Project Folder…") { addProjectFolder() }.disabled(store.home == nil || !resume.canSwitch)
+                    Button("Add Project Folder…") { addProjectFolder() }.disabled(!store.canChangeSettings || !resume.canSwitch)
                 }
             } else if isEmpty {
                 ContentUnavailableView.search(text: query)
@@ -699,18 +918,24 @@ struct LocalWorkspace: View {
     }
 
     @ViewBuilder private var footer: some View {
+        let visible = store.visibleSessions.count
         let counted: Bool = {
-            if case .ready = store.phase { return !store.sessions.isEmpty || !store.skipped.isEmpty }
+            if case .ready = store.phase { return visible > 0 || !store.skipped.isEmpty }
             return false
         }()
-        if counted || !resume.terminals.isEmpty {
-            HStack {
-                if counted {
-                    Text("\(store.sessions.count) sessions" + (store.skipped.isEmpty ? "" : " · \(store.skipped.count) skipped"))
-                        .help(store.skipped.prefix(10).joined(separator: "\n"))
+        if counted || !resume.terminals.isEmpty || store.configWarning != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                if let warning = store.configWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).lineLimit(4)
                 }
-                Spacer(minLength: 0)
-                if !resume.terminals.isEmpty { terminalsMenu }
+                HStack {
+                    if counted {
+                        Text("\(visible) sessions" + (store.skipped.isEmpty ? "" : " · \(store.skipped.count) skipped"))
+                            .help(store.skipped.prefix(10).joined(separator: "\n"))
+                    }
+                    Spacer(minLength: 0)
+                    if !resume.terminals.isEmpty { terminalsMenu }
+                }
             }
             .font(.caption).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading).padding(8)
@@ -738,5 +963,93 @@ struct LocalWorkspace: View {
         .disabled(!resume.canSwitch)
         .help("Terminal tabs in this window. Open means Freehand's process is running, not that it is working on a turn.")
         .accessibilityLabel("Terminals: \(open) open\(unseen > 0 ? ", \(unseen) with new output" : "")")
+    }
+}
+
+/// A compact, dismissible message above the detail pane, used instead of an alert. It never takes keyboard focus, so a
+/// shown terminal keeps receiving typing. Long text is not clipped: it scrolls within a bounded height, so the window
+/// stays usable at its minimum size.
+struct InlineNotice: View {
+    enum Style { case error, warning, info }
+
+    let style: Style
+    let title: String?
+    let message: String
+    /// ⇧⌘D also dismisses it (shown next to ✕). The workspace sets it on at most one notice: the highest-priority
+    /// dismissible one shown. A window-level key equivalent, so it works while the terminal keeps keyboard focus.
+    let shortcut: Bool
+    /// Nil: not dismissible (it clears when its reason does), and never given the shortcut.
+    let onDismiss: (() -> Void)?
+
+    init(style: Style, title: String?, message: String, shortcut: Bool = false, onDismiss: (() -> Void)?) {
+        self.style = style
+        self.title = title
+        self.message = message
+        self.shortcut = shortcut && onDismiss != nil
+        self.onDismiss = onDismiss
+    }
+
+    static let dismissShortcut = KeyboardShortcut("d", modifiers: [.command, .shift])
+    static let shortcutHint = "⇧⌘D"
+
+    private static let maxHeight: CGFloat = 96
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: icon).foregroundStyle(color).accessibilityHidden(true)
+            ViewThatFits(in: .vertical) {
+                text
+                ScrollView { text }.frame(height: Self.maxHeight)
+            }
+            .frame(maxHeight: Self.maxHeight)
+            .fixedSize(horizontal: false, vertical: true)
+            if let onDismiss {
+                // The same action for a click and for ⇧⌘D, so dismissing by keyboard clears exactly what a click does.
+                Button(action: onDismiss) {
+                    HStack(spacing: 4) {
+                        if shortcut {
+                            Text(Self.shortcutHint).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        }
+                        Image(systemName: "xmark")
+                    }
+                }
+                .buttonStyle(.borderless)
+                .focusable(false)
+                .keyboardShortcut(shortcut ? Self.dismissShortcut : nil)
+                .help(shortcut ? "Dismiss (\(Self.shortcutHint))" : "Dismiss")
+                .accessibilityLabel("Dismiss \(title ?? "message")")
+                .accessibilityHint(shortcut ? "Shift-Command-D" : "")
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(color.opacity(0.12))
+        .accessibilityElement(children: .contain)
+    }
+
+    private var text: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let title { Text(title).fontWeight(.semibold) }
+            Text(message).textSelection(.enabled)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var icon: String {
+        switch style {
+        case .error: return "exclamationmark.triangle.fill"
+        case .warning: return "hand.raised.fill"
+        case .info: return "info.circle"
+        }
+    }
+
+    private var color: Color {
+        switch style {
+        case .error: return .red
+        case .warning: return .orange
+        case .info: return .accentColor
+        }
     }
 }
