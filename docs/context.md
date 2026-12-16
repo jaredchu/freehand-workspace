@@ -9,21 +9,23 @@ desktop workspace.
 
 ## Next session
 
-1. Start in this checkout with `git status --short --branch` and `git diff`.
-   At handoff (2026-12-16), [link handling](#links) and [turn status](#activity-indicators)
-   were in progress. `ResultLinks.swift`, `TurnActivity.swift` and their matching
-   `*Tests.swift` files were untracked, so a diff alone misses them.
-2. Run `swift test` using the [build instructions](../README.md#run) after changes.
-   On December 16, all 106 tests passed after the [link fixes](#links). Separate
-   native checks used synthetic events, intercepted opens and a private pasteboard.
-   They reproduced both the wrong Markdown copy and the failed Unicode open before
-   the fixes. All 17 link checks passed afterward, including both menu actions for
-   each case. These checks stopped before launching a browser.
-3. For [new sessions](#new-session-sync), check the first sidebar row in
-   a project that already has more than five saved sessions. Confirm the live title
-   appears without a manual refresh and there is just one saved row after exit.
-   The [demo](../README.md#try-the-demo) covers paging and same-title navigation,
-   not local discovery or resume.
+Start with the [first-release checklist](first-release.md) and [user guide](guide.md).
+The December 16 development checkpoint `b336a31` includes the app icon, selection
+arrow, links, turn status and live session sync. It is not a release. The next
+engineering work is the [open sync review](first-release.md#session-sync-review),
+not the earlier comparison with other clients. Fixes still need approval for
+one more review round.
+
+- Run `swift test` using the [build instructions](../README.md#run). The clean
+  checkpoint passed 116 tests, including ten sync tests. Earlier, 17 separate
+  native [link checks](#links) passed after reproducing and fixing incorrect
+  Markdown copies and failed Unicode opens. They used a private pasteboard and
+  intercepted opens before a browser launch.
+- For [new sessions](#new-session-sync), check the first sidebar row in a project
+  with more than five saved sessions. Confirm the live title appears without a
+  manual refresh and only one saved row remains after exit. The
+  [demo](../README.md#try-the-demo) covers paging and same-title navigation,
+  not local discovery or resume.
 
 ## Next decision
 
@@ -282,15 +284,16 @@ See [limitations](#limitations) before interpreting results.
   (running or stopping): another new session there only shows the existing tab, and an
   embedded resume of any session whose cwd is that folder is refused at request (before any
   check), after the re-check, and in `start`.
-- One launch-identity rule (`NewSessionPlan.reserves`) decides both the reservation and which
-  sidebar project lists a new-session tab: a path names the launch folder if it equals the
-  launch path (as given or in lexical form), if its captured canonical path equals it, or if
-  its captured device and inode equal those recorded in the plan at launch. The launch path
-  is never reinterpreted through a later mapping. So after the launch folder A is renamed
-  and A's path replaced by a link to an unrelated folder B, a Refresh groups the old path
-  with B, but B neither lists the tab nor shows it as reserved; B's sessions stay resumable
-  and B's New Session starts a new launch there, as the controller decides. Sessions
-  recorded at A's path stay reserved (they may be the new session), and so does the renamed
+- `NewSessionPlan.reserves` determines reservations and membership in the
+  project's new-tab list. It matches the launch path as given or in lexical
+  form, a captured canonical path equal to that path, or the device and inode
+  captured at launch. The original path is not reinterpreted through a later
+  mapping. If folder A is renamed and replaced by a link to B, a refresh may
+  group saved rows from A under B. B should not show A's terminal, but the
+  [open sync review](first-release.md#session-sync-review) identifies a separate
+  lookup by discovered session ID that may still route a saved row to it.
+  Check the folder and session ID after a move. The reservation still covers
+  sessions at the original launch path and the renamed
   folder (same inode). A tab whose folder no listed project names is still in the tab strip
   and footer menu. The sidebar compares against the Refresh snapshot; the controller
   captures the requested folder off the main thread when the request is made (a request by
@@ -320,9 +323,12 @@ See [limitations](#limitations) before interpreting results.
   like the only match before this tab creates one. Multiple matches (including
   `/new`) clear the match even when another candidate is unreadable. A partial
   write can delay the first match. The folder reservation is unchanged.
-- The sidebar follows the visible match of the selected new tab so **Back to
-  History** opens that conversation. A background match does not change the
-  selection. Hidden matches stay out of sidebar rows and project counts, but
+- The sidebar tries to follow the visible match of the selected new tab so
+  **Back to History** opens that conversation. Unhiding a project without a
+  metadata change may leave the previous selection in place. Check the folder
+  and session ID after restoring a project. See the [open sync review](first-release.md#session-sync-review)
+  for this case and overlapping launches in different folders.
+  A background match does not change the selection. Hidden matches stay out of sidebar rows and project counts, but
   the tab remains accessible from the tab strip and footer.
 - December 16: in disposable populated and empty projects, the native sidebar
   picked up metadata written by Freehand 0.1.5's `session.create` before any
