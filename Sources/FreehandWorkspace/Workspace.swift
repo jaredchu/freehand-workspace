@@ -358,5 +358,8 @@ struct FreehandWorkspace: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1020, height: 680)
+        .commands {
+            if !demo { UnreadCommands(controller: ResumeController.shared, alerts: ResumeController.shared.alerts) }
+        }
     }
 }

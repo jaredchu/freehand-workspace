@@ -36,7 +36,7 @@ public enum ProjectSettingsError: LocalizedError, Equatable {
         case .changed(let path):
             return "\(path) changed while it was being updated, so it was not replaced. Try again."
         case .writeFailed(let path, let reason):
-            return "Could not save \(path): \(reason). config.json was not changed."
+            return "Could not save \(path): \(reason). The file was not changed."
         case .folderChanged(let path):
             return "\(path) changed since it was chosen (it was renamed or replaced, or now leads through a symbolic link to another folder), so the project list was not changed. Refresh and try again."
         }
@@ -273,43 +273,8 @@ public enum ProjectSettings {
     /// Writes a new private file next to `config.json` and renames it over the file, but only if `config.json` is still
     /// the file that was read (or still absent). The temporary file is removed on any failure.
     static func replace(in directory: Int32, with data: Data, previous: FileSnapshot?, path: String) throws {
-        let name = ".\(WebProjectsConfig.fileName).\(UUID().uuidString).tmp"
-        let fd = openat(directory, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw ProjectSettingsError.writeFailed(path, SafeFS.describe(errno)) }
-        var renamed = false
-        defer { if !renamed { unlinkat(directory, name, 0) } }
-
-        var code: Int32 = data.withUnsafeBytes { raw in
-            var done = 0
-            while done < raw.count {
-                let wrote = write(fd, raw.baseAddress! + done, raw.count - done)
-                if wrote < 0 {
-                    if errno == EINTR { continue }
-                    return errno
-                }
-                done += wrote
-            }
-            return fsync(fd) == 0 ? 0 : errno
-        }
-        if close(fd) != 0, code == 0 { code = errno }
-        guard code == 0 else { throw ProjectSettingsError.writeFailed(path, SafeFS.describe(code)) }
-
-        // The lock keeps Freehand out; this catches a writer that does not take it.
-        var info = stat()
-        let found: FileSnapshot?
-        if fstatat(directory, WebProjectsConfig.fileName, &info, AT_SYMLINK_NOFOLLOW) == 0 {
-            found = FileSnapshot(info)
-        } else {
-            let statError = errno
-            guard statError == ENOENT else { throw ProjectSettingsError.unreadable(path, SafeFS.describe(statError)) }
-            found = nil
-        }
-        guard found == previous else { throw ProjectSettingsError.changed(path) }
-        guard renameat(directory, name, directory, WebProjectsConfig.fileName) == 0 else {
-            throw ProjectSettingsError.writeFailed(path, SafeFS.describe(errno))
-        }
-        renamed = true
-        _ = fsync(directory)
+        try MetadataFile.replace(in: directory, fileName: WebProjectsConfig.fileName, with: data,
+                                 previous: previous, path: path)
     }
 
     // MARK: - Editing
@@ -603,5 +568,51 @@ struct ConfigStyle {
 
     private func joined(_ parts: [Data], _ separator: String) -> Data {
         Data(parts.joined(separator: Data(separator.utf8)))
+    }
+}
+
+/// Atomic same-directory replacement shared by config.json and session.json. Callers supply
+/// any locking and revalidate the directory after staging, before the last snapshot check.
+enum MetadataFile {
+    static func replace(in directory: Int32, fileName: String, with data: Data, previous: FileSnapshot?,
+                        path: String, revalidate: () throws -> Void = {}) throws {
+        let name = ".\(fileName).\(UUID().uuidString).tmp"
+        let fd = openat(directory, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw ProjectSettingsError.writeFailed(path, SafeFS.describe(errno)) }
+        var renamed = false
+        defer { if !renamed { unlinkat(directory, name, 0) } }
+
+        var code: Int32 = data.withUnsafeBytes { raw in
+            var done = 0
+            while done < raw.count {
+                let wrote = write(fd, raw.baseAddress! + done, raw.count - done)
+                if wrote < 0 {
+                    if errno == EINTR { continue }
+                    return errno
+                }
+                if wrote == 0 { return EIO }
+                done += wrote
+            }
+            return fsync(fd) == 0 ? 0 : errno
+        }
+        if close(fd) != 0, code == 0 { code = errno }
+        guard code == 0 else { throw ProjectSettingsError.writeFailed(path, SafeFS.describe(code)) }
+
+        try revalidate()
+        var info = stat()
+        let found: FileSnapshot?
+        if fstatat(directory, fileName, &info, AT_SYMLINK_NOFOLLOW) == 0 {
+            found = FileSnapshot(info)
+        } else {
+            let statError = errno
+            guard statError == ENOENT else { throw ProjectSettingsError.unreadable(path, SafeFS.describe(statError)) }
+            found = nil
+        }
+        guard found == previous else { throw ProjectSettingsError.changed(path) }
+        guard renameat(directory, name, directory, fileName) == 0 else {
+            throw ProjectSettingsError.writeFailed(path, SafeFS.describe(errno))
+        }
+        renamed = true
+        _ = fsync(directory)
     }
 }

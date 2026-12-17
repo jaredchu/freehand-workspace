@@ -2,21 +2,18 @@ import AppKit
 import FreehandCore
 import SwiftUI
 
-/// Web links in Freehand results: finding them in history text, deciding what a click does, and copying them.
-/// Ordinary clicks open only checked web URLs. ⌘-click retains SwiftTerm’s existing policy.
-/// Pure apart from `copy`, which writes only to the pasteboard it is given.
+/// Shared web and Finder link policy for live tabs and assistant history.
 enum ResultLinks {
-    /// Maximum byte length for history, ordinary clicks and explicit link copies.
+    /// Maximum source length for clickable links and explicit copies.
     static let maxLinkLength = 2048
     /// At most this many links are made clickable per message.
     static let maxLinksPerMessage = 200
-    /// At most this many distinct links are listed in a message's Links menu.
+    /// At most this many distinct links are listed in a message’s Copy Link menu.
     static let maxMenuLinks = 50
 
-    static let terminalHelp = "Links: click a web (http or https) link to open it in your browser. ⌥-click any link to copy it without opening it. ⌘-click opens other kinds of links. Dragging still selects text."
-    static let historyHelp = "Click a web link in this message to open it in your browser, or open or copy it from this menu. Selecting and copying text works as before."
+    static let terminalHelp = "⌘-click a web link to open it or a file path to reveal it in Finder. ⌥-click to copy. Drag to select text."
+    static let historyHelp = "⌘-click a web link to open it or a file path to reveal it in Finder. Use this menu to copy."
 
-    /// One web link in a text: its exact characters, where they are, and the URL they open.
     struct Match: Equatable {
         let range: Range<String.Index>
         let text: String
@@ -27,6 +24,7 @@ enum ResultLinks {
     enum TerminalAction: Equatable {
         /// Hand the link to SwiftTerm's own handling (which applies its own checks before opening).
         case open
+        case reveal(URL)
         /// Copy this exact destination; nothing is opened.
         case copy(String)
         /// Nothing.
@@ -75,14 +73,15 @@ enum ResultLinks {
         return text
     }
 
-    /// A click in the live terminal. ⌥ copies any link; ⌘ uses SwiftTerm's own action for any link; a plain click opens
-    /// only a web link. Other modifiers (shift, control) do nothing, so selection gestures are left alone.
-    static func terminalAction(link: String, modifiers: NSEvent.ModifierFlags) -> TerminalAction {
-        let flags = modifiers.intersection([.command, .option, .shift, .control])
-        if flags.contains(.option) { return copyableText(link).map(TerminalAction.copy) ?? .ignore }
-        if flags == .command { return .open }
-        if flags.isEmpty, webURL(link) != nil { return .open }
-        return .ignore
+    static func commandOnly(_ modifiers: NSEvent.ModifierFlags) -> Bool {
+        modifiers.intersection([.command, .option, .shift, .control]) == .command
+    }
+
+    static func terminalAction(link: String, modifiers: NSEvent.ModifierFlags, cwd: String? = nil) -> TerminalAction {
+        if modifiers.contains(.option) { return copyableText(link).map(TerminalAction.copy) ?? .ignore }
+        guard commandOnly(modifiers) else { return .ignore }
+        if webURL(link) != nil { return .open }
+        return FileLocations.url(link, cwd: cwd).map(TerminalAction.reveal) ?? .ignore
     }
 
     /// Writes exactly `text` to `pasteboard`. False, and the pasteboard untouched, when `copyableText` refuses it.
@@ -95,6 +94,19 @@ enum ResultLinks {
 
     // MARK: Finding links in text
 
+    static func links(in text: String, truncated: Bool = false, cwd: String? = nil) -> [Match] {
+        let web = webLinks(in: text, truncated: truncated)
+        guard let cwd else { return web }
+        let files = FileLocations.matches(in: text, cwd: cwd, truncated: truncated)
+        guard !files.isEmpty else { return web }
+        var webIndex = 0
+        let uniqueFiles = files.filter { file in
+            while webIndex < web.count, web[webIndex].range.upperBound <= file.range.lowerBound { webIndex += 1 }
+            return webIndex == web.count || !web[webIndex].range.overlaps(file.range)
+        }
+        return Array((web + uniqueFiles).sorted { $0.range.lowerBound < $1.range.lowerBound }.prefix(maxLinksPerMessage))
+    }
+
     /// Web links written in `text`: each starts at `http://` or `https://` (not preceded by an ASCII letter or digit) and
     /// runs to whitespace, an angle bracket, a double quote or a backtick. A run with a backslash, control or format character is refused whole,
     /// never cut short at it. Trailing punctuation (`. , ; : ! ? ' " *` and
@@ -102,7 +114,7 @@ enum ResultLinks {
     /// and Markdown `[title](https://a.b/c)` give `https://a.b/c`, while `https://a.b/wiki/X_(y)` keeps its parentheses.
     /// A run that reaches `](` is a Markdown link label (`[https://label](https://dest)`): it is not linked, and only the
     /// destination after it is.
-    static func links(in text: String, truncated: Bool = false) -> [Match] {
+    private static func webLinks(in text: String, truncated: Bool) -> [Match] {
         var result: [Match] = []
         var position = text.startIndex
         while position < text.endIndex, result.count < maxLinksPerMessage,
@@ -207,21 +219,27 @@ enum ResultLinks {
 struct AssistantResult: View, Equatable {
     let text: String
     let truncated: Bool
+    var highlight: NSRange? = nil
+    let cwd: String
 
     var body: some View {
-        let links = ResultLinks.links(in: text, truncated: truncated)
+        let links = ResultLinks.links(in: text, truncated: truncated, cwd: cwd)
         if links.isEmpty {
-            Text(verbatim: text)
+            if let highlight {
+                Text(HistoryHighlight.applied(to: AttributedString(text), range: highlight))
+            } else {
+                Text(verbatim: text)
+            }
         } else {
             VStack(alignment: .leading, spacing: 4) {
-                Text(ResultLinks.attributed(text, links: links))
+                Text(HistoryHighlight.applied(to: ResultLinks.attributed(text, links: links), range: highlight))
                 ResultLinksMenu(links: links)
             }
             .environment(\.openURL, OpenURLAction { url in
-                guard ResultLinks.allowsOpening(url, in: links) else { return .discarded }
+                let event = NSApp.currentEvent
                 // SwiftUI leaves a shared field editor over selectable Text after a click. End just
                 // this read-only edit so the next link receives its click, but never steal focus.
-                if let window = NSApp.currentEvent?.window ?? NSApp.keyWindow,
+                if let window = event?.window ?? NSApp.keyWindow,
                    let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
                    !editor.isEditable, editor.string == text {
                     DispatchQueue.main.async { [weak window, weak editor] in
@@ -230,39 +248,41 @@ struct AssistantResult: View, Equatable {
                         window.makeFirstResponder(nil)
                     }
                 }
+                guard let event, event.type == .leftMouseUp || event.type == .leftMouseDown,
+                      ResultLinks.commandOnly(event.modifierFlags) else { return .discarded }
+                if url.isFileURL {
+                    guard links.contains(where: { $0.url == url && FileLocations.url($0.text, cwd: cwd) == url }) else { return .discarded }
+                    FileLocations.reveal(url)
+                    return .handled
+                }
+                guard ResultLinks.allowsOpening(url, in: links) else { return .discarded }
                 return .systemAction
             })
         }
     }
 }
 
-/// A small menu after an assistant message that has links: open or copy each one, named distinctly by number and
-/// destination. The message text itself stays selectable, and its links stay clickable.
+/// Copy only: opening a destination requires a Command-click on the text itself.
 struct ResultLinksMenu: View {
     let links: [ResultLinks.Match]
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
         let shown = ResultLinks.distinct(links)
         Menu {
             if shown.count == 1, let link = shown.first {
-                Button("Open Link") { openURL(link.url) }
                 Button("Copy Link") { ResultLinks.copy(link.text) }
             } else {
                 ForEach(Array(shown.enumerated()), id: \.offset) { index, link in
-                    Menu(ResultLinks.label(link, number: index + 1)) {
-                        Button("Open Link") { openURL(link.url) }
-                        Button("Copy Link") { ResultLinks.copy(link.text) }
-                    }
+                    Button(ResultLinks.label(link, number: index + 1)) { ResultLinks.copy(link.text) }
                 }
             }
         } label: {
-            Label(shown.count == 1 ? "Link" : "Links (\(shown.count))", systemImage: "link")
+            Label(shown.count == 1 ? "Copy Link" : "Copy Link (\(shown.count))", systemImage: "doc.on.doc")
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
         .font(.caption)
         .help(shown.count == 1 ? "\(shown[0].text)\n\(ResultLinks.historyHelp)" : ResultLinks.historyHelp)
-        .accessibilityLabel(shown.count == 1 ? "Link in this message" : "\(shown.count) links in this message")
+        .accessibilityLabel(shown.count == 1 ? "Copy link in this message" : "Copy one of \(shown.count) links in this message")
     }
 }

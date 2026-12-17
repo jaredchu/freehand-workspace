@@ -1,4 +1,5 @@
 import AppKit
+import UserNotifications
 import XCTest
 @testable import FreehandCore
 @testable import FreehandWorkspace
@@ -447,5 +448,131 @@ final class TurnActivityTests: XCTestCase {
         await waitFor("ended") { controller.entry(id)?.ended != nil }
         XCTAssertEqual(status(), .ended)
         XCTAssertFalse(controller.isPollingTurns)
+    }
+}
+
+extension TurnActivityTests {
+    func testUnreadOrderRetainsCompletionOrderRatherThanTabOrder() {
+        var order = UnreadOrder()
+        XCTAssertEqual(order.update(["b"]), ["b"])
+        XCTAssertEqual(order.update(["a", "b"]), ["a"])
+        XCTAssertEqual(order.ids, ["b", "a"])
+        XCTAssertEqual(order.update(["a", "b"]), [])
+        XCTAssertEqual(order.update(["a"]), [])
+        XCTAssertEqual(order.update(["a", "b"]), ["b"])
+        XCTAssertEqual(order.ids, ["a", "b"])
+        XCTAssertEqual(order.update([]), [])
+        XCTAssertTrue(order.ids.isEmpty)
+    }
+
+    @MainActor func testNotificationsRequireConsentAndNeverIncludeTerminalData() async throws {
+        var requests = 0, allow = false
+        var remembered: [Bool] = [], deliveries: [UNNotificationRequest] = [], badges: [String?] = []
+        let alerts = UnreadAlerts(badge: { badges.append($0) }, request: { requests += 1; return allow },
+                                  remember: { remembered.append($0) }, deliver: { deliveries.append($0) })
+        XCTAssertFalse(alerts.enabled)
+        alerts.finished(project: "Project", title: "First")
+        XCTAssertEqual(requests, 0)
+        alerts.setEnabled(true)
+        alerts.setEnabled(true)
+        await waitFor("denial") { !alerts.requesting }
+        XCTAssertEqual(requests, 1)
+        XCTAssertFalse(alerts.enabled)
+        XCTAssertNotNil(alerts.notice)
+        alerts.finished(project: "Project", title: "Denied")
+        alerts.showCount(1)
+        alerts.showCount(0)
+        XCTAssertEqual(badges, ["1", nil])
+        allow = true
+        alerts.setEnabled(true)
+        await waitFor("permission") { alerts.enabled }
+        XCTAssertNil(alerts.notice)
+        alerts.finished(project: "Project", title: "Visible\nTitle")
+        await waitFor("notification") { deliveries.count == 1 }
+        let note = try XCTUnwrap(deliveries.first)
+        XCTAssertEqual(note.content.title, "Turn finished")
+        XCTAssertEqual(note.content.body, "Project · Visible Title")
+        XCTAssertTrue(note.content.userInfo.isEmpty)
+        XCTAssertNil(note.content.sound)
+        XCTAssertNil(note.trigger)
+        alerts.finished(project: "Project", title: "Disabled before dispatch")
+        alerts.setEnabled(false)
+        alerts.finished(project: "Project", title: "Disabled")
+        await Task.yield()
+        XCTAssertEqual(deliveries.count, 1)
+        XCTAssertEqual(remembered, [false, true, false])
+    }
+
+    @MainActor func testUnavailableAndFailedNotificationsDoNotEnableOrRetry() async {
+        let unavailable = UnreadAlerts(enabled: true)
+        unavailable.setEnabled(true)
+        XCTAssertFalse(unavailable.available || unavailable.enabled || unavailable.requesting)
+        var attempts = 0, preference = true
+        let alerts = UnreadAlerts(enabled: true, request: { XCTFail("No automatic permission request"); return true },
+                                  remember: { preference = $0 }, deliver: { _ in attempts += 1; throw CancellationError() })
+        alerts.finished(project: "Project", title: "Offline")
+        await waitFor("delivery failure") { alerts.notice != nil }
+        XCTAssertFalse(preference || alerts.enabled)
+        alerts.finished(project: "Project", title: "Disabled")
+        await Task.yield()
+        XCTAssertEqual(attempts, 1)
+    }
+
+    @MainActor func testDockBadgeAndOldestUnreadFollowRealTabsNotOutputOrChanges() async throws {
+        let box = try TurnBox(script: waitingCLI)
+        defer { box.remove() }
+        _ = NSApplication.shared
+        var badges: [String?] = [], deliveries: [String] = []
+        let alerts = UnreadAlerts(enabled: true, badge: { badges.append($0) }, request: { true },
+                                  deliver: { deliveries.append($0.content.body) })
+        let controller = ResumeController(alerts: alerts)
+        controller.probeTurn = { _ in .unknown }
+        controller.environment = { ["PATH": "/usr/bin:/bin", "OUT_DIR": box.root.path] }
+        let a = TurnBox.ids[0], b = TurnBox.ids[1]
+        for id in [a, b] {
+            try box.start(id, in: controller)
+            await waitFor("ready") { box.contents("\(id).step") == "ready\n" }
+        }
+        func sample(_ id: String, _ values: [TurnSample]) throws {
+            let view = try XCTUnwrap(controller.entry(id)?.view)
+            let target = ResumeController.TurnTarget(id: id, view: view, pid: view.process.shellPid,
+                                                      freehandHome: box.home.path, seen: false, visits: view.turnVisits)
+            for value in values { controller.applyTurn(value, to: target) }
+        }
+        try sample(b, [.held, .released, .released])  // visible
+        controller.entry(a)?.view.send(txt: "only output\r")
+        await waitFor("output") { controller.entry(a)?.unseenOutput == true }
+        XCTAssertTrue(badges.isEmpty && deliveries.isEmpty)
+        XCTAssertNil(controller.oldestUnread)
+        controller.select(nil)
+        try sample(b, [.held, .released, .released, .released])
+        try sample(a, [.held, .released, .released])
+        await waitFor("two alerts") { deliveries.count == 2 }
+        XCTAssertEqual(badges, ["1", "2"])
+        XCTAssertEqual(controller.oldestUnread?.id, b)
+        controller.refreshResumedTitles([try SessionDiscovery.load(home: box.home, id: b).withTitle("Later")])
+        controller.requestStop(a)
+        XCTAssertNil(controller.oldestUnread, "navigation held during Stop confirmation")
+        controller.cancelStop()
+        XCTAssertEqual(controller.oldestUnread?.id, b)
+        XCTAssertTrue(controller.select(b))
+        XCTAssertEqual(controller.oldestUnread?.id, a)
+        XCTAssertTrue(controller.select(a))
+        XCTAssertNil(controller.oldestUnread)
+        XCTAssertEqual(badges, ["1", "2", "1", nil])
+        controller.setAppActive(false)
+        try sample(a, [.held, .released, .released])
+        controller.setAppActive(true)
+        XCTAssertEqual(badges.suffix(2), ["1", nil])
+        try sample(b, [.held, .released, .released])
+        controller.entry(b)?.view.send(txt: "quit\r")
+        await waitFor("unread exited") { controller.entry(b)?.ended != nil }
+        XCTAssertNil(controller.oldestUnread)
+        XCTAssertEqual(badges.suffix(2), ["1", nil])
+        controller.select(nil)
+        try sample(a, [.held, .released])
+        controller.stop(a)
+        await waitFor("stop") { !controller.hasChild }
+        XCTAssertEqual(deliveries.count, 4, "only confirmed transitions, never output, refresh, stop or exit")
     }
 }

@@ -147,16 +147,17 @@ final class ResultLinksTests: XCTestCase {
 
     func testOpenAndCopyDecisions() {
         let web = "https://example.com/a", file = "file:///etc/hosts"
-        XCTAssertEqual(ResultLinks.terminalAction(link: web, modifiers: []), .open)
-        XCTAssertEqual(ResultLinks.terminalAction(link: file, modifiers: []), .ignore, "a plain click opens only web links")
+        XCTAssertEqual(ResultLinks.terminalAction(link: web, modifiers: []), .ignore)
+        XCTAssertEqual(ResultLinks.terminalAction(link: file, modifiers: []), .ignore)
         XCTAssertEqual(ResultLinks.terminalAction(link: "https://u:p@example.com", modifiers: []), .ignore)
-        XCTAssertEqual(ResultLinks.terminalAction(link: file, modifiers: .command), .open, "⌘-click: SwiftTerm's own action")
+        XCTAssertEqual(ResultLinks.terminalAction(link: file, modifiers: .command),
+                       .reveal(URL(filePath: "/etc/hosts", directoryHint: .notDirectory)))
         XCTAssertEqual(ResultLinks.terminalAction(link: web, modifiers: .option), .copy(web))
         XCTAssertEqual(ResultLinks.terminalAction(link: file, modifiers: [.option, .command]), .copy(file), "⌥ copies, never opens")
         XCTAssertEqual(ResultLinks.terminalAction(link: "https://example.com/\nrm -rf x", modifiers: .option), .ignore)
         XCTAssertEqual(ResultLinks.terminalAction(link: web, modifiers: .shift), .ignore)
         XCTAssertEqual(ResultLinks.terminalAction(link: web, modifiers: .control), .ignore)
-        XCTAssertEqual(ResultLinks.terminalAction(link: web, modifiers: [.capsLock, .numericPad]), .open)
+        XCTAssertEqual(ResultLinks.terminalAction(link: web, modifiers: [.capsLock, .numericPad]), .ignore)
 
         XCTAssertTrue(ResultLinks.allowsOpening(URL(string: web)!))
         for refused in ["file:///etc/hosts", "javascript:alert(1)", "https://u:p@example.com/", "x-app://open"] {
@@ -186,13 +187,72 @@ final class ResultLinksTests: XCTestCase {
         view.copyLink = { copied.append($0) }
         XCTAssertNil(view.clickModifiers, "no click in progress")
 
-        XCTAssertEqual(view.handleLink("https://example.com/a", modifiers: []) { opened += 1 }, .open)
+        XCTAssertEqual(view.handleLink("https://example.com/a", modifiers: []) { opened += 1 }, .ignore)
         XCTAssertEqual(view.handleLink("file:///etc/hosts", modifiers: []) { opened += 1 }, .ignore)
-        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(opened, 0)
         XCTAssertEqual(view.handleLink("osc8://explicit/target", modifiers: .option) { opened += 1 }, .copy("osc8://explicit/target"))
-        XCTAssertEqual(view.handleLink("file:///etc/hosts", modifiers: .command) { opened += 1 }, .open)
-        XCTAssertEqual(opened, 2)
+        XCTAssertEqual(view.handleLink("https://example.com/a", modifiers: .command) { opened += 1 }, .open)
+        XCTAssertEqual(opened, 1)
         XCTAssertEqual(copied, ["osc8://explicit/target"])
-        XCTAssertTrue(view.pointerShowsHand(overLink: "https://example.com/a", isExplicit: false))
+    }
+}
+
+extension ResultLinksTests {
+    func testOnlyCommandClickOpensWebOrRevealsLocalFile() {
+        let cwd = "/Project A", web = "https://example.org/p", file = "Sources/File.swift:84:2"
+        for flags: NSEvent.ModifierFlags in [[], .shift, .control, [.command, .shift], [.command, .control]] {
+            for link in [file, web] {
+                XCTAssertEqual(ResultLinks.terminalAction(link: link, modifiers: flags, cwd: cwd), .ignore)
+            }
+        }
+        XCTAssertEqual(ResultLinks.terminalAction(link: web, modifiers: [.command, .capsLock]), .open)
+        XCTAssertEqual(ResultLinks.terminalAction(link: file, modifiers: .command, cwd: cwd),
+                       .reveal(URL(filePath: "/Project A/Sources/File.swift", directoryHint: .notDirectory)))
+        XCTAssertEqual(ResultLinks.terminalAction(link: file, modifiers: .option, cwd: cwd), .copy(file))
+        XCTAssertEqual(ResultLinks.terminalAction(link: file, modifiers: .command), .ignore)
+        for link in ["file://remote.example/private", "file://user@localhost/file", "//host/share", "file:///bad%00x",
+                     "file:///a%0Ab", "file:////host/share", "ssh://host/a", "javascript:alert(1)", "https://a:b@x/y",
+                     "https://example.org/a b", "./bad\npath", "http:///broken", "$HOME/path"] {
+            XCTAssertEqual(ResultLinks.terminalAction(link: link, modifiers: .command, cwd: cwd), .ignore, link)
+        }
+    }
+
+    func testFileLocationsResolveAgainstOriginalSessionWithoutChangingSourceText() {
+        let text = "See `Sources/Hello World.swift:45:7`, [here](./docs/guide.md#L6), /tmp/Test.txt. Also file:///tmp/A%20B.txt and ~/Downloads/"
+        let links = ResultLinks.links(in: text, cwd: "/Workspace A")
+        XCTAssertEqual(links.map(\.text), ["Sources/Hello World.swift:45:7", "./docs/guide.md#L6", "/tmp/Test.txt",
+                                          "file:///tmp/A%20B.txt", "~/Downloads/"])
+        XCTAssertEqual(links.map(\.url.path), ["/Workspace A/Sources/Hello World.swift", "/Workspace A/docs/guide.md",
+                                               "/tmp/Test.txt", "/tmp/A B.txt", NSHomeDirectory()+"/Downloads"])
+        XCTAssertEqual(String(ResultLinks.attributed(text, links: links).characters), text)
+        XCTAssertEqual(ResultLinks.links(in: text, cwd: "/Workspace B").first?.url.path, "/Workspace B/Sources/Hello World.swift")
+    }
+
+    func testHistoryCombinesWebAndLocalReferencesWithOneLimit() {
+        XCTAssertTrue(ResultLinks.links(in: "1/2 and/or plain.example or file://remote.local/path", cwd: "/project").isEmpty)
+        let text = "[https://x.test/label](https://x.test/a). ./file.swift:23 `README.md` https://site.test/dir/test.md /tmp/partial"
+        let links = ResultLinks.links(in: text, truncated: true, cwd: "/project")
+        XCTAssertEqual(links.map(\.text), ["https://x.test/a", "./file.swift:23", "README.md", "https://site.test/dir/test.md"])
+        XCTAssertEqual(links.map(\.url.isFileURL), [false, true, true, false])
+        XCTAssertEqual(String(ResultLinks.attributed(text, links: links).characters), text)
+        let many = String(repeating: "docs/guide.md https://example.org/test ", count: 240)
+        let results = ResultLinks.links(in: many, cwd: "/project")
+        XCTAssertEqual(results.count, ResultLinks.maxLinksPerMessage)
+        XCTAssertEqual(results.filter { $0.url.isFileURL }.count, 100)
+    }
+}
+
+extension ResultLinksTests {
+    func testCodeCommandsHostPortsAndMarkdownLabelsAreNotFiles() {
+        for label in ["`FileManager.default`", "`web_projects.added`", "`git diff Sources/App.swift`",
+                      "\"Freehand 0.1.5\"", "\"Use Cmd+C/Cmd+V\"", "127.0.0.1:8080", "local.test:1234",
+                      "`process.start()`", "./photo.png[1]", "/tmp/file.swift(old)"] {
+            XCTAssertTrue(ResultLinks.links(in: label, cwd: "/work").isEmpty, label)
+        }
+        let markdown = "[`docs/guide.md`](https://example.com)"
+        XCTAssertEqual(ResultLinks.links(in: markdown, cwd: "/work").map(\.text), ["https://example.com"])
+        let valid = "`MySources/Hello World.swift:12` `README.md` ./odd.ext? /tmp/Docs。"
+        XCTAssertEqual(ResultLinks.links(in: valid, cwd: "/work").map(\.text),
+                       ["MySources/Hello World.swift:12", "README.md", "./odd.ext", "/tmp/Docs"])
     }
 }

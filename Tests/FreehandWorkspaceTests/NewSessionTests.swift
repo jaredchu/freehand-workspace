@@ -747,3 +747,37 @@ final class NewSessionTests: XCTestCase {
         XCTAssertEqual(controller.newSessionsEnded, 1)
     }
 }
+
+extension NewSessionTests {
+    @MainActor func testFreshTabShellKeepsLaunchFolderAndIgnoresInferredSessionID() async throws {
+        _ = NSApplication.shared
+        let box = try ProjectBox(script: interactiveCLI)
+        defer { box.remove() }
+        let store = SessionStore(environment: ["FREEHAND_HOME": box.home.path], storage: MemoryPinStorage())
+        store.refresh()
+        await waitFor("catalog") { store.phase == .ready }
+        let controller = ResumeController()
+        controller.sessionSyncInterval = 0.05
+        controller.loginShell = { "/bin/zsh" }
+        controller.environment = { ["PATH": "/usr/bin:/bin", "HOME": box.root.path, "ZDOTDIR": box.root.path,
+                                    "HISTFILE": "/dev/null", "OUT_DIR": box.root.path] }
+        controller.startNew(.init(folder: box.project, name: "Disposable", home: box.home), try box.newPlan(box.project), known: [])
+        await waitFor("new session started") { !box.contents("new.started").isEmpty }
+        let owner = try XCTUnwrap(controller.selected)
+        controller.openShell(owner, store: store)
+        await waitFor("preflight") { controller.shellCheck == nil }
+        let shell = try XCTUnwrap(controller.shell(for: owner)?.view)
+        shell.send(txt: "pwd -P > \"$OUT_DIR/shell.cwd\"\r")
+        await waitFor("original cwd") { box.contents("shell.cwd") == box.project + "\n" }
+        let saved = try box.session(ids[0], cwd: box.project, interactive: true)
+        await waitFor("discovered") { controller.selected?.shownSessionID == saved.id }
+        let discovered = try XCTUnwrap(controller.selected)
+        XCTAssertTrue(controller.shell(for: discovered)?.view === shell)
+        XCTAssertEqual(controller.reservation(matching: .capture(box.alias))?.id, owner.id)
+        XCTAssertEqual(controller.terminals.count, 1)
+        controller.replyToQuit = { XCTAssertTrue($0) }
+        XCTAssertEqual(controller.prepareToQuit { $0.count == 1 }, .terminateLater)
+        await waitFor("both reaped") { !controller.hasChild }
+        XCTAssertFalse(shell.process.running)
+    }
+}

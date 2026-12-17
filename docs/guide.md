@@ -15,6 +15,14 @@
   Click the magnifying glass at the top of the sidebar or press ⌘F to search by
   project, title, session ID or folder (not message text). Press Esc in the search field
   to clear and close it. Use **Refresh** (⌘R) to reload the list.
+- **Rename a session** (current source, not v0.1.0): right-click a saved sidebar
+  row, choose **Rename…**, edit its title and press Return. Escape or leaving the
+  field cancels. Use a nonempty, single-line name. A new terminal needs a listed
+  session before it can be renamed. The edit changes the shared `session.json`
+  title, not the journal, session ID or running process. If another edit won,
+  refresh and try again. Avoid simultaneous renames in different apps.
+- In Freehand itself, type `/rename New title` at the prompt. Use **Refresh**
+  (⌘R) if the sidebar or a resumed tab still shows the previous title.
 - Selecting a session shows the newest 30 user and assistant messages. Use **Older** (⌘[),
   **Newer** (⌘]) and **Latest** (⌘L) to page. Rewound turns, tool events, reasoning,
   context-only messages and leading `<context>` blocks are not shown. Long messages
@@ -22,13 +30,14 @@
   possibly wrong turns, if the journal has a line over 16 MB or a rewind after an
   unreadable line that may have been a prompt. If the journal changes while it is read
   or paged, use **Retry** or **Reload**.
-- Web links (`http`/`https`) in assistant messages are underlined; click one to open it in
-  your browser. A **Link** menu under such a message opens or copies each link, numbered
-  when there are several. The text itself is shown exactly as written (no Markdown) and
-  stays selectable. For `[https://label.example](https://target.example)`, only the
-  destination is linked and copied. URLs with credentials, more than 2,048 UTF-8 bytes
-  as written, or cut off by the preview limit stay plain text. Each message links up
-  to 200 URLs and lists up to 50 in the menu.
+- **⌘-click** a web link in an assistant message to open it in your browser,
+  or a [file location](#links-and-file-locations) to reveal it in Finder. Plain
+  clicks don't open links. The **Copy Link** menu copies the original text.
+  The preview stays selectable and displays Markdown as written. In
+  `[https://label.example](https://target.example)` only the destination is linked.
+  URLs with credentials, references over 2,048 UTF-8 bytes or cut off by the
+  preview limit stay plain text. Each message links up to 200 destinations and
+  lists up to 50 in the menu.
 - **Resume Here** checks the session, checks everything again right before starting, and
   then runs Freehand in a new terminal tab in the detail pane. There is no confirmation
   dialog; nothing starts on selection, Refresh or focus, only when you click. It does not
@@ -44,6 +53,55 @@
   error, then a notice), shown as a hint next to its ✕; the terminal keeps keyboard focus.
 - A working folder containing a `..` component is refused for both, because it could
   resolve to a different folder.
+
+### Find in conversation
+
+In History, press **⌥⌘F** or click the text-search icon next to the title.
+Type a phrase and press **Return**. The first match is highlighted in yellow
+and the counter shows its position. Press Return again or use the down and up
+arrows in the find bar to move between matches, wrapping at either end. Press
+Escape in the field or click × to close Find and stay on that page.
+
+- Search covers all pages of this conversation, oldest first. It ignores case
+  and counts non-overlapping occurrences within each visible prompt or answer.
+  The same 20,000-character limit per message applies. Hidden context, rewound
+  messages, tool events and reasoning are excluded.
+- Changing the query, paging manually or leaving History cancels the current
+  search. If the journal changed, use **Reload and Retry** to search a fresh
+  copy. No search index is saved to disk.
+- **⌘F** still searches the sidebar. Neither shortcut searches live terminal
+  output. Find in conversation is available in the current source, not v0.1.0.
+
+### Prompt outline
+
+In History, press **⌘G** or click the turn range in the footer (the numbered
+list icon in a narrow window). Click a prompt to jump to it, or type its turn
+number and press **Return**. The destination prompt is highlighted. Press
+**Escape** to cancel without changing pages. No terminal is started.
+
+The outline shows the first visible line of each numbered user prompt. It
+loads previews as you scroll, starting near the current page or the last jump.
+Rewound and context-only messages are excluded. Queued follow-ups share a
+turn and do not get separate numbers. If the journal changed, choose **Reload
+History** and reopen the outline. Available in the current source, not v0.1.0.
+
+### Pin history beside a terminal
+
+In History, scroll to the answer you want and click the pin next to Find. Choose
+an open terminal tab to see the page on its right. Switching terminal tabs keeps
+that reference at its reading position. Pinning doesn't start a terminal, send
+text, select another conversation or mark a tab as read.
+
+- Scroll the pinned page independently. Select text and press **⌘C** to copy it.
+  Click the terminal to type again. The initial position within a long message
+  is approximate because lines wrap differently in the narrower column.
+- Pin another page to replace the reference, or click **×** to remove it. In a
+  narrow window the page collapses. Widen the window to show it or click **Unpin**.
+- Only the current preview page is kept in memory, not a live feed. Hiding its
+  project removes it. If the journal has changed or disappeared when checked
+  on a tab switch or Refresh, open History again and pin a fresh page.
+- This is separate from pinning a project folder. A history pin doesn't survive
+  quitting Workspace. Available in the current source, not v0.1.0.
 
 ### Projects
 
@@ -154,8 +212,9 @@ count or switch terminals.
     it says nothing about success.
   - **STOPPING…** (orange) and **ENDED** (grey): the process is being stopped or has ended.
     Stopping or exiting never marks a turn as finished.
-- A tab counts as shown when it is selected and the app is active. If a turn in the selected tab
-  finishes while the app is in the background, it is **UNREAD** until you return to the app.
+- A tab counts as shown when its Freehand view is visible in the active, key
+  Workspace window. A minimized window or compact shell-only view doesn't count.
+  A completed turn stays **UNREAD** until you bring Freehand back into view.
 - RUNNING comes from Freehand's own session lock: during a turn Freehand keeps
   `sessions/<id>/.state/session.lock` open. About twice a second, and only while a tab's Freehand
   runs, the app lists the open files of its own direct child process (never any other process)
@@ -177,18 +236,124 @@ count or switch terminals.
 - The sidebar footer lists every terminal tab with its status for a quick return, even when the
   search hides it, with a short summary such as `2 open · 1 running · 1 unread`.
 
+### Unread alerts
+
+In the current source (not v0.1.0), the Dock badge counts tabs marked **UNREAD**,
+not messages or terminal output. Viewing a tab clears its mark. The badge goes
+away when no tabs are unread.
+
+- Choose **Workspace → Jump to Oldest Unread** (⇧⌘U) to focus the tab that has
+  been unread the longest. Repeat to visit the next one. This works even when
+  sidebar search hides the row, without clearing your search. The command is
+  disabled when there are no unread tabs or tab switching is temporarily held.
+- **Workspace → Notify When Turns Finish** is off by default. In the bundled
+  macOS app, turn it on to request notification permission. A local alert says
+  **Turn finished** and can show the project name and tab title, including on
+  the lock screen if your macOS settings allow it. No conversation body or
+  terminal output is sent. A finished turn may have been interrupted.
+- The preference applies across projects and Freehand homes. Turn it off in
+  the same menu. If permission is denied, check **System Settings → Notifications**
+  and try again. The Dock count and shortcut work independently, including in
+  `swift run`, where the notification toggle is unavailable.
+
+### Reopen previous sessions
+
+After quitting with running **Resume Here** tabs, look for **Reopen previous**
+at the bottom of the sidebar on the next launch. Choose one session to resume it
+in a new terminal. The menu shows project, current title and session ID so you
+can tell similar conversations apart. Opening the app or the menu starts nothing.
+Each choice goes through the normal Resume Here checks. Click × next to the menu
+to forget the offer without deleting sessions or closing any terminal.
+
+- On accepted quit, Workspace saves the session IDs, working folders and folder
+  identities in its own preferences, separately for each `FREEHAND_HOME`. It does
+  not save prompts, terminal output, titles, drafts or processes. Canceling quit
+  leaves the previous list alone. Quitting without eligible tabs clears it.
+- **New Session** tabs are not included, even if Workspace has found a matching
+  conversation. Neither are external Terminal.app windows, stopping or ended
+  tabs. Hidden, missing, moved or ambiguous sessions are skipped on relaunch.
+- This is in the current source, not v0.1.0. A version with this feature must
+  have saved the list before the next launch can offer it.
+
+### Links and file locations
+
+In the current source, only **⌘-click** opens a link in the embedded terminal,
+History or pinned History. Earlier builds also opened web links on plain clicks.
+
+- `http://` and `https://` links open in your browser.
+- Local files and folders are selected in Finder, not opened or executed.
+  For example, `Sources/App.swift:42:7` reveals `Sources/App.swift`. A line
+  or column suffix does not open an editor. A missing path beeps instead.
+- Relative references use the working folder of the session that printed them.
+  A pinned page keeps its own folder when you switch terminals. Absolute paths,
+  `~/` paths and local `file:///` URLs are also supported. In History, enclose
+  paths containing spaces in backticks or double quotes. Live detection depends
+  on SwiftTerm. Use `./` for unusual filenames or dotted symbols. History avoids
+  linking ambiguous code, commands, host:port text and partial bracketed paths.
+
+### Paste an image
+
+Press **⌃⇧⌘4** and drag to copy a screenshot, then focus the embedded Freehand
+prompt and press **⌘V**. Look for `[Image #1]` in the draft before pressing
+Return. Pasting the image does not submit it.
+
+- Workspace checks clipboard formats only on Paste. For PNG or TIFF without
+  plain text or a file URL, it sends Freehand's **⌃V** shortcut. Freehand reads
+  the clipboard, converts TIFF and checks its image size limit (4,000,000 bytes
+  by default in 0.1.5). Workspace doesn't store a copy of the attachment.
+- If a source supplies both text and an image, **⌘V** pastes text. Use **⌃V**
+  for the image. Copying a file in Finder isn't the same as copying its pixels.
+- Automatic image paste is in the current source. With older builds or in
+  Terminal.app, use **⌃V** at the Freehand 0.1.5 prompt.
+
+### Project Terminal
+
+In a working Freehand tab, click **Terminal** or choose **Workspace → Toggle
+Project Terminal** (**⌥⌘T**). This starts your macOS account's login shell in
+that tab's original working folder, not another Freehand session. It's available
+in current source, not v0.1.0.
+
+- **Focus:** Explicitly opening the terminal focuses the shell. Returning to a
+  conversation or jumping to unread targets Freehand, even if a shell is open.
+  Click the pane you want
+  before typing or pasting. The shell uses normal terminal input, not Freehand's
+  image or Shift+Return shortcuts. The blue sidebar arrow still marks Freehand.
+- **Layout:** Drag the divider or double-click to reset it. If the detail area
+  is narrower than 747 points, switch between the shell and **Freehand** instead
+  of showing both. If a page is pinned, **History** shows it again; click
+  **Terminal** in the Freehand header to go back to the shell.
+- **Hide:** Click **×** or press **⌥⌘T** again. Your commands keep running. A
+  terminal symbol on the tab marks a live shell. Switching tabs does not start
+  a shell or change its directory. Each tab has its own shell, even for the
+  same project. **Start:** shows its original location, not changes from `cd`.
+- **End:** Use `exit` at the shell prompt or choose **… → End Terminal…** to
+  stop it after confirmation. You can read the output, restart or dismiss the
+  ended terminal. **Stop…** on the left affects only Freehand. If Freehand ends
+  first, closing its tab asks before stopping a running shell. Quit includes
+  hidden shells. Workspace tries to stop the current foreground job on its own
+  terminal before ending the shell. Detached or background jobs may outlive it.
+  Reopening a session later does not restart its shell or jobs.
+- The shell runs normal login startup files. Workspace doesn't send a command
+  or fall back to Home if the starting folder fails validation. Local path links
+  use the original working folder, even if you subsequently change directories.
+
 ### Embedded terminal
 
 - The embedded terminal uses [Adwaita Dark](https://github.com/ewal/kitty-adwaita/blob/main/adwaita_dark.conf)
   by Emil Löfquist ([MIT](kitty-adwaita-LICENSE.txt)). Kitty isn't required. SwiftTerm adjusts
   low-contrast text for readability; Freehand can still supply its own colors.
-- Type directly in it. Keyboard, mouse, selection, copy and paste (⌘C, ⌘V) and resizing
-  are handled by SwiftTerm. The header shows the project, title, full session ID, folder,
+- At the Freehand prompt, **Shift+Return** or **Option+Return** inserts a new
+  line without sending the draft. **Return** sends it. Shift also works with
+  keypad Enter. The Shift shortcut is in the current source, not v0.1.0.
+- SwiftTerm handles other keys, mouse, selection, copy, text paste and resizing.
+  See [Paste an image](#paste-an-image) for the image shortcut.
+  The header shows the project, title, full session ID, folder,
   `FREEHAND_HOME` and the tab's status (**LIVE**, **RUNNING**, **STOPPING…** or **ENDED**).
-- Links in the terminal (plain URLs and OSC 8 hyperlinks) are highlighted under the pointer.
-  Click a web (`http`/`https`) link to open it in your browser; ⌥-click any link to copy it
-  without opening it; ⌘-click opens other kinds of links the way SwiftTerm does. Dragging
-  still selects text. Hover the link icon in the header for this summary.
+- **⌘-click** a detected [link or file location](#links-and-file-locations) in the
+  terminal. **⌥-click** copies its destination without opening it. With Freehand's
+  mouse capture enabled, drag to select and release to copy just the selected
+  text, even when the selection ends on a link. Hover over the link icon in the
+  terminal header for a reminder.
 - Several sessions can run at once, one terminal per session ID (plus new sessions). While any terminal exists,
   a tab strip at the bottom of the detail pane lists **History** and one tab per session with its
   project, title and status (see [Sidebar status](#sidebar-status)). Matching project names and
@@ -204,10 +369,9 @@ count or switch terminals.
   shows next to Resume Here), the sidebar, tabs, **Refresh** and the launch actions are
   disabled; only one is prepared at a time, so repeated clicks start nothing more. Switching
   is also held while **Stop…** is being confirmed and while a quit is waiting.
-- Only two things ask for confirmation: **Stop…** and quitting while Freehand is running
-  here. Errors and notices appear inline at the top of the detail pane and never take
+- Stopping a process or quitting with active terminals asks for confirmation. Errors and notices appear inline at the top of the detail pane and never take
   keyboard focus from the terminal.
-- The window cannot be closed while any Freehand here runs or is starting. ⌘Q asks once, only
+- The window cannot be closed while Freehand or a project shell runs here. ⌘Q asks once, only
   if something would be stopped, listing every running session (and new session), whether to
   keep running or stop them all, then waits for every one to exit before quitting; nothing new
   starts meanwhile. ⌘Q also cancels a resume or new session that is still being checked, even

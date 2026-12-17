@@ -20,7 +20,21 @@ public struct JournalIndex: Sendable, Equatable {
     public let skippedLines: Int
     /// The file ended without a newline (likely a write in progress); that tail was ignored.
     public let incompleteTail: Bool
-    let snapshot: FileSnapshot
+    package let snapshot: FileSnapshot
+
+    /// Visible non-queued prompts start a new turn. Replies and queued follow-ups share
+    /// its number. Use the first entry for that number, excluding the turn-zero prelude.
+    public func promptPosition(turn: Int) -> Int? {
+        guard turn > 0, turn <= turnCount else { return nil }
+        var lower = 0, upper = entries.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if entries[middle].turn < turn { lower = middle + 1 } else { upper = middle }
+        }
+        guard lower < entries.count, entries[lower].turn == turn, entries[lower].role == .user,
+              !entries[lower].queued else { return nil }
+        return lower
+    }
 
     public static let empty = JournalIndex(entries: [], turnCount: 0, skippedLines: 0, incompleteTail: false,
                                            snapshot: FileSnapshot(stat()))
@@ -28,7 +42,7 @@ public struct JournalIndex: Sendable, Equatable {
 
 /// Identity, size and nanosecond modification and status-change times of the indexed journal.
 /// An in-place rewrite of the same length still changes the change time.
-struct FileSnapshot: Sendable, Equatable {
+package struct FileSnapshot: Sendable, Equatable {
     let device: Int64
     let inode: UInt64
     let size: UInt64
@@ -181,6 +195,14 @@ public enum JournalReader {
         try beforeFinalCheck()
         try verify(index.snapshot, sessionDirectory: sessionDirectory)
         return page
+    }
+
+    /// Check a previously displayed page without loading any text from a changed journal.
+    package static func isCurrent(_ snapshot: FileSnapshot, sessionDirectory: String) -> Bool {
+        do {
+            try verify(snapshot, sessionDirectory: sessionDirectory)
+            return true
+        } catch { return false }
     }
 
     /// Reopens the journal path (once, without following symlinks) and compares it with `snapshot`,

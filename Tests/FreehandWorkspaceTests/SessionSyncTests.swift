@@ -1093,3 +1093,100 @@ private final class Flaky: @unchecked Sendable {
         return (fails, held)
     }
 }
+
+extension SessionSyncTests {
+    @MainActor func testRenameUpdatesOnlySelectedRecordAndProtectsConcurrentTitle() async throws {
+        let box = try SyncBox()
+        defer { box.remove() }
+        for id in [old, created] {
+            try box.session(id, cwd: box.project)
+            _ = try SessionRename.save("Shared", for: SessionDiscovery.load(home: box.home, id: id), home: box.home)
+        }
+        let saves = SettingsSaveGuard()
+        let store = SessionStore(environment: ["FREEHAND_HOME": box.home.path], storage: MemoryPinStorage(), saveGuard: saves)
+        store.refresh()
+        await waitFor("initial load") { store.phase == .ready }
+        let chosen = try XCTUnwrap(store.sessions.first { $0.id == old })
+        var published: [LocalSession] = []
+        let save = store.rename(chosen, to: "Specific") { published.append($0) }
+        XCTAssertTrue(saves.isHolding)
+        XCTAssertFalse(store.canChangeSettings)
+        await save.value
+        await waitFor("new catalog") { store.phase == .ready }
+        XCTAssertFalse(saves.isHolding)
+        XCTAssertEqual(published, [chosen.withTitle("Specific")])
+        XCTAssertEqual(store.projects(matching: "specific").flatMap(\.sessions).map(\.id), [old])
+        XCTAssertEqual(store.projects(matching: "shared").flatMap(\.sessions).map(\.id), [created])
+        let updated = try XCTUnwrap(published.first)
+        _ = try SessionRename.save("CLI title", for: updated, home: box.home)
+        await store.rename(updated, to: "Stale") { _ in XCTFail("No publication on a failed save") }.value
+        XCTAssertNotNil(store.settingsError)
+        XCTAssertTrue(saves.failurePending)
+        XCTAssertEqual(try SessionDiscovery.load(home: box.home, id: old).title, "CLI title")
+        store.settingsError = nil
+        XCTAssertFalse(saves.isHolding)
+    }
+
+    @MainActor func testRenameNewTabKeepsReservationAndRefusesLateScan() async throws {
+        let box = try SyncBox()
+        defer { box.remove() }
+        _ = NSApplication.shared
+        let controller = controller(box, rounds: Log<Int>())
+        controller.sessionSyncInterval = 60
+        controller.startNew(.init(folder: box.project, name: "Project", home: box.home), try box.plan(box.project), known: [])
+        await waitFor("ready") { box.step == "ready\n" }
+        let target = try XCTUnwrap(controller.syncTargets().first)
+        target.view.send(txt: "create\r")
+        await waitFor("created") { box.step == "create\n" }
+        let session = try SessionDiscovery.load(home: box.home, id: created)
+        let stale = NewSessionSync.Result(matches: [session], complete: true)
+        controller.applySync(stale, to: target)
+        let saved = try SessionRename.save("Manual title", for: session, home: box.home)
+        controller.didRename(saved)
+        controller.applySync(stale, to: target)
+        XCTAssertEqual(controller.selected?.title, "Manual title")
+        XCTAssertEqual(controller.syncedSessions, [saved])
+        XCTAssertEqual(controller.reservation(matching: .capture(box.project))?.id, "new-1")
+        XCTAssertNil(controller.selected?.sessionID)
+        XCTAssertTrue(controller.terminal === target.view)
+        let next = try XCTUnwrap(controller.syncTargets().first)
+        controller.applySync(.init(matches: [saved.withTitle("Later title")], complete: true), to: next)
+        XCTAssertEqual(controller.selected?.title, "Later title")
+        target.view.send(txt: "quit\r")
+        await waitFor("exit") { !controller.hasChild }
+
+        // A rename during the first post-exit look must invalidate the old title, not the fence.
+        let last = try XCTUnwrap(controller.syncTargets().first)
+        let final = try SessionRename.save("After exit", for: saved, home: box.home)
+        controller.didRename(final)
+        controller.applySync(.init(matches: [saved], candidates: [created]), to: last)
+        let retry = try XCTUnwrap(controller.syncTargets().first)
+        XCTAssertEqual(retry.request.limit, [created])
+        controller.applySync(.init(matches: [final, box.match(second)], candidates: [created, second]), to: retry)
+        XCTAssertEqual(controller.entry("new-1")?.title, "After exit")
+        XCTAssertEqual(controller.syncedSessions, [final])
+    }
+}
+
+extension SessionSyncTests {
+    @MainActor func testPreviousSessionsNeverStoresInferredNewTabID() async throws {
+        let box = try SyncBox()
+        defer { box.remove() }
+        _ = NSApplication.shared
+        let controller = controller(box, rounds: Log<Int>())
+        controller.launchNew(folder: box.project, name: "Project", home: box.home)
+        await settle(controller)
+        let view = try XCTUnwrap(controller.terminal)
+        await waitFor("ready") { box.step == "ready\n" }
+        view.send(txt: "create\r")
+        await waitFor("discovered") { controller.selected?.shownSessionID == created }
+        let name = "FreehandWorkspaceTests.NewTab.\(UUID().uuidString)"
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { prefs.removePersistentDomain(forName: name) }
+        var previous = PreviousSessions(home: box.home, defaults: prefs)
+        previous.remember(controller.terminals)
+        XCTAssertTrue(PreviousSessions(home: box.home, defaults: prefs).references.isEmpty)
+        view.send(txt: "quit\r")
+        await waitFor("exit") { !controller.hasChild }
+    }
+}

@@ -10,7 +10,7 @@ let package = Package(
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.99.6")
     ],
     targets: [
-        // Read-only session access, journal paging and resume preparation. No UI.
+        // Session discovery, explicit title and project edits, journal paging and resume preparation. No UI.
         .target(name: "FreehandCore"),
         .executableTarget(name: "FreehandWorkspace",
                           dependencies: ["FreehandCore", .product(name: "SwiftTerm", package: "SwiftTerm")]),

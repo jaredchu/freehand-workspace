@@ -6,7 +6,7 @@ func describe(_ error: Error) -> String {
     error is CancellationError ? "Cancelled." : error.localizedDescription
 }
 
-/// Hide Project and Add Project Folder saves that Quit and closing the window must not interrupt. Main actor only: a save
+/// Project list and session title saves that Quit and closing the window must not interrupt. Main actor only: a save
 /// is registered synchronously, before its first suspension, and every change calls `onChange` at once (the owner's
 /// window guard), so neither Quit nor the close button depends on a SwiftUI update. Each `ResumeController` owns one;
 /// there is no global instance, and a `SessionStore` created without one (as in tests) registers nothing.
@@ -16,8 +16,8 @@ func describe(_ error: Error) -> String {
 /// requested change is neither cut short nor its failure lost.
 @MainActor
 final class SettingsSaveGuard: ObservableObject {
-    static let savingRefusal = "Saving the project list… Try quitting again when the save finishes."
-    static let failureRefusal = "Couldn’t save the project list. Dismiss that error (✕ or ⇧⌘D), then quit again."
+    static let savingRefusal = "Saving changes… Try quitting again when the save finishes."
+    static let failureRefusal = "Couldn’t save changes. Dismiss that error (✕ or ⇧⌘D), then quit again."
 
     /// Saves started and not yet finished.
     @Published private(set) var saving = 0
@@ -122,9 +122,10 @@ final class SessionStore: ObservableObject {
     /// A one-off informational message, such as a pin that config.json hides or a project just hidden. Shown inline;
     /// the view clears it after a while or when dismissed.
     @Published var notice: String?
-    /// A hide or add is being saved to config.json. Other hides and adds wait for it.
+    /// Project and session title saves are serialized and share the quit guard.
     @Published private(set) var settingsBusy = false
-    /// Why the last hide or add was not saved. Names files and folders, never config.json's contents. Shown inline until
+    private(set) var settingsErrorHeading = "Can't change the project list"
+    /// Why the last save failed. Names files and folders, never config.json's contents. Shown inline until
     /// dismissed; clearing it acknowledges the failure, which releases the quit and window guard and allows saving again.
     @Published var settingsError: String? {
         didSet { if settingsError == nil { saveGuard?.acknowledgeFailure() } }
@@ -418,6 +419,34 @@ final class SessionStore: ObservableObject {
     /// still shown (so it cannot be replaced or buried by another one).
     var canChangeSettings: Bool { home != nil && configured && !settingsBusy && settingsError == nil }
 
+    /// Save only the listed session chosen in the context menu, never a terminal's inferred ID.
+    /// A refresh after the commit supersedes any earlier scan that could restore the old title.
+    @discardableResult
+    func rename(_ session: LocalSession, to title: String, onSaved: @escaping (LocalSession) -> Void) -> Task<Void, Never> {
+        guard let home, canChangeSettings, saveGuard?.begin() ?? true else { return Task {} }
+        settingsBusy = true
+        let listed = visibleSessions.contains { $0.ref == session.ref }
+        return Task {
+            defer { settingsBusy = false }
+            do {
+                guard listed else { throw SessionRename.Failure.changed }
+                let saved = try await Task.detached(priority: .userInitiated) {
+                    try SessionRename.save(title, for: session, home: home)
+                }.value
+                if let index = sessions.firstIndex(where: { $0.ref == saved.ref }) {
+                    sessions[index] = sessions[index].withTitle(saved.title)
+                }
+                onSaved(saved)
+                refresh()
+                saveGuard?.end(failed: false)
+            } catch {
+                saveGuard?.end(failed: true)
+                settingsErrorHeading = "Can't rename the session"
+                settingsError = describe(error)
+            }
+        }
+    }
+
     /// Adds the folder to config.json `web_projects.hidden` (and removes it from `added`). Pins and sessions are kept.
     /// On success `notice` says how to show it again. Returns the work so tests can await it.
     @discardableResult
@@ -459,6 +488,7 @@ final class SessionStore: ObservableObject {
                 refresh()
                 saveGuard?.end(failed: false)
             case .failure(let error):
+                settingsErrorHeading = "Can't change the project list"
                 // Both before any suspension: the failure is held until the inline error showing it is dismissed.
                 saveGuard?.end(failed: true)
                 settingsError = describe(error)
@@ -471,7 +501,6 @@ final class SessionStore: ObservableObject {
 @MainActor
 final class PreviewModel: ObservableObject {
     enum Phase { case indexing, ready, failed(String) }
-    static let pageSize = 30
 
     let session: LocalSession
     let home: FreehandHome
@@ -480,6 +509,18 @@ final class PreviewModel: ObservableObject {
     @Published private(set) var page = 0
     @Published private(set) var messages: [JournalMessage] = []
     @Published private(set) var pageError: String?
+    @Published var findQuery = "" { didSet { if findQuery != oldValue { clearFind() } } }
+    struct PromptTarget {
+        let id = UUID()
+        let turn: Int
+        let messageID: UInt64
+    }
+    @Published private(set) var promptTarget: PromptTarget?
+    @Published private(set) var findResult: HistoryFindResult?
+    @Published private(set) var findBusy = false
+    @Published private(set) var findError: String?
+    private var findTask: Task<HistoryFindResult, Error>?
+    private var findToken = 0
     private var generation = 0
     private var pageToken = 0
     private var indexTask: Task<JournalIndex, Error>?
@@ -491,12 +532,45 @@ final class PreviewModel: ObservableObject {
     }
 
     var range: Range<Int> {
-        let upper = max(0, index.entries.count - page * Self.pageSize)
-        return max(0, upper - Self.pageSize)..<upper
+        HistoryPages.range(page: page, count: index.entries.count)
     }
 
-    func load() {
+    var visibleTurns: ClosedRange<Int>? {
+        guard case .ready = phase, !range.isEmpty else { return nil }
+        let first = max(1, index.entries[range.lowerBound].turn)
+        let last = index.entries[range.upperBound - 1].turn
+        return last >= first ? first...last : nil
+    }
+
+    /// Commit only after the requested page has been verified. Dismissing the popover or
+    /// switching pages/sessions while the read is pending must not replace the prior view.
+    func jump(to turn: Int, whilePresented: () -> Bool) async throws {
+        guard case .ready = phase, let position = index.promptPosition(turn: turn) else {
+            throw WorkspaceError.journalChanged
+        }
+        let (current, token, search) = (generation, pageToken, findToken)
+        let (index, directory) = (index, session.directory)
+        let task = Task.detached(priority: .userInitiated) {
+            try HistoryPages.read(containing: position, index: index, directory: directory)
+        }
+        let result = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
+        guard !Task.isCancelled, current == generation, token == pageToken, search == findToken,
+              whilePresented() else { throw CancellationError() }
+        guard result.target.turn == turn, result.target.role == .user, !result.target.queued else {
+            throw WorkspaceError.journalChanged
+        }
+        clearFind()
+        pageTask?.cancel()
+        pageToken += 1
+        pageError = nil
+        page = result.page
+        messages = result.messages
+        promptTarget = PromptTarget(turn: turn, messageID: result.target.id)
+    }
+
+    func load(retryFind: Bool = false) {
         cancel()
+        findBusy = retryFind
         let current = generation
         phase = .indexing
         messages = []
@@ -514,14 +588,20 @@ final class PreviewModel: ObservableObject {
             case .success(let built):
                 index = built
                 phase = .ready
+                let pending = findBusy
                 show(page: 0)
+                if pending { find() }
             case .failure(let error):
+                clearFind()
                 phase = .failed(describe(error))
             }
         }
     }
 
+    /// A manual page change takes precedence over an in-flight search.
     func show(page newPage: Int) {
+        promptTarget = nil
+        clearFind()
         pageTask?.cancel()
         pageToken += 1
         let (current, token) = (generation, pageToken)
@@ -544,7 +624,62 @@ final class PreviewModel: ObservableObject {
         }
     }
 
+    func clearFind() {
+        findToken += 1
+        findTask?.cancel()
+        findTask = nil
+        findBusy = false
+        findError = nil
+        findResult = nil
+    }
+
+    /// Return starts the first scan and subsequently advances. Editing the query invalidates
+    /// the scan immediately; only the current token can change the visible page or highlight.
+    func find(step: Int = 1) {
+        let query = findQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { clearFind(); return }
+        if case .indexing = phase { findBusy = true; return }
+        guard case .ready = phase, !findBusy else { return }
+        promptTarget = nil
+        let previous = findResult?.selection == nil ? nil : findResult?.search
+        let ordinal: Int
+        if let result = findResult, let selected = result.selection {
+            ordinal = (selected.ordinal + step + result.search.count) % result.search.count
+        } else { ordinal = 0 }
+        findBusy = true
+        findError = nil
+        findToken += 1
+        let (token, index, directory) = (findToken, index, session.directory)
+        let task = Task.detached(priority: .userInitiated) {
+            try HistoryFindResult.read(query: query, index: index, directory: directory,
+                                       previous: previous, ordinal: ordinal)
+        }
+        findTask = task
+        Task {
+            let result = await task.result
+            guard token == findToken else { return }
+            findTask = nil
+            findBusy = false
+            switch result {
+            case .success(let found):
+                if found.selection != nil {
+                    pageTask?.cancel()
+                    pageToken += 1
+                    pageError = nil
+                    page = found.page
+                    messages = found.messages
+                }
+                findResult = found
+            case .failure(let error):
+                findResult = nil
+                findError = describe(error)
+            }
+        }
+    }
+
     func cancel() {
+        promptTarget = nil
+        clearFind()
         generation += 1
         indexTask?.cancel()
         pageTask?.cancel()
@@ -553,18 +688,39 @@ final class PreviewModel: ObservableObject {
 
 struct LocalHistory: View {
     @StateObject private var model: PreviewModel
+    @State private var showingFind = false
+    @State private var showingOutline = false
+    @Binding private var pin: PinnedHistory?
+    @State private var readingPosition: ReadingPosition?
+    @FocusState private var findFocused: Bool
     @ObservedObject private var resume: ResumeController
 
     /// A live new session in this session's folder: resuming here is refused until it exits.
     private let reserved: Bool
 
-    init(session: LocalSession, home: FreehandHome, resume: ResumeController, reserved: Bool) {
+    init(session: LocalSession, home: FreehandHome, resume: ResumeController, reserved: Bool, pin: Binding<PinnedHistory?>) {
+        _pin = pin
+        self.session = session
         _model = StateObject(wrappedValue: PreviewModel(session: session, home: home))
         self.resume = resume
         self.reserved = reserved
     }
 
-    private var session: LocalSession { model.session }
+    private let session: LocalSession
+
+    private var pinnedHere: Bool { pin?.session.ref == session.ref && pin?.range == model.range }
+
+    private var pinButton: some View {
+        let label = pinnedHere ? "Unpin history" : "Pin this page beside a terminal"
+        return Button {
+            pin = pinnedHere ? nil : PinnedHistory(model: model, position: readingPosition)
+        } label: {
+            Label(label, systemImage: pinnedHere ? "pin.fill" : "pin")
+        }
+        .labelStyle(.iconOnly)
+        .help(label)
+        .disabled(!pinnedHere && !model.canPin)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -573,6 +729,14 @@ struct LocalHistory: View {
                 Text("/").foregroundStyle(.tertiary)
                 Text(session.displayTitle).fontWeight(.semibold).lineLimit(1)
                 Spacer()
+                Button {
+                    showingFind = true
+                    findFocused = true
+                } label: { Label("Find in conversation", systemImage: "text.magnifyingglass") }
+                    .labelStyle(.iconOnly)
+                    .keyboardShortcut("f", modifiers: [.option, .command])
+                    .help("Find in conversation (⌥⌘F)")
+                pinButton
                 Text("LOCAL · READ-ONLY").font(.caption2.bold()).foregroundStyle(.green)
                 if resume.entry(session.id) != nil {
                     // One terminal per session ID: show it instead of starting another.
@@ -607,33 +771,13 @@ struct LocalHistory: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding([.horizontal, .bottom])
             Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(model.messages) { message in
-                        VStack(alignment: .leading, spacing: 4) {
-                            if message.role == .user {
-                                Text("#\(message.turn)  ›  \(message.queued ? "(queued) " : "")\(message.text.isEmpty ? "[context hidden]" : message.text)")
-                                    .foregroundStyle(.mint)
-                            } else {
-                                AssistantResult(text: message.text, truncated: message.truncated).equatable()
-                            }
-                            if message.truncated {
-                                Text("… shortened for preview").foregroundStyle(.secondary)
-                            }
-                        }
-                    }
+            if showingFind {
+                HistoryFindBar(model: model, focused: $findFocused) {
+                    model.findQuery = ""
+                    showingFind = false
                 }
-                .font(.system(.body, design: .monospaced))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
             }
-            .defaultScrollAnchor(.bottom)
-            .id(model.page)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(white: 0.08))
-            .overlay { overlay }
-            .environment(\.colorScheme, .dark)
+            historyMessages
             Divider()
             HStack {
                 Button("Older") { model.show(page: model.page + 1) }
@@ -641,7 +785,24 @@ struct LocalHistory: View {
                 Button("Newer") { model.show(page: model.page - 1) }
                     .disabled(model.page == 0).keyboardShortcut("]")
                 Spacer()
-                Text(status).monospacedDigit()
+                if model.index.turnCount > 0, case .ready = model.phase {
+                    Button { showingOutline = true } label: {
+                        ViewThatFits(in: .horizontal) {
+                            Label(status, systemImage: "list.number").fixedSize()
+                            Label(turnRange, systemImage: "list.number").fixedSize()
+                            Image(systemName: "list.number")
+                        }
+                    }
+                    .monospacedDigit().buttonStyle(.borderless)
+                    .accessibilityLabel("Prompt outline, \(status)")
+                    .keyboardShortcut("g").help("Prompt outline (⌘G) · \(status)")
+                    .disabled(model.findBusy)
+                    .popover(isPresented: $showingOutline, arrowEdge: .top) {
+                        PromptOutline(model: model, presented: $showingOutline)
+                    }
+                } else {
+                    Text(status).monospacedDigit()
+                }
                 Button("Latest") { model.show(page: 0) }.disabled(model.page == 0).keyboardShortcut("l")
             }.padding()
         }
@@ -649,10 +810,56 @@ struct LocalHistory: View {
         .onDisappear { model.cancel() }
     }
 
+    private var historyMessages: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(model.messages) { message in
+                        let hit = model.findResult?.selection
+                        let highlight = hit?.messageID == message.id ? hit?.range : nil
+                        HistoryMessageRow(message: message, highlight: highlight,
+                                          targeted: model.promptTarget?.messageID == message.id, cwd: session.cwd).equatable()
+                            .background(GeometryReader { geometry in
+                                Color.clear.preference(key: HistoryFrames.self,
+                                    value: [message.id: geometry.frame(in: .named("history-page"))])
+                            })
+                    }
+                }
+                .font(.system(.body, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+            }
+            .coordinateSpace(name: "history-page")
+            .onPreferenceChange(HistoryFrames.self) { readingPosition = ReadingPosition.first(in: $0) }
+            .defaultScrollAnchor(.bottom)
+            .id(model.page)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(white: 0.08))
+            .overlay { overlay }
+            .environment(\.colorScheme, .dark)
+            .task(id: model.findResult?.requestID ?? model.promptTarget?.id) {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                if model.promptTarget != nil {
+                    reader.scrollTo(HistoryMessageRow.Anchor.prompt, anchor: .top)
+                } else if model.findResult?.selection != nil {
+                    reader.scrollTo(HistoryMessageRow.Anchor.match, anchor: .center)
+                }
+            }
+        }
+    }
+
+    private var turnRange: String {
+        guard let turns = model.visibleTurns else { return "\(model.index.turnCount) turns" }
+        let shown = turns.lowerBound == turns.upperBound ? "\(turns.lowerBound)" : "\(turns.lowerBound)–\(turns.upperBound)"
+        return "Turns \(shown) of \(model.index.turnCount)"
+    }
+
     private var status: String {
         guard case .ready = model.phase, !model.index.entries.isEmpty else { return "" }
         let range = model.range
-        var text = "\(range.lowerBound + 1)–\(range.upperBound) of \(model.index.entries.count) messages · \(model.index.turnCount) turns"
+        var text = "\(range.lowerBound + 1)–\(range.upperBound) of \(model.index.entries.count) messages · \(turnRange)"
         if model.index.skippedLines > 0 { text += " · \(model.index.skippedLines) lines skipped" }
         return text
     }
@@ -687,6 +894,8 @@ struct LocalWorkspace: View {
     /// The selection taken from the shown new-session tab's found session (`NewSessionSelection`), while it still is.
     @State private var followed: NewSessionSelection.Followed?
     @State private var query = ""
+    @State private var editing: LocalSession?
+    @State private var pin: PinnedHistory?
 
     /// How long an informational notice (not an error) stays before it clears itself.
     private static let noticeLifetime: Duration = .seconds(10)
@@ -695,8 +904,14 @@ struct LocalWorkspace: View {
     /// confirmed or a quit is pending. Choosing a session that has a terminal tab shows that tab; any other
     /// session shows its history while every terminal keeps running in its tab.
     private var guardedSelection: Binding<LocalSession.Ref?> {
-        Binding(get: { selection }, set: { ref in
+        Binding(get: {
+            // Preserve History behind a fresh tab, but do not leave its old row
+            // selected in AppKit: clicking an already-selected row emits no change.
+            let shown = shownNewSession
+            return shown.tab == nil ? selection : shown.found
+        }, set: { ref in
             guard resume.canSwitch else { return }
+            if ref == nil, resume.selected?.isNew == true { return }
             selection = ref
             followed = nil  // the user's own choice
             // The same launch-folder membership as the row's status: a found session listed under an unrelated folder
@@ -781,16 +996,13 @@ struct LocalWorkspace: View {
                 // In the detail column, so they stay visible with the sidebar collapsed; never alerts.
                 notices
                 if let entry = resume.selected {
-                    // Driven by the controller's tabs, not the sidebar, so a terminal stays until it is closed.
-                    TerminalPane(controller: resume, entry: entry) {
-                        resume.close(entry.id)
-                        store.refresh()  // the journal changed; the history reloads when it reappears
-                    }
+                    terminalDetail(entry)
                 } else if let selection, let home = store.home,
                           let session = store.visibleSessions.first(where: { $0.ref == selection }) {
-                    // Keyed on the whole value, so Refresh reloads the preview when the journal's mtime changed.
+                    // Keep the page on rename, but reload if the journal mtime or other metadata changes.
                     LocalHistory(session: session, home: home, resume: resume,
-                                 reserved: resume.reservation(matching: store.info(session.cwd)) != nil).id(session)
+                                 reserved: resume.reservation(matching: store.info(session.cwd)) != nil, pin: $pin)
+                        .id(session.withTitle(nil))
                 } else {
                     ContentUnavailableView("Select a conversation", systemImage: "terminal")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -798,12 +1010,34 @@ struct LocalWorkspace: View {
                 if !resume.terminals.isEmpty {
                     Divider()
                     TerminalTabs(controller: resume, onSelect: selectTab)
+                        .modifier(ShellStopPrompt(resume: resume))
                 }
             }
         }
         .frame(minWidth: 760, minHeight: 440)
         .background(WindowReader { resume.window = $0 })
+        // A previous-session action starts from the footer, not a selected history row.
+        // Follow only a committed launch, never a failed preflight or menu preview.
+        .onChange(of: resume.selectedID) {
+            if case .resume(let target, _)? = resume.selected?.launch, target.expectedFolder != nil {
+                selection = target.session.ref
+                followed = nil
+            }
+        }
+        .onReceive(resume.jumpToUnread) {
+            if let tab = resume.oldestUnread { selectTab(tab) }
+        }
         .task { store.refresh() }
+        .onChange(of: pinnedSession?.ref) {
+            if pinnedSession == nil { pin = nil }
+        }
+        .task(id: pin?.id) { await validatePin() }
+        .task(id: store.phase) {
+            if store.phase == .ready { await validatePin() }
+        }
+        .task(id: resume.selectedID) {
+            if resume.selectedID != nil { await validatePin() }
+        }
         // While the app is in the background the selected tab is not being watched: a turn finishing then is unread
         // until the app is active again.
         .onAppear { resume.setAppActive(NSApp?.isActive ?? true) }
@@ -817,6 +1051,7 @@ struct LocalWorkspace: View {
         // list is reloaded once more when the child exits. Each reload applies the hidden settings and search as usual. A
         // reload never cancels one still running, and a confirmed session the committed list lacks (or lists with older
         // metadata) is retried a few times by the store (`SessionStore.syncChanged`).
+        .onChange(of: store.sessions) { resume.refreshResumedTitles(store.sessions) }
         .onChange(of: resume.newSessionsChanged) { store.syncChanged(resume.syncedSessions) }
         .onChange(of: resume.newSessionsEnded) { store.syncChanged(resume.syncedSessions) }
         // The folders of each tab's found session are captured off the main thread as soon as it is found, and at every
@@ -832,7 +1067,7 @@ struct LocalWorkspace: View {
             try? await Task.sleep(for: Self.noticeLifetime)
             if !Task.isCancelled, store.notice == shown { store.notice = nil }
         }
-        // The only confirmation besides Quit: it can interrupt a turn. Pinned to one session ID: it stops that child
+        // Freehand stop confirmation: it can interrupt a turn. Pinned to one session ID: it stops that child
         // only, whichever tab is shown, and closes if it ends.
         .alert("Stop Freehand?", isPresented: Binding(get: { resume.stopConfirmation != nil }, set: { if !$0 { resume.cancelStop() } }),
                presenting: resume.stopConfirmation) { id in
@@ -843,12 +1078,31 @@ struct LocalWorkspace: View {
         }
     }
 
+    private var pinnedSession: LocalSession? { pin?.current(in: store) }
+
+    private func validatePin() async {
+        guard let saved = pin else { return }
+        let current = await Task.detached(priority: .utility) { saved.unchanged() }.value
+        guard !Task.isCancelled, saved.id == pin?.id else { return }
+        if !current || pinnedSession == nil { pin = nil }
+    }
+
+    private func unpin() {
+        pin = nil
+        if let view = resume.terminal { view.window?.makeFirstResponder(view) }
+    }
+
+    private func terminalDetail(_ entry: EmbeddedTerminal) -> some View {
+        SessionTerminalDetail(entry: entry, controller: resume, store: store,
+                              pin: pin, pinnedSession: pinnedSession, unpin: unpin)
+    }
+
     /// Errors first (each until dismissed), then why a Quit was refused, then a short self-clearing notice. ⇧⌘D dismisses
     /// only the highest-priority dismissible one shown (settings error, then launch error, then notice); the quit refusal
     /// is not dismissible and never takes it.
     @ViewBuilder private var notices: some View {
         if let message = store.settingsError {
-            InlineNotice(style: .error, title: "Can't change the project list", message: message, shortcut: true) {
+            InlineNotice(style: .error, title: store.settingsErrorHeading, message: message, shortcut: true) {
                 store.settingsError = nil  // acknowledges the failure: releases the quit guard and allows saving again
                 keepTerminalFocus()
             }
@@ -1064,20 +1318,38 @@ struct LocalWorkspace: View {
         if let entry { spoken.append(statusSpoken(entry)) }
         spoken.append("session \(session.id)")
         let selected = resume.selectedID.map { $0 == entry?.id } ?? (selection == session.ref)
-        return TreeRow(selected: selected) {
-            HStack(spacing: 6) {
-                Text(session.displayTitle).lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 4)
-                if let entry {
-                    tabStatus(entry)
-                } else if let date = session.lastActivity {
-                    Text(Self.shortAge(date)).font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+        return Group {
+            if let editing, editing.ref == session.ref {
+                TreeRow(selected: selected) {
+                    SessionTitleEditor(session: editing) { title in
+                        guard self.editing?.ref == editing.ref else { return }
+                        self.editing = nil
+                        if let title, resume.canSwitch {
+                            store.rename(editing, to: title, onSaved: resume.didRename)
+                        }
+                    }
+                }
+            } else {
+                TreeRow(selected: selected) {
+                    HStack(spacing: 6) {
+                        Text(session.displayTitle).lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: 4)
+                        if let entry {
+                            tabStatus(entry)
+                        } else if let date = session.lastActivity {
+                            Text(Self.shortAge(date)).font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+                        }
+                    }
+                }
+                .help(details(session))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken.joined(separator: ", "))
+                .contextMenu {
+                    Button("Rename…") { editing = session }
+                        .disabled(!store.canChangeSettings || !resume.canSwitch)
                 }
             }
         }
-        .help(details(session))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spoken.joined(separator: ", "))
     }
 
     private func newSessionRow(_ entry: EmbeddedTerminal) -> some View {
@@ -1172,6 +1444,8 @@ struct LocalWorkspace: View {
         }()
         if counted || !resume.terminals.isEmpty || store.configWarning != nil {
             VStack(alignment: .leading, spacing: 4) {
+                let previous = resume.reopenOffers(in: store)
+                if !previous.isEmpty { reopenMenu(previous) }
                 if let warning = store.configWarning {
                     Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).lineLimit(4)
                 }
@@ -1187,6 +1461,30 @@ struct LocalWorkspace: View {
             .font(.caption).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading).padding(8)
         }
+    }
+
+    /// The menu lists current catalog titles, never stored copies. Merely opening it has no effect.
+    private func reopenMenu(_ sessions: [LocalSession]) -> some View {
+        HStack(spacing: 6) {
+            Menu {
+                ForEach(sessions) { session in
+                    Button("\(session.projectName) / \(session.displayTitle) · \(session.id)") {
+                        resume.reopen(session.ref, in: store)
+                    }
+                    .help(details(session))
+                }
+            } label: {
+                Label("Reopen previous (\(sessions.count))", systemImage: "clock.arrow.circlepath")
+            }
+            .menuStyle(.borderlessButton)
+            .help("Choose one previous session to resume here. Nothing starts automatically.")
+            Button { resume.dismissPrevious() } label: {
+                Label("Dismiss previous sessions", systemImage: "xmark.circle.fill")
+            }
+            .labelStyle(.iconOnly).buttonStyle(.plain)
+            .help("Forget this list without deleting any conversations")
+        }
+        .disabled(!resume.canSwitch)
     }
 
     /// Every terminal tab, whatever the search shows: a way back to an open session.
@@ -1311,5 +1609,28 @@ struct InlineNotice: View {
         case .warning: return .orange
         case .info: return .accentColor
         }
+    }
+}
+
+/// Keep the original session snapshot while editing, even if a refresh changes the displayed title.
+private struct SessionTitleEditor: View {
+    let session: LocalSession
+    let finish: (String?) -> Void
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("Session title", text: $draft)
+            .textFieldStyle(.roundedBorder)
+            .focused($focused)
+            .onAppear {
+                draft = session.displayTitle
+                focused = true
+            }
+            .onSubmit { finish(draft == session.displayTitle ? nil : draft) }
+            .onExitCommand { finish(nil) }
+            .onChange(of: focused) { if !focused { finish(nil) } }
+            .onDisappear { finish(nil) }
+            .help("Return to save, Escape to cancel")
     }
 }

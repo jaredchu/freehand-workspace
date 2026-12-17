@@ -321,3 +321,178 @@ final class DirectLaunchTests: XCTestCase {
         XCTAssertNotNil(store.settingsError)
     }
 }
+
+extension DirectLaunchTests {
+    @MainActor private func reopenDefaults() throws -> UserDefaults {
+        let name = "FreehandWorkspaceTests.Reopen.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        return defaults
+    }
+
+    @MainActor private func catalog(_ box: LaunchBox) async -> SessionStore {
+        let store = SessionStore(environment: ["FREEHAND_HOME": box.home.path], storage: MemoryPinStorage())
+        store.refresh()
+        await waitFor("catalog ready") { store.phase == .ready }
+        return store
+    }
+
+    @MainActor private func remember(_ sessions: [LocalSession], in box: LaunchBox, defaults: UserDefaults) async throws {
+        _ = NSApplication.shared
+        let controller = ResumeController(previous: PreviousSessions(home: box.home, defaults: defaults))
+        controller.environment = { ["PATH": "/usr/bin:/bin", "OUT_DIR": box.root.path] }
+        controller.replyToQuit = { XCTAssertTrue($0) }
+        let before = box.ran.count
+        for session in sessions {
+            controller.start(.init(session: session, home: box.home, destination: .embedded),
+                             plan(session, executable: box.executable, home: box.home.path))
+        }
+        await waitFor("running") { box.ran.count == before + sessions.count }
+        let original = PreviousSessions(home: box.home, defaults: defaults).references
+        XCTAssertEqual(controller.prepareToQuit { _ in false }, .terminateCancel)
+        XCTAssertEqual(PreviousSessions(home: box.home, defaults: defaults).references, original)
+        XCTAssertTrue(controller.hasChild)
+        XCTAssertEqual(controller.prepareToQuit { $0.count == sessions.count }, .terminateLater)
+        await waitFor("reaped") { !controller.hasChild }
+        XCTAssertEqual(PreviousSessions(home: box.home, defaults: defaults).references.map(\.id), sessions.map(\.id))
+    }
+
+    @MainActor func testConfirmedQuitOffersTwoButStartsOnlyTheChosenTabAfterBothChecks() async throws {
+        let box = try LaunchBox()
+        defer { box.remove() }
+        let prefs = try reopenDefaults()
+        let a = try box.session(id, cwd: box.project)
+        let b = try box.session("20261216-180001-bbbbbb", cwd: box.project)
+        try await remember([a, b], in: box, defaults: prefs)
+        let other = PreviousSessions(home: FreehandHome(path: box.home.path + "2"), defaults: prefs)
+        XCTAssertTrue(other.references.isEmpty)
+        let controller = ResumeController(previous: PreviousSessions(home: box.home, defaults: prefs))
+        let store = await catalog(box)
+        let checks = Log<String>()
+        controller.prepare = { session, home in
+            checks.append(session.id)
+            return try ResumeLauncher.prepare(session: session, home: home, executable: box.executable)
+        }
+        controller.environment = { ["PATH": "/usr/bin:/bin", "OUT_DIR": box.root.path] }
+        XCTAssertEqual(controller.reopenOffers(in: store).map(\.ref), [a.ref, b.ref])
+        XCTAssertEqual(box.ran.count, 2)
+        XCTAssertTrue(checks.values.isEmpty && controller.terminals.isEmpty)
+        controller.reopen(b.ref, in: store)
+        controller.reopen(a.ref, in: store)
+        await settle(controller)
+        await waitFor("reopened one") { box.ran.count == 3 }
+        XCTAssertEqual(checks.values, [b.id, b.id])
+        XCTAssertEqual(controller.selectedID, b.id)
+        XCTAssertEqual(controller.terminals.map(\.id), [b.id])
+        XCTAssertEqual(controller.reopenOffers(in: store).map(\.ref), [a.ref])
+        controller.reopen(b.ref, in: store)
+        XCTAssertEqual(checks.values.count, 2)
+        XCTAssertEqual(controller.prepareToQuit { _ in false }, .terminateCancel)
+        XCTAssertEqual(PreviousSessions(home: box.home, defaults: prefs).references.count, 2)
+        controller.dismissPrevious()
+        XCTAssertTrue(PreviousSessions(home: box.home, defaults: prefs).references.isEmpty)
+        XCTAssertEqual(try SessionDiscovery.discover(home: box.home).sessions.count, 2)
+        XCTAssertEqual(controller.terminals.count, 1)
+        controller.entry(b.id)?.view.send(txt: "done\r")
+        await waitFor("exit") { !controller.hasChild }
+    }
+
+    @MainActor func testReopenRejectsHiddenMissingMovedAndAmbiguousRecords() async throws {
+        let box = try LaunchBox()
+        defer { box.remove() }
+        let prefs = try reopenDefaults()
+        let session = try box.session(id, cwd: box.project)
+        try await remember([session], in: box, defaults: prefs)
+        let controller = ResumeController(previous: PreviousSessions(home: box.home, defaults: prefs))
+        controller.prepare = { _, _ in XCTFail("Must not start preflight"); throw CancellationError() }
+        let store = await catalog(box)
+        let config = URL(fileURLWithPath: box.home.path + "/config.json")
+        func refreshRejected() async {
+            store.refresh()
+            XCTAssertTrue(controller.reopenOffers(in: store).isEmpty)
+            await waitFor("refreshed") { store.phase == .ready }
+            XCTAssertTrue(controller.reopenOffers(in: store).isEmpty)
+            controller.reopen(session.ref, in: store)
+            XCTAssertFalse(controller.isBusy)
+        }
+        try JSONSerialization.data(withJSONObject: ["web_projects": ["hidden": [box.project]]]).write(to: config)
+        await refreshRejected()
+        try Data("{".utf8).write(to: config)
+        await refreshRejected()
+        try FileManager.default.removeItem(at: config)
+        let discover = store.discoverSessions
+        store.discoverSessions = { home in
+            var result = try SessionDiscovery.discover(home: home)
+            result.sessions += result.sessions
+            return result
+        }
+        await refreshRejected()
+        store.discoverSessions = discover
+        _ = try box.session(id, cwd: box.root.path)
+        await refreshRejected()
+        try FileManager.default.removeItem(atPath: session.directory)
+        _ = try box.session("20261216-180001-bbbbbb", cwd: box.project)
+        await refreshRejected()
+        XCTAssertEqual(box.ran.count, 1)
+    }
+
+    @MainActor func testReopenRejectsFolderReplacedDuringPreflight() async throws {
+        let box = try LaunchBox()
+        defer { box.remove() }
+        let prefs = try reopenDefaults()
+        let session = try box.session(id, cwd: box.project)
+        try await remember([session], in: box, defaults: prefs)
+        let controller = ResumeController(previous: PreviousSessions(home: box.home, defaults: prefs))
+        let store = await catalog(box)
+        let checks = Log<String>()
+        controller.prepare = { session, home in
+            checks.append(session.id)
+            if checks.values.count == 2 {
+                try FileManager.default.moveItem(atPath: box.project, toPath: box.project + "-original")
+                try FileManager.default.createDirectory(atPath: box.project, withIntermediateDirectories: true)
+            }
+            return try ResumeLauncher.prepare(session: session, home: home, executable: box.executable)
+        }
+        controller.reopen(session.ref, in: store)
+        await settle(controller)
+        XCTAssertEqual(checks.values.count, 2)
+        XCTAssertNotNil(controller.error)
+        XCTAssertTrue(controller.terminals.isEmpty)
+        store.refresh()
+        await waitFor("refresh") { store.phase == .ready }
+        XCTAssertTrue(controller.reopenOffers(in: store).isEmpty)
+    }
+}
+
+extension DirectLaunchTests {
+    @MainActor func testReopenRequiresVisibleCatalogAtCommitAndSkipsEndedTabs() async throws {
+        let box = try LaunchBox()
+        defer { box.remove() }
+        let prefs = try reopenDefaults()
+        let session = try box.session(id, cwd: box.project)
+        try await remember([session], in: box, defaults: prefs)
+        let store = await catalog(box)
+        let controller = ResumeController(previous: PreviousSessions(home: box.home, defaults: prefs))
+        controller.environment = { ["PATH": "/usr/bin:/bin", "OUT_DIR": box.root.path] }
+        controller.prepare = { try ResumeLauncher.prepare(session: $0, home: $1, executable: box.executable) }
+        let config = URL(fileURLWithPath: box.home.path + "/config.json")
+        try JSONSerialization.data(withJSONObject: ["web_projects": ["hidden": [box.project]]]).write(to: config)
+        controller.reopen(session.ref, in: store)
+        XCTAssertTrue(controller.isBusy)
+        store.refresh()
+        await settle(controller)
+        XCTAssertTrue(controller.terminals.isEmpty)
+        XCTAssertNotNil(controller.error)
+        XCTAssertEqual(box.ran.count, 1)
+        try FileManager.default.removeItem(at: config)
+        store.refresh()
+        await waitFor("visible") { store.phase == .ready }
+        controller.reopen(session.ref, in: store)
+        await settle(controller)
+        await waitFor("reopened") { box.ran.count == 2 }
+        controller.entry(id)?.view.send(txt: "done\r")
+        await waitFor("exit") { !controller.hasChild }
+        XCTAssertEqual(controller.prepareToQuit { _ in XCTFail("no running tabs"); return false }, .terminateNow)
+        XCTAssertTrue(PreviousSessions(home: box.home, defaults: prefs).references.isEmpty)
+    }
+}

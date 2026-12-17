@@ -76,6 +76,11 @@ public struct LocalSession: Identifiable, Hashable, Sendable {
 
     public var ref: Ref { Ref(id: id, cwd: cwd) }
 
+    public func withTitle(_ title: String?) -> LocalSession {
+        LocalSession(id: id, cwd: cwd, project: project, title: title, interactive: interactive,
+                     lastActivity: lastActivity, directory: directory)
+    }
+
     public var displayTitle: String {
         if let title, case let clean = TextSafety.singleLine(title), !clean.isEmpty { return clean }
         return SessionID.fallbackTitle(id)

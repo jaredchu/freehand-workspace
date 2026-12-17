@@ -18,7 +18,9 @@ is a source-only prerelease. Build it on your Mac using the instructions below.
 
 ## Run
 
-You need macOS 14 or later, the macOS SDK, and Swift 6.2 or newer. The first
+macOS 14 is the deployment target. To build, use Swift 6.2 or newer and the
+macOS SDK. Tested on Apple silicon with macOS 27.2.1 and Swift 6.4.4, not on
+a macOS 14 build host. The first
 build fetches [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) and its
 dependencies. The demo needs no Freehand installation, account or API key.
 
@@ -50,14 +52,36 @@ Workspace reads `~/.freehand/sessions` or `$FREEHAND_HOME/sessions` if you set
 `FREEHAND_HOME` to an absolute path. **⌘F** matches project names, titles,
 session IDs and folders, not message text. Select a conversation to preview it.
 
+- In History, press **⌥⌘F** to [find text in the conversation](docs/guide.md#find-in-conversation).
+  Press Return to search across pages and again to move to the next match.
+  Press **⌘G** for the [prompt outline](docs/guide.md#prompt-outline) to browse
+  prompts or jump to a turn number. Both are in the current source, not v0.1.0.
+- In a running tab, press **⌥⌘T** to [open a shell beside Freehand](docs/guide.md#project-terminal)
+  in that tab's working folder. Press again to hide it without stopping a command.
+  This is in the current source, not v0.1.0.
+- Click the pin in History, then select a terminal tab to [keep that page beside
+  the terminal](docs/guide.md#pin-history-beside-a-terminal). This is in the current source, not v0.1.0.
+- Right-click a saved session and choose **Rename…**. Return saves the title
+  in Freehand's `session.json`; Escape cancels. Available in the current source,
+  not the v0.1.0 preview.
 - **Resume Here** starts the Freehand CLI in an embedded terminal. Use the arrow
   menu for Terminal.app. Check the displayed folder and session ID first: an
   idle session in another window may not be detected.
+- In the current source, **⌘-click** [web links and file locations](docs/guide.md#links-and-file-locations)
+  to open a browser or reveal an item in Finder. Plain clicks never open links.
+- Press **⌘V** at the embedded Freehand prompt to [paste text or a screenshot](docs/guide.md#paste-an-image)
+  in the current source. **⌃V** explicitly pastes an image in Freehand 0.1.5,
+  including with older Workspace builds.
+- After quitting with resumed tabs open, choose a session from **Reopen previous**
+  at the bottom of the sidebar. Nothing starts automatically. See [what is saved](docs/guide.md#reopen-previous-sessions)
+  in the current source (not v0.1.0).
 - **New Session** starts Freehand in the project folder. The new row appears
   first and follows the session title when Workspace finds a single match.
   See [how Workspace matches sessions](docs/guide.md#new-session).
 - **RUNNING** means a turn is in progress. **UNREAD** means a turn ended while
-  you were away, not that it succeeded. See [terminal status](docs/guide.md#sidebar-status).
+  you were away, not that it succeeded. The current source also shows an unread
+  count in the Dock. Press **⇧⌘U** to jump to the oldest unread tab.
+  See [status](docs/guide.md#sidebar-status) and [alerts](docs/guide.md#unread-alerts).
 
 Browsing doesn't change session files. Starting or resuming a session requires
 [Freehand](https://github.com/microsoft/FreeHand); the current integration targets
@@ -80,3 +104,5 @@ verification and [limitations](docs/context.md#limitations).
 Freehand Workspace is licensed under the [MIT License](LICENSE).
 Third-party licenses apply to their respective components: [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm/blob/2ac12e98beadedc67cd56e622285a38f369075b8/LICENSE)
 and Emil Löfquist’s [Adwaita Dark color scheme](docs/kitty-adwaita-LICENSE.txt).
+See the [source distribution inventory](docs/first-release.md#source-distribution-inventory)
+for asset provenance and the build dependencies fetched by SwiftPM.
