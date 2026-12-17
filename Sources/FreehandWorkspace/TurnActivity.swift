@@ -109,7 +109,7 @@ enum TerminalStatus: Equatable, Sendable {
         switch self {
         case .live: return "LIVE: Freehand's process is open and no turn is seen running."
         case .running: return "RUNNING: Freehand is working on a turn (its session lock is open). Best effort: very short turns can be missed."
-        case .unread: return "Turn finished · unread. Cleared when this tab is shown. Finished also covers an interrupted turn."
+        case .unread: return "Turn finished · unread. Cleared when this conversation's live terminal is shown. Finished also covers an interrupted turn."
         case .stopping: return "STOPPING…: Freehand is being stopped from the app."
         case .ended: return "ENDED: Freehand's process has ended."
         }

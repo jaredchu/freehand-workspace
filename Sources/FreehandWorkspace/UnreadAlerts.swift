@@ -117,11 +117,20 @@ struct UnreadCommands: Commands {
     var body: some Commands {
         CommandMenu("Workspace") {
             Button("Toggle Project Terminal") { controller.toggleProjectTerminal.send() }
-                .keyboardShortcut("t", modifiers: [.option, .command])
+                .keyboardShortcut("`", modifiers: .control)
                 .disabled(!controller.canSwitch || controller.selected == nil)
             Button("Jump to Oldest Unread") { controller.jumpToUnread.send() }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
                 .disabled(controller.oldestUnread == nil)
+            // The same entries as the toolbar Activity control, for keyboard navigation from the menu bar.
+            Menu("Activity") {
+                if controller.activitySummary.isEmpty {
+                    Text("Nothing is running")
+                } else {
+                    ActivityMenuContent(controller: controller, choose: { controller.activate.send($0) }, jump: false)
+                }
+            }
+            .disabled(!controller.canSwitch)
             Divider()
             Toggle("Notify When Turns Finish", isOn: Binding(get: { alerts.enabled }, set: alerts.setEnabled))
                 .disabled(!alerts.available || alerts.requesting)

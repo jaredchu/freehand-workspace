@@ -68,9 +68,9 @@ struct HistoryFindBar: View {
                 ProgressView().controlSize(.small).accessibilityLabel("Searching")
             } else if let result = model.findResult {
                 if let selection = result.selection {
-                    Text("\(selection.ordinal + 1) of \(result.search.count)").monospacedDigit()
+                    Text("\(selection.ordinal + 1) of \(result.search.count)").font(WorkspaceType.count)
                 } else {
-                    Text("No matches").foregroundStyle(.secondary)
+                    Text("No matches").font(WorkspaceType.detail).foregroundStyle(.secondary)
                 }
             }
             HStack(spacing: 6) {

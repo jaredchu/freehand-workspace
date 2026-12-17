@@ -119,12 +119,27 @@ final class DirectLaunchTests: XCTestCase {
 
         await waitFor("started") { box.ran == ["2"] }  // --resume <id>
         view.send(txt: "done\r")
-        await waitFor("exit") { controller.entry(id)?.ended != nil }
-        XCTAssertTrue(controller.select(nil))
+        await waitFor("exit") { controller.entry(id) == nil }
+        XCTAssertTrue(controller.terminals.isEmpty, "no ended tab is left behind")
+        XCTAssertNil(controller.selectedID, "the shown tab returns to History")
+        XCTAssertEqual(controller.exitReturn?.session?.ref, session.ref, "of the same conversation")
+        XCTAssertEqual(controller.exitReturn?.pending, false)
+        XCTAssertNil(controller.exitFailure, "a clean exit is not an error")
+        XCTAssertFalse(controller.hasChild)
+        XCTAssertEqual(box.ran, ["2"], "the exit itself launches nothing")
+
+        // One click resumes it again: both checks run, exactly one new child, and the return is superseded.
         controller.launch(session, home: box.home, destination: .embedded)
-        XCTAssertEqual(controller.selectedID, id, "an ended tab is shown, not restarted")
-        XCTAssertEqual(checks.values.count, 2)
-        XCTAssertEqual(box.ran, ["2"], "exactly one child ran")
+        await settle(controller)
+        XCTAssertEqual(checks.values.count, 4)
+        XCTAssertNil(controller.exitReturn)
+        let again = try XCTUnwrap(controller.entry(id)?.view)
+        XCTAssertFalse(again === view, "a new run, not the old terminal")
+        await waitFor("restarted") { box.ran == ["2", "2"] }
+        again.send(txt: "done\r")
+        await waitFor("second exit") { !controller.hasChild }
+        XCTAssertTrue(controller.terminals.isEmpty)
+        XCTAssertEqual(box.ran, ["2", "2"], "exactly one child per click")
     }
 
     @MainActor func testDirectTerminalResumeOpensTerminalOnceAfterTheRecheck() async {
@@ -276,9 +291,10 @@ final class DirectLaunchTests: XCTestCase {
 
         await waitFor("started") { box.ran == ["0"] }  // no arguments
         try XCTUnwrap(controller.entry("new-1")).view.send(txt: "done\r")
-        await waitFor("exit") { controller.entry("new-1")?.ended != nil }
+        await waitFor("exit") { controller.entry("new-1") == nil }
         XCTAssertEqual(box.ran, ["0"], "exactly one child ran")
-        XCTAssertEqual(controller.terminals.count, 1)
+        XCTAssertTrue(controller.terminals.isEmpty, "removed at exit")
+        XCTAssertNil(controller.reservation(matching: .capture(box.project)), "the reservation ends with the child")
     }
 
     /// Hide gives a short notice with how to undo it (and no notice on failure); the wording depends on whether the

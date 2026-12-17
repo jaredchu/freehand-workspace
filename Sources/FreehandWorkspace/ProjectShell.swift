@@ -1,14 +1,29 @@
 import AppKit
 import FreehandCore
 
-/// One shell belongs to the lifetime of a particular Freehand view, not its session ID
-/// (which might be reused) or its directory (which might be shared by several tabs).
-struct ProjectShell {
+/// A shell is opened beside one run of Freehand (`EmbeddedTerminal.serial`), not its session ID (which a later run
+/// reuses) or its directory (which several tabs may share). When that Freehand exits, a live shell keeps running on its
+/// own, reachable and stoppable from Activity, and is never attached to another run or conversation.
+struct ProjectShell: Identifiable {
+    enum State: Equatable {
+        case running
+        case stopping
+        case ended(String)
+    }
+
+    /// Unique in its controller and never reused.
+    let id: UInt64
     let view: WorkspaceTerminalView
     let executable: String
-    var state: EmbeddedTerminal.State = .running
+    /// The folder it started in.
+    let cwd: String
+    /// The Freehand run it was opened beside, while that run lasts; nil once it has exited.
+    var owner: UInt64?
+    /// Display only: the project and conversation it was opened beside.
+    let projectName: String
+    let title: String
+    var state: State = .running
     var visible = true
-    var closeTabOnExit = false
 
     var live: Bool {
         if case .ended = state { return false }
@@ -52,8 +67,6 @@ struct ProjectShell {
 }
 
 extension EmbeddedTerminal {
-    var shellKey: ObjectIdentifier { ObjectIdentifier(view) }
-
     var launchFolder: FolderIdentity? {
         switch launch {
         case .resume: return resumedFolder

@@ -22,8 +22,15 @@ repaired code and new terminal artwork; it is not a public binary. The owner
 confirmed manual clipboard testing and approved source and artwork distribution.
 Both public attachments matched the verified files. See the [release checks](first-release.md#v020-source-prerelease).
 
-**Next:** monitor reports of rapid relaunch and project shell shutdown. Treat
-binary distribution as a separate [decision](#next-decision).
+Local Build 8 was installed and verified after quit on December 17. It includes
+[FW-008 and FW-009](#feature-backlog), the typography and header changes from
+FW-010, the Project Terminal shortcut and single sidebar status indicators.
+All 186 Swift tests passed (140 Workspace, 46 Core). This is not a public release.
+
+**Next:** resolve the [open review findings](#feature-backlog) and check
+[Activity](guide.md#activity) with VoiceOver and keyboard-only navigation before
+release. Monitor rapid relaunch and project shell shutdown. Treat binary
+distribution as a separate [decision](#next-decision).
 
 - Run `swift test` using the [build instructions](../README.md#run). After the
   search repair, 124 tests passed (86 Workspace, 38 Core), along with 18
@@ -41,6 +48,82 @@ binary distribution as a separate [decision](#next-decision).
   not local discovery or resume.
 
 ## Feature backlog
+
+[FW-010 · Terminal comfort](../tickets/010-terminal-comfort.md) is in progress.
+Both embedded terminals and History (including pinned History) share a 14 pt
+FiraCode Nerd Font Regular default. Navigation uses the system face with
+shared heading, metadata and status styles. Narrow headers prioritize the
+conversation title. The Menlo fallback was verified; the preferred face and
+Nerd Font symbols still need checking with the font installed. See the
+[guide](guide.md#embedded-terminal) for the fallback order.
+
+**Implemented in current source, not in v0.2.0:**
+[FW-008](../tickets/008-resume-after-exit.md) and [FW-009](../tickets/009-activity-switcher.md),
+built together on the approved design.
+
+- **Open review findings (December 17):** selecting a stopping project shell in
+  Activity can focus Freehand instead. If a metadata rewrite temporarily hides
+  a session during another session’s exit, the automatic refresh can reset an
+  older History page and Find. Both need regression coverage and another review
+  before release. The configured review limit was reached; ask the owner before
+  extending it. Also check compact shell-only output, stale Activity actions
+  after same-ID relaunch and external Terminal handoff wording with a lone shell.
+- Decision: a Freehand terminal exists only while its child runs. On exit the
+  controller removes it and releases the SwiftTerm view, PTY and scrollback; saved
+  History is the record. No ENDED tabs, close action or Back to History.
+- Decision: a foreground exit returns to that conversation's History with
+  Resume Here; a resume never relaunches by itself. A new session returns only
+  after its bounded final looks confirm a unique, visible match in its launch
+  folder and the list has reloaded, else the user chooses. Any navigation drops
+  the pending return, so a late result never moves the selection. A background
+  exit does not change selection or focus.
+- Decision: an unexpected exit or launch failure shows an inline error (not
+  for Ctrl+D with status 0, Stop or Quit). Resume Here stays available.
+- Decision: every run has a unique serial. Callbacks, sync results and shells
+  refer to a run, never to a session ID or a reusable view address. A live
+  project shell outlives its Freehand on its own and is never adopted by a
+  later run of the same conversation.
+- Decision: a toolbar Activity menu replaces the tab strip and the footer terminal
+  menu. See [Activity indicators](#activity-indicators). Running conversations
+  get a History | Live switch in both headers.
+- Verification: all 177 Swift tests passed (131 Workspace, 46 Core) on December 17,
+  including real-PTY tests for repeated one-click resume, fast same-ID relaunch with
+  late callbacks, view release, background and failed exits, Stop, Quit, lone and
+  hidden shells with identical names, and Activity ordering. Separate native checks in an
+  isolated SwiftUI window covered three Resume → Ctrl+D cycles, a session saved
+  at exit, background exit, History/Live, standalone shell focus and a hidden
+  project's shell at compact width. The fixture sent Activity selections through
+  the Workspace command handler, not by clicking the menu.
+- Decision (review repairs, December 17): Activity and ⇧⌘U make a one-time focus
+  request for the chosen run or shell (`focusRequest`), so the attached terminal
+  takes the keyboard from the sidebar search field editor while keeping the query;
+  passive switches never do. The detail view reports what it displays
+  (`DisplayedPanes`); Activity's **shown** uses it, and when the selected Freehand
+  exits while its shell is the only pane shown or has the keyboard, that shell
+  stays in front on its own with its draft (no History return). `choose` checks
+  for a current entry before navigation; a reused session ID can still match.
+  Identical titles extend a colliding six-character ID suffix to `HHMMSS-xxxxxx`,
+  then the full ID (plus `#n` for the same ID twice). Stop and Quit confirmations
+  name a new session by project, title and that distinction, never its folder.
+  An open History is keyed without title and journal time; only an explicit
+  Refresh (or changed ID, folder, project, flag or directory) reloads it, so another
+  exit's automatic reload keeps its page and Find if the entry stays listed.
+  Pin validation is unchanged. A
+  resumed return not in the current listing waits for a catalog committed after the
+  exit (`ExitReturn.step`) before letting the user choose.
+- Verification (review repairs): all 184 Swift tests passed (138 Workspace, 46 Core),
+  adding real-PTY regressions for focus over an active field editor with a different
+  target, compact owner exit with a shell draft, a stale ended-shell choice, colliding
+  ID suffixes and path-free Stop and Quit text for a hidden project's new sessions,
+  plus a growing journal behind an older History page and the resumed return wait
+  (transient omission, hiding, intervening navigation).
+- Native follow-up: a SwiftUI fixture reproduced a detached shell view when its
+  outgoing compact pane reclaimed it during teardown. `TerminalContainer.show`
+  now ignores repeat updates for the same view. Ten isolated compact handoffs
+  retained the shell view and focus. Activity took focus from a search field
+  without changing its text, and a resumed conversation omitted during a
+  metadata rewrite returned to History after exit. With the host-transfer
+  regression test, 185 Swift tests passed (139 Workspace, 46 Core).
 
 [Session rename](../tickets/006-session-rename.md) is complete in source, not
 in v0.1.0. All 131 Swift tests passed (89 Workspace, 42 Core). Native checks
@@ -99,9 +182,16 @@ in source and installed locally in Build 6. One optional shell per live Freehand
 starts in the original checked folder. It shares the right column with pinned
 History, not the Freehand session model. Only the Freehand subclass has prompt
 shortcuts and activity polling. Both PTYs participate in the quit and window
-guards. A hidden shell stays alive; closing its ended owner asks first. The
-shell is never saved in the reopen list. All 170 tests passed (124 Workspace,
+guards. A hidden shell stays alive; in v0.2.0 closing its ended owner asked
+first, while in current source the shell continues on its own after Freehand exits,
+reachable and stoppable from Activity (FW-008/009). The shell is never saved in the
+reopen list. All 170 tests passed (124 Workspace,
 46 Core), along with 32 native assertions on the original implementation.
+
+In current source, Control + backtick replaces ⌥⌘T for [Project Terminal](guide.md#project-terminal).
+Either focused terminal also accepts Control + tilde. Both chords were checked
+in a synthetic SwiftUI app at 760 and 1160 pt: the same shell stayed alive,
+showing it focused the shell and hiding it returned focus to Freehand.
 
 The release repairs separate requesting shell focus from displaying it. A
 native window confirmed conversation focus on tab return and unread jumps;
@@ -171,14 +261,18 @@ See [limitations](#limitations) before interpreting results.
   explicit actions (`launch`, `launchNew`) pass through `confirming` in the same main-actor
   step as the preflight result, so no confirmation dialog is shown, but the preflight and the
   final re-check both still run; `request`/`confirm` remain as the two-step form. Tabs are
-  separate: each is keyed by the full session ID, owns its SwiftTerm view and PTY, and goes
-  running → (stopping) → ended → closed. The controller is owned by the app, not by a view,
-  so navigation, preview views and tab switches cannot drop, restart or duplicate a child.
-  New sessions use the same serialized flow (checkingNew → confirmingNew → launchingNew →
-  new tab) and the same tab lifecycle, under a local tab ID `new-N` that never changes.
+  separate: each is keyed by the full session ID, has a unique run `serial`, owns its
+  SwiftTerm view and PTY, and goes running → (stopping) → removed when the child is reaped
+  (current source; v0.2.0 kept it ENDED until closed). The controller is owned by the app,
+  not by a view, so navigation, preview views and switching cannot drop, restart or
+  duplicate a child. New sessions use the same serialized flow (checkingNew → confirmingNew
+  → launchingNew → new tab) and the same lifecycle, under a local tab ID `new-N` that never
+  changes; after exit only a view-less `FinishingSession` remains for its final looks.
   Each tab also carries a "new output while not shown" flag and, separately, a turn state
   (running, finished unread) from
   [TurnActivity.swift](../Sources/FreehandWorkspace/TurnActivity.swift).
+  [Activity.swift](../Sources/FreehandWorkspace/Activity.swift) builds the toolbar
+  Activity menu from the tabs and project shells.
 
 ## Freehand 0.1.5 format assumptions
 
@@ -253,17 +347,25 @@ See [limitations](#limitations) before interpreting results.
   `KITTY_*` and similar), with `PWD=<cwd>`, `FREEHAND_HOME=<home>` and
   `TERM=xterm-256color`. Nothing is logged and no input is sent.
 - Embedded children: at most one per full session ID, whatever its metadata says now. A
-  resume request for a session that already has a tab (running, stopping or ended) only
-  shows that tab: no check, no new child, no restart. An ended tab keeps its output until it
-  is closed. Only one request is checked, confirmed or handed off at a time; during it the
-  sidebar, tabs, Refresh and resume actions are disabled, and the child is spawned only if
+  resume request for a session that already has a tab (running or stopping) only
+  shows that tab: no check, no new child, no restart. In current source a tab is removed,
+  and its output released, as soon as its child is reaped, so Resume Here is available
+  again at once and still runs both checks. Only one request is checked, confirmed or
+  handed off at a time; during it the sidebar, Activity, Refresh and resume actions are
+  disabled, and the child is spawned only if
   the request is still current, no quit is pending and the ID still has no tab. Children of
   different sessions run concurrently and are never stopped or relaunched by switching.
 - Stop… is confirmed for one session ID, pinned in the dialog, and switching is held while
   it is open. SIGTERM goes to that child; SIGKILL follows after 5 s only if the same tab is
   still stopping and SwiftTerm still reports the same positive process ID.
-  Exit callbacks find their tab by view identity: a late callback for a closed tab is ignored,
-  and an exit never changes the selection or keyboard focus.
+  Exit callbacks find their tab by view identity, and sync results and shells by run
+  serial: a late callback or result for an ended run is ignored, also after a fast relaunch
+  of the same session ID. A background exit never changes the selection or keyboard focus.
+  A foreground exit returns to that conversation's History (`ExitReturn`), which any
+  navigation cancels; a new session's return waits for its final looks and a reloaded list
+  and shows only a unique, confirmed, visible match in its launch folder. An exit that was
+  not asked for (nonzero status, signal or launch failure; not Stop or Quit) sets an inline
+  `ExitFailure`, cleared by dismissal or a new run of the same tab ID.
 - Window close is disabled (the close button and ⌘W) while any child is starting or alive.
   ⌘Q drops a pending check, confirmation or re-check first, then asks once for all running
   children; Stop and Quit stops each, and quitting is answered once, after SwiftTerm has
@@ -285,7 +387,7 @@ See [limitations](#limitations) before interpreting results.
   bounded height. Informational notices clear themselves after 10 s. The ✕ buttons are not
   focusable, so the keyboard way to dismiss is ⇧⌘D, a window key equivalent bound to the
   existing dismiss action of exactly one bar: the highest-priority dismissible one shown
-  (project-list error, then launch error, then notice; never the quit refusal, never with
+  (project-list error, then launch error, then exit failure, then notice; never the quit refusal, never with
   nothing to dismiss; plain Escape stays the terminal's). That bar shows a ⇧⌘D hint. Dismissing
   a project-list error this way acknowledges the failure exactly as a click does, so a
   keyboard-only user can release the Quit and window-close guard.
@@ -341,7 +443,8 @@ See [limitations](#limitations) before interpreting results.
   stored; pinning one shows a notice), added folders, search, the preview lookup, the session
   count and header process counts. A session is also hidden when its absolute `project` is a
   hidden folder (a worktree with another cwd); its cwd is still what a resume uses. Open
-  terminals are not stopped and stay in the tab strip and footer menu. Refresh never writes.
+  terminals are not stopped and stay in Activity (v0.2.0: the tab strip and footer menu),
+  which never shows their paths. Refresh never writes.
 - Project-list changes ([ProjectSettings.swift](../Sources/FreehandCore/ProjectSettings.swift)),
   only on explicit user action: **Hide Project** (header context menu, at once; on success a
   short self-clearing notice says how to show it again) and **Add Project Folder…** (toolbar and
@@ -405,15 +508,15 @@ See [limitations](#limitations) before interpreting results.
   discovered ID. The saved row under B opens history, not A's terminal. The
   renamed A keeps its own tab row if listed. The reservation still covers
   sessions at the original launch path and the renamed
-  folder (same inode). A tab whose folder no listed project names is still in the tab strip
-  and footer menu. The sidebar compares against the Refresh snapshot; the controller
+  folder (same inode). A tab whose folder no listed project names is still in Activity.
+  The sidebar compares against the Refresh snapshot; the controller
   captures the requested folder off the main thread when the request is made (a request by
   the exact launch path is answered at once) and the resume folder again with the
   post-confirmation re-check, and compares on return only if the request token is still
   current and no quit is pending. `startNew` compares the plan's own path and identity.
   Tabs that already existed stay reachable; other folders are unaffected. When the child
-  ends the reservation ends, the tab stays (ENDED) until closed, and the session list is
-  refreshed.
+  ends the reservation ends, the tab is removed (v0.2.0: kept ENDED until closed), and the
+  session list is refreshed.
 
 ### New-session sync
 
@@ -423,8 +526,11 @@ See [limitations](#limitations) before interpreting results.
   once a second, ignoring old IDs, other folders and non-interactive jobs. It reads
   at most 50 new candidates per pass. No writes to Freehand or terminal scraping.
 - After exit, the first successful directory listing limits subsequent scans to
-  those candidates. An incomplete scan can retry, up to ten scans in total while
-  the tab remains open. A later launch in the same folder further limits the IDs
+  those candidates. An incomplete scan can retry, up to ten scans in total, kept by a
+  view-less `FinishingSession` (v0.2.0: while the ended tab stayed open). The looks are
+  confirmed only when the last one is complete and current; running out, or a later
+  same-folder launch without a baseline, ends them unconfirmed, and a foreground return
+  then shows no conversation. A later launch in the same folder further limits the IDs
   to those present before that launch. A different folder imposes no cutoff.
   An external session or `/new` before the first listing may still be ambiguous.
 - The store compares the committed catalog (including hidden sessions) with the
@@ -447,9 +553,10 @@ See [limitations](#limitations) before interpreting results.
   The query does not change the project's live count or the active terminal.
 - The sidebar follows the selected new tab's visible match in its launch
   folder. It observes the match itself, so changing only a parent project's
-  visibility updates **Back to History** even if session metadata is unchanged.
-  A background match does not change the selection. Tabs remain accessible from
-  the strip and footer even when hidden from project rows and counts.
+  visibility updates the header's **History** side (v0.2.0: **Back to History**)
+  even if session metadata is unchanged. A background match does not change the
+  selection. Tabs remain accessible from Activity even when hidden from project
+  rows and counts.
 - A new tab can retain its discovered session during a metadata rewrite. The
   store tracks the working folder and absolute parent project of these matches
   separately from readable catalog entries. It resolves new paths off the main
@@ -469,12 +576,25 @@ See [limitations](#limitations) before interpreting results.
 
 - A single blue arrow in the sidebar tree gutter marks the displayed session.
   A shown terminal takes precedence over the saved history selection, including
-  before a new session has an ID. The arrow replaces the filled row and eye icon;
-  status badges and background-output dots are independent.
-- Each tab has one `TerminalStatus`, used by the tab strip, terminal header, sidebar rows,
-  project headers and footer menu: STOPPING… and ENDED from the controller's own process
-  events; otherwise RUNNING while a turn is seen, UNREAD when one finished unseen, else LIVE
-  (process open, no turn seen).
+  before a new session has an ID. Each session row and project header shows at
+  most one status glyph. Background output remains a separate flag, described
+  in Activity, the session status tooltip and the spoken label, not a second dot.
+- Each session has one `TerminalStatus`, used by Activity, sidebar rows and
+  project headers: STOPPING… from the controller's own process events; otherwise
+  RUNNING while a turn is seen, UNREAD when one finished unseen, else LIVE (process open,
+  no turn seen). ENDED remains only as the empty summary state; v0.2.0 showed it on
+  retained ended tabs.
+- Activity (current source, not v0.2.0): the toolbar control sits in the window's top
+  control bar, above the sidebar or, when it is collapsed, above the detail pane, and is
+  hidden while nothing runs. Its label fits the width (full counts, status glyphs with
+  counts, icon). Entries: unread conversations in unread order, then working, idle and
+  stopping in opening order, then live project shells (with or without their Freehand),
+  counted separately. Identical project and title get the last six characters of the
+  session ID (extended to time and suffix, then the full ID, when those collide) or an
+  ordinal; labels hold no paths. **shown** reflects the panes actually displayed.
+  Building the menu has no side effects; choosing (`ResumeController.choose`) validates
+  the entry first, uses the same selection path as the sidebar, requests keyboard focus
+  once and never launches. The Workspace menu has the same entries.
 - [Unread alerts](../Sources/FreehandWorkspace/UnreadAlerts.swift) use the same
   tab status for the Dock count, oldest-first queue and notifications. The
   controller reconciles the queue on terminal changes; a tab entering UNREAD
@@ -596,9 +716,11 @@ See [limitations](#limitations) before interpreting results.
 - External resume uses Terminal.app only. Your login shell interprets the typed command.
   With csh or tcsh, a `!` in a path may still trigger history expansion. Paths containing
   format characters such as emoji joiners are refused.
-- Embedded terminals use SwiftTerm's defaults: one Freehand tab, optionally paired with
-  a [project shell](guide.md#project-terminal) or read-only history page, no scrollback search, no font or theme settings, and a tab's output is lost
-  once it is closed. [Reopening](guide.md#reopen-previous-sessions) is manual and
+- Embedded terminals use SwiftTerm's defaults: one Freehand terminal shown, optionally paired with
+  a [project shell](guide.md#project-terminal) or read-only history page, no scrollback search, no font or theme settings, and a terminal's output is lost
+  as soon as Freehand exits (v0.2.0: once its ended tab was closed); saved History keeps
+  the conversation, not tool output drawn only in the terminal. A project shell whose
+  Freehand exited can only be shown alone, not beside a later run. [Reopening](guide.md#reopen-previous-sessions) is manual and
   starts a new process, not a restored terminal. Background terminals keep a
   live PTY and memory each. Freehand's own children (tools) get SIGHUP when it exits; a
   tool that ignores it can outlive a forced stop. If the app crashes, children are not
@@ -616,8 +738,11 @@ See [limitations](#limitations) before interpreting results.
 - If Terminal is not running, macOS may open an extra empty window. Automation permission
   must be granted the first time.
 - Outside new-session sync, the list reloads at startup, after a successful
-  project-list save, when a new-session child exits and on **Back to History**.
+  project-list save and whenever an embedded Freehand exits (v0.2.0: when a
+  new-session child exited and on **Back to History**).
   Use **Refresh** for external changes; it also reloads a changed open preview.
+  Automatic reloads (exits, sync, saves) keep an open preview even if its journal
+  changed (current source); paging such a preview may then report "journal changed".
 - Change detection relies on file timestamps. On file systems with coarse timestamps
   (such as HFS+), a same-length rewrite within the same second may go unnoticed.
 - Renames: Freehand 0.1.5 `session.set_title` does not share Workspace's file
@@ -680,15 +805,38 @@ failing closed, and Stop with SIGKILL escalation while a quit waits. Concurrency
 two simultaneous children of different sessions: switching with focus following the shown
 view (via the same container the UI uses), deduplication by session ID (repeat request,
 same ID with another folder and title, direct spawn), input reaching a background PTY, a
-background natural exit that leaves the selection, focus and the sibling alone, an ended
-tab shown again without restart, a pinned Stop of one child while the other runs, refusal
-of Terminal while children live, and quit with two children (decline keeps both; confirm
-stops both, drops a pending check, starts nothing while draining, answers once after both
-are reaped and restores the window guard).
+background natural exit that removes only that tab and leaves the selection, focus, return
+and sibling alone while reporting its nonzero status, resuming it again with both checks, a
+pinned Stop of one child while the other runs (no failure reported), a foreground exit
+returning to History, refusal of Terminal while children live, and quit with two children
+(decline keeps both; confirm stops both, drops a pending check, starts nothing while
+draining, answers once after both are reaped and restores the window guard). Shell tests
+cover a hidden shell outliving its Freehand alone (listed in Activity, shown alone, stopped
+through the End Terminal prompt, never adopted by a rerun of the same session) and Quit
+asking for a lone shell.
+
+[ActivityTests](../Tests/FreehandWorkspaceTests/ActivityTests.swift) run three real PTYs
+with identical titles: unread-first order, short-ID distinctions, no paths in labels or
+summary, listing without marking read, Stop listed until reaped, a foreground exit
+returning to History that a later background failure does not replace, and nothing left
+after the last exit. A fast same-ID relaunch test checks the ended view is released, the
+failure and return are dropped by Resume Here, and late exit callbacks from an earlier run
+leave the new run untouched. A pure test covers shell entries: identical names, lone and
+stopping shells, ended shells omitted, no paths. Review-repair tests add colliding ID
+suffixes (`090000-aaa111` vs `090001-aaa111`), Activity and unread focus taken once from
+an active `NSTextField` field editor while passive switches leave it, an older History
+page whose journal grows during an automatic reload (identity kept; explicit Refresh and
+a changed folder reload), and `ExitReturn.step` for a resumed conversation. In
+`EmbeddedTerminalTests`, a compact shell keeps its draft when its Freehand exits and an
+ended shell's stale Activity entry changes nothing; `NewSessionTests` checks path-free
+Stop and Quit text for two hidden-project new sessions with the same name.
 
 [SessionSyncTests](../Tests/FreehandWorkspaceTests/SessionSyncTests.swift) exercise delayed
 session creation, title changes, placeholder replacement, ambiguous matches, stale results,
-exit and an unavailable launch baseline using synthetic folders and a terminal fixture.
+exit and an unavailable launch baseline using synthetic folders and a terminal fixture. After
+exit they check the view-less final looks, fencing by a later launch, and the foreground
+return: the final title when uniquely matched, none when ambiguous, hidden or without a
+baseline, and a later launch cancelling it.
 
 Project and new-session tests: `ProjectTests` covers lexical and `realpath` folders, folder
 identity through a link, pin storage (scoped by `FREEHAND_HOME`, deduplicated by alias,
@@ -701,8 +849,8 @@ runs real PTYs: a bare launch in the confirmed folder (argv count 0, `PWD`, phys
 `new-2` after it exits; a live new session beside a retained resumed tab, with duplicate
 new-session requests by path and alias, refused resumes (path and alias, request and direct
 start) before any check, another folder unaffected, background-output marks set, cleared on
-showing and never set while shown or ended, a pinned stop, release on exit, and late
-callbacks after close; folder replaced, linked or removed after confirmation launching
+showing and never set while shown, a pinned stop, release and removal on exit, and late
+callbacks after exit; folder replaced, linked or removed after confirmation launching
 nothing; quit listing and stopping a new session with a resumed one while dropping a pending
 new-session check; and `SessionStore` pins with injected storage. Regression tests cover a
 launch folder renamed and its path relinked to an unrelated folder (sidebar membership and
@@ -749,15 +897,16 @@ while settling, unknown and idle samples never completing, stop and exit resetti
 labels and help, and exact lock-path matching. With stubbed samples and real PTY children it
 checks background completion unread until shown, completion while shown, an inactive app,
 output marking only the output flag, sampling failures and exit never completing, stale samples
-after close and replacement, stop during a turn, and polling stopping with the last running
+after exit and replacement, stop during a turn, and polling stopping with the last running
 tab. With the real Darwin probe, a synthetic `freehand` holding `.state/session.lock` open is
 seen only while it holds it, only under its own `FREEHAND_HOME`, and other, missing or reaped
 pids are unknown; end to end, a hidden tab goes RUNNING then UNREAD until shown.
 
 `DirectLaunchTests` covers the one-click actions: a direct embedded resume and a direct new
 session (real PTYs) each run the preflight and the final re-check and start exactly one
-child, repeated clicks while checking are ignored, and later clicks only show the existing
-(live or ended) tab; a direct Resume in Terminal opens Terminal once after the re-check;
+child, repeated clicks while checking are ignored, and later clicks only show the running
+tab; after exit, the tab is gone, the return points at its History and one more click
+resumes again through both checks; a direct Resume in Terminal opens Terminal once after the re-check;
 preflight failures skip the re-check, re-check failures or changes launch nothing, and both
 leave an error and an idle controller; quitting during either check of either destination
 cancels it with nothing launched; Hide Project sets a restore notice (wording for a missing
@@ -766,5 +915,6 @@ folder too) and none on add or failure.
 Waits poll for process-driven conditions, not fixed delays, except a short
 pause before checking that a superseded Refresh was discarded and a delayed lock release. A
 launch failure reported by SwiftTerm itself (fork failure), the Open panel and the SwiftUI
-views themselves (tab strip, sidebar rows and headers, context menu, inline notices, the Stop
-and Quit alerts) are not exercised.
+views themselves (Activity control and menu, History | Live switch, lone shell pane,
+sidebar rows and headers, context menu, inline notices, the Stop, End Terminal and Quit
+alerts) are not exercised.

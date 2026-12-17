@@ -1,7 +1,7 @@
 # Freehand Workspace guide
 
 [Run the app](../README.md#run) · [Projects](#projects) · [New sessions](#new-session) ·
-[Sidebar status](#sidebar-status) · [Embedded terminal](#embedded-terminal)
+[Sidebar status](#sidebar-status) · [Activity](#activity) · [Embedded terminal](#embedded-terminal)
 
 ## Local sessions
 
@@ -10,7 +10,8 @@
   name in different folders stay separate, and the name is followed by the parent folder
   (or the full path) to tell them apart. Each project has a bold name and a
   collapse chevron. Its sessions are indented below it as one-line rows: the title and how
-  long ago it was last active (such as `2h` or `3d`), or its terminal status if it has a tab.
+  long ago it was last active (such as `2h` or `3d`), or its terminal status while its
+  Freehand runs here.
   Hover a header for its folder, or a session for its full title, session ID and date.
   Click the magnifying glass at the top of the sidebar or press ⌘F to search by
   project, title, session ID or folder (not message text). Press Esc in the search field
@@ -22,14 +23,16 @@
   title, not the journal, session ID or running process. If another edit won,
   refresh and try again. Avoid simultaneous renames in different apps.
 - In Freehand itself, type `/rename New title` at the prompt. Use **Refresh**
-  (⌘R) if the sidebar or a resumed tab still shows the previous title.
+  (⌘R) if the sidebar or a resumed terminal still shows the previous title.
 - Selecting a session shows the newest 30 user and assistant messages. Use **Older** (⌘[),
   **Newer** (⌘]) and **Latest** (⌘L) to page. Rewound turns, tool events, reasoning,
   context-only messages and leading `<context>` blocks are not shown. Long messages
   are shortened to 20,000 characters. A preview is refused, rather than shown with
   possibly wrong turns, if the journal has a line over 16 MB or a rewind after an
   unreadable line that may have been a prompt. If the journal changes while it is read
-  or paged, use **Retry** or **Reload**.
+  or paged, use **Retry** or **Reload**. In the current source, an automatic list
+  reload (another Freehand exiting, a new session syncing) keeps the open History
+  page and Find; **Refresh** (⌘R) reloads it when its journal has changed.
 - **⌘-click** a web link in an assistant message to open it in your browser,
   or a [file location](#links-and-file-locations) to reveal it in Finder. Plain
   clicks don't open links. The **Copy Link** menu copies the original text.
@@ -39,10 +42,11 @@
   preview limit stay plain text. Each message links up to 200 destinations and
   lists up to 50 in the menu.
 - **Resume Here** checks the session, checks everything again right before starting, and
-  then runs Freehand in a new terminal tab in the detail pane. There is no confirmation
+  then runs Freehand in an embedded terminal in the detail pane. There is no confirmation
   dialog; nothing starts on selection, Refresh or focus, only when you click. It does not
-  send a prompt. The full session ID and folder are shown under the title. A session that
-  already has a tab shows **Show Terminal** instead.
+  send a prompt. The full session ID and folder are shown under the title. While that
+  conversation's Freehand runs here, its History shows its status and a
+  **History | Live** switch instead; choose **Live** to return to the terminal.
 - **Resume in Terminal** (the arrow menu next to Resume Here) does the same two checks,
   then opens a new Terminal window that runs `freehand --resume <id>` in that folder. macOS
   may first ask you to allow control of Terminal. It is unavailable while any Freehand runs
@@ -50,7 +54,8 @@
 - If a check fails, nothing starts and the reason appears in a red bar at the top of the
   detail pane (visible even with the sidebar collapsed) until you dismiss it with ✕ or ⇧⌘D.
   ⇧⌘D dismisses only the topmost dismissible bar (a project-list error first, then a launch
-  error, then a notice), shown as a hint next to its ✕; the terminal keeps keyboard focus.
+  error, then why Freehand ended, then a notice), shown as a hint next to its ✕; the terminal
+  keeps keyboard focus.
 - A working folder containing a `..` component is refused for both, because it could
   resolve to a different folder.
 
@@ -88,9 +93,10 @@ History** and reopen the outline. Available in the current source, not v0.1.0.
 ### Pin history beside a terminal
 
 In History, scroll to the answer you want and click the pin next to Find. Choose
-an open terminal tab to see the page on its right. Switching terminal tabs keeps
-that reference at its reading position. Pinning doesn't start a terminal, send
-text, select another conversation or mark a tab as read.
+a running conversation (in the sidebar or [Activity](#activity)) to see the page on
+its right. Switching between running conversations keeps that reference at its
+reading position. Pinning doesn't start a terminal, send text, select another
+conversation or mark one as read.
 
 - Scroll the pinned page independently. Select text and press **⌘C** to copy it.
   Click the terminal to type again. The initial position within a long message
@@ -99,7 +105,7 @@ text, select another conversation or mark a tab as read.
   narrow window the page collapses. Widen the window to show it or click **Unpin**.
 - Only the current preview page is kept in memory, not a live feed. Hiding its
   project removes it. If the journal has changed or disappeared when checked
-  on a tab switch or Refresh, open History again and pin a fresh page.
+  when you switch terminals or Refresh, open History again and pin a fresh page.
 - This is separate from pinning a project folder. A history pin doesn't survive
   quitting Workspace. Available in the current source, not v0.1.0.
 
@@ -168,7 +174,7 @@ text, select another conversation or mark a tab as read.
 - Each project header has a **New Session** button (+, also in its context menu); an empty
   project also shows it in its row. One click checks the folder,
   `FREEHAND_HOME` and the `freehand` executable, checks them again right before starting, and
-  starts Freehand in a new tab as `/usr/bin/env -C <folder> <freehand>`: no `--resume`, no
+  starts Freehand in a live terminal in the detail pane as `/usr/bin/env -C <folder> <freehand>`: no `--resume`, no
   prompt, no `-p`, nothing typed. There is no confirmation dialog. If Freehand asks whether
   to trust the folder or to sign in, answer it in the terminal.
 - The folder must be the real folder: a path through a symbolic link, with `..`, or one that
@@ -176,23 +182,27 @@ text, select another conversation or mark a tab as read.
 - A **New session** row appears first under its project. Once Freehand creates
   the session, Workspace checks for its ID and title while the terminal is open.
   The sidebar checks about once a second; there's no need to refresh or exit.
-  A trust prompt can delay creation. **Back to History** normally returns
-  to the matched conversation, subject to the exceptions below.
+  A trust prompt can delay creation. **History** in the terminal header shows
+  the matched conversation while Freehand keeps running. When a shown new
+  session exits, Workspace takes a few final looks, reloads the list and then
+  shows that conversation's History, subject to the exceptions below. If it
+  can't tell which conversation was created, the detail pane says so and you
+  choose it in the sidebar; Workspace never guesses the newest one.
   Freehand's own session picker may omit an empty session until its first message.
 - Freehand doesn't tell the app which ID it created. For display only, Workspace
   looks for a single new interactive session in the launch folder. If more than
   one appears, it keeps the terminal separate rather than picking the latest.
-  The tab retains its own local identity and the folder stays reserved.
-- Until that Freehand exits, its folder is reserved: **New Session** shows the existing tab,
+  The terminal retains its own local identity and the folder stays reserved.
+- Until that Freehand exits, its folder is reserved: **New Session** shows the existing terminal,
   and **Resume Here** is unavailable for any session in that folder, since one of them may be
   the new session. The folder is the one it started in: its path as started, any alias of it,
   or the same folder after a rename. The reservation follows the launch folder,
   not a different folder reached by replacing its path with a symbolic link.
-  When the terminal exits, its reservation ends and the session list refreshes.
+  When the terminal exits, its reservation ends at once and the session list refreshes.
 
 **Check the folder and session ID before continuing.** After a folder move,
 a saved row grouped under a different project opens history rather than the
-original terminal. Use the tab strip to return to the running terminal. If
+original terminal. Use [Activity](#activity) to return to the running terminal. If
 metadata is temporarily unreadable, Workspace retries automatically. If the
 row is still missing after the file becomes readable, use **Refresh** (⌘R).
 While Workspace checks whether a worktree belongs to a hidden project, its
@@ -203,52 +213,76 @@ count or switch terminals.
 
 ### Sidebar status
 
-- Every terminal tab has one status, shown the same way in its sidebar row, the tab strip, the
-  terminal header and the footer menu:
+- Check the sidebar row or [Activity](#activity) for a session’s status. The current
+  source no longer repeats it in the conversation header:
   - **LIVE** (green): Freehand's process is open and no turn is seen running.
   - **RUNNING** (blue): Freehand is working on a turn.
-  - **UNREAD** (purple check): a turn finished while the tab was not shown (help: *Turn finished ·
-    unread*). It clears as soon as you show the tab. "Finished" includes an interrupted turn;
+  - **UNREAD** (purple check): a turn finished while its terminal was not shown (help: *Turn finished ·
+    unread*). It clears as soon as you show that terminal. "Finished" includes an interrupted turn;
     it says nothing about success.
-  - **STOPPING…** (orange) and **ENDED** (grey): the process is being stopped or has ended.
-    Stopping or exiting never marks a turn as finished.
-- A tab counts as shown when its Freehand view is visible in the active, key
+  - **STOPPING…** (orange): the process is being stopped. Stopping or exiting never marks a
+    turn as finished. In the current source (not v0.2.0) an exited Freehand leaves no
+    terminal or entry behind; v0.2.0 kept it as an **ENDED** (grey) tab until closed.
+- A terminal counts as shown when its Freehand view is visible in the active, key
   Workspace window. A minimized window or compact shell-only view doesn't count.
   A completed turn stays **UNREAD** until you bring Freehand back into view.
 - RUNNING comes from Freehand's own session lock: during a turn Freehand keeps
-  `sessions/<id>/.state/session.lock` open. About twice a second, and only while a tab's Freehand
-  runs, the app lists the open files of its own direct child process (never any other process)
-  and looks for that file under the tab's `FREEHAND_HOME`. It never opens, reads or locks the file,
+  `sessions/<id>/.state/session.lock` open. About twice a second, and only while a Freehand
+  runs here, the app lists the open files of its own direct child process (never any other process)
+  and looks for that file under its `FREEHAND_HOME`. It never opens, reads or locks the file,
   reads no terminal text and keeps no paths. This is best effort: turns shorter than about half
   a second can be missed, a finished turn is reported up to about a second late, and if the
   check fails the status stays as it was. It works the same for resumed and new sessions, also
   after `/new`. The turn indicator does not identify sessions.
 - A blue arrow before the title marks the current session, whether you're viewing history
-  or a terminal. A blue dot marks new output in a background tab (not repeated next to
-  **UNREAD**). New output is separate from turns: it can
-  be a redraw, and it never makes a tab RUNNING or UNREAD. Output that arrived before you last
-  showed a tab never marks it afterwards, even if you switch away again quickly.
+  or a terminal. Background output doesn’t add a second dot to the session or project.
+  Hover over a session’s status or open [Activity](#activity) to check for **new output**.
+  This can be a redraw; it never makes a conversation RUNNING or UNREAD. Showing
+  the terminal clears the output mark. **UNREAD** takes precedence over **new output**.
 - New-session rows come before saved history, newest first. If the project is
-  no longer listed, the tab strip and footer still have its terminals. A project
+  no longer listed, [Activity](#activity) still has its terminals. A project
   header, even when collapsed, shows the count of open processes with one
   glyph for the most urgent of them (UNREAD, then RUNNING, then LIVE), whatever the search shows;
   hover for the counts.
-- The sidebar footer lists every terminal tab with its status for a quick return, even when the
-  search hides it, with a short summary such as `2 open · 1 running · 1 unread`.
+
+### Activity
+
+In the current source (not v0.2.0), one **Activity** menu at the top of the window
+replaces v0.2.0's terminal tab strip and the sidebar footer's terminal menu. It is
+there whenever something runs, also with the sidebar collapsed, and disappears when
+nothing does. Its label summarizes, for example `3 live · 1 running · 1 unread · 1 shell`;
+in a narrow window it shortens to status symbols with counts, then to an icon.
+
+- Open it to see **Unread** conversations first (oldest first), then **Working**,
+  **Idle** and **Stopping** ones, then **Project terminals**. Each entry shows the
+  project, title and status, never a folder path. Identical titles get the end of
+  the session ID (longer if those ends match), or a number for a new session without
+  one. **· shown** marks only what is on screen now: in a narrow window showing just
+  the shell, Freehand is not marked. Project shells are
+  listed separately and never counted as live conversations. Exited processes
+  disappear by themselves; there is nothing to close.
+- **Jump to Oldest Unread** (⇧⌘U) is at the top while anything is unread.
+  Opening the menu marks nothing read; choosing an entry shows it and gives it the
+  keyboard, also from the sidebar search field, without clearing the search or
+  starting anything. An entry that ended after the menu opened does nothing.
+  **Workspace → Activity** offers the same entries.
+- It also reaches conversations whose project is hidden or filtered out, without
+  showing the hidden row or its path.
 
 ### Unread alerts
 
-In the current source (not v0.1.0), the Dock badge counts tabs marked **UNREAD**,
-not messages or terminal output. Viewing a tab clears its mark. The badge goes
-away when no tabs are unread.
+In the current source (not v0.1.0), the Dock badge counts running conversations
+marked **UNREAD**, not messages or terminal output. Viewing one clears its mark.
+The badge goes away when none are unread; an exit also removes the mark.
 
-- Choose **Workspace → Jump to Oldest Unread** (⇧⌘U) to focus the tab that has
-  been unread the longest. Repeat to visit the next one. This works even when
-  sidebar search hides the row, without clearing your search. The command is
-  disabled when there are no unread tabs or tab switching is temporarily held.
+- Choose **Workspace → Jump to Oldest Unread** (⇧⌘U), or the same item at the
+  top of [Activity](#activity), to focus the conversation that has been unread the
+  longest. Repeat to visit the next one. This works even when sidebar search hides
+  the row, without clearing your search. The command is disabled when nothing is
+  unread or switching is temporarily held.
 - **Workspace → Notify When Turns Finish** is off by default. In the bundled
   macOS app, turn it on to request notification permission. A local alert says
-  **Turn finished** and can show the project name and tab title, including on
+  **Turn finished** and can show the project name and conversation title, including on
   the lock screen if your macOS settings allow it. No conversation body or
   terminal output is sent. A finished turn may have been interrupted.
 - The preference applies across projects and Freehand homes. Turn it off in
@@ -258,7 +292,7 @@ away when no tabs are unread.
 
 ### Reopen previous sessions
 
-After quitting with running **Resume Here** tabs, look for **Reopen previous**
+After quitting with conversations running from **Resume Here**, look for **Reopen previous**
 at the bottom of the sidebar on the next launch. Choose one session to resume it
 in a new terminal. The menu shows project, current title and session ID so you
 can tell similar conversations apart. Opening the app or the menu starts nothing.
@@ -268,10 +302,10 @@ to forget the offer without deleting sessions or closing any terminal.
 - On accepted quit, Workspace saves the session IDs, working folders and folder
   identities in its own preferences, separately for each `FREEHAND_HOME`. It does
   not save prompts, terminal output, titles, drafts or processes. Canceling quit
-  leaves the previous list alone. Quitting without eligible tabs clears it.
-- **New Session** tabs are not included, even if Workspace has found a matching
-  conversation. Neither are external Terminal.app windows, stopping or ended
-  tabs. Hidden, missing, moved or ambiguous sessions are skipped on relaunch.
+  leaves the previous list alone. Quitting without eligible conversations clears it.
+- **New Session** terminals are not included, even if Workspace has found a matching
+  conversation. Neither are external Terminal.app windows or stopping
+  terminals. Hidden, missing, moved or ambiguous sessions are skipped on relaunch.
 - This is in the current source, not v0.1.0. A version with this feature must
   have saved the list before the next launch can offer it.
 
@@ -308,10 +342,11 @@ Return. Pasting the image does not submit it.
 
 ### Project Terminal
 
-In a working Freehand tab, click **Terminal** or choose **Workspace → Toggle
-Project Terminal** (**⌥⌘T**). This starts your macOS account's login shell in
-that tab's original working folder, not another Freehand session. It's available
-in current source, not v0.1.0.
+In a running conversation, press **Ctrl + `~`** (the backtick/tilde key; Shift
+is optional in either terminal). You can also click the **Project Terminal** icon
+next to **Stop…** or choose **Workspace → Toggle Project Terminal**. This starts
+your macOS account's login shell in the conversation's original working folder,
+not another Freehand session. The current shortcut replaces **⌥⌘T** in v0.2.0.
 
 - **Focus:** Explicitly opening the terminal focuses the shell. Returning to a
   conversation or jumping to unread targets Freehand, even if a shell is open.
@@ -321,24 +356,44 @@ in current source, not v0.1.0.
 - **Layout:** Drag the divider or double-click to reset it. If the detail area
   is narrower than 747 points, switch between the shell and **Freehand** instead
   of showing both. If a page is pinned, **History** shows it again; click
-  **Terminal** in the Freehand header to go back to the shell.
-- **Hide:** Click **×** or press **⌥⌘T** again. Your commands keep running. A
-  terminal symbol on the tab marks a live shell. Switching tabs does not start
-  a shell or change its directory. Each tab has its own shell, even for the
-  same project. **Start:** shows its original location, not changes from `cd`.
+  the terminal icon in the Freehand header to go back to the shell.
+- **Hide:** Click **×** or press **Ctrl + `~`** again. Your commands keep running.
+  [Activity](#activity) lists every live shell under **Project terminals**;
+  choose one to show it and give it the keyboard, even a hidden one. Switching
+  conversations does not start a shell or change its directory. Each running
+  Freehand has its own shell, even for the same project. **Start:** shows its
+  original location, not changes from `cd`. Workspace omits that path for
+  hidden projects and standalone shells. An existing shell in a hidden project
+  remains reachable, but you cannot start or restart one there. Terminal output
+  itself can still include paths.
 - **End:** Use `exit` at the shell prompt or choose **… → End Terminal…** to
   stop it after confirmation. You can read the output, restart or dismiss the
-  ended terminal. **Stop…** on the left affects only Freehand. If Freehand ends
-  first, closing its tab asks before stopping a running shell. Quit includes
-  hidden shells. Workspace tries to stop the current foreground job on its own
-  terminal before ending the shell. Detached or background jobs may outlive it.
-  Reopening a session later does not restart its shell or jobs.
+  ended terminal while its Freehand runs. **Stop…** on the left affects only Freehand.
+- **After Freehand exits** (current source, not v0.2.0): a running shell keeps
+  running on its own. It stays in Activity, marked *Freehand exited*, and opens
+  alone in the detail pane with **End Terminal…**. If you were working in the shell
+  (it had the keyboard, or a narrow window showed only it), it stays in front with
+  your draft instead of History. It is never attached to another
+  conversation, also when you resume the same one, which gets a new shell if
+  you open one. Once it ends it disappears. Quit includes hidden and lone shells.
+  Workspace tries to stop the current foreground job on its own terminal before
+  ending the shell. Detached or background jobs may outlive it. Reopening a
+  session later does not restart its shell or jobs.
 - The shell runs normal login startup files. Workspace doesn't send a command
   or fall back to Home if the starting folder fails validation. Local path links
   use the original working folder, even if you subsequently change directories.
 
 ### Embedded terminal
 
+- In current source, Freehand, Project Terminal, History and pinned History
+  use **FiraCode Nerd Font** at 14 pt. If it isn't installed, Workspace uses
+  Menlo, then the system monospace font at the same size. To use the preferred
+  font, install it with Font Book and reopen Workspace. The app doesn't install
+  fonts or read Kitty settings.
+- In narrow windows, the header may show only the conversation title beside the
+  folder icon. Hover over the title for the full project and conversation names.
+  Saved History is read-only. Its top-right buttons find text and pin the page.
+  **Resume Here** is available when the session isn't running.
 - The embedded terminal uses [Adwaita Dark](https://github.com/ewal/kitty-adwaita/blob/main/adwaita_dark.conf)
   by Emil Löfquist ([MIT](kitty-adwaita-LICENSE.txt)). Kitty isn't required. SwiftTerm adjusts
   low-contrast text for readability; Freehand can still supply its own colors.
@@ -347,29 +402,32 @@ in current source, not v0.1.0.
   keypad Enter. The Shift shortcut is in the current source, not v0.1.0.
 - SwiftTerm handles other keys, mouse, selection, copy, text paste and resizing.
   See [Paste an image](#paste-an-image) for the image shortcut.
-  The header shows the project, title, full session ID, folder,
-  `FREEHAND_HOME` and the tab's status (**LIVE**, **RUNNING**, **STOPPING…** or **ENDED**).
+  The header shows the project, title, session ID, folder and `FREEHAND_HOME`.
+  Paths are omitted for hidden projects. **History | Live** shows the saved
+  conversation while Freehand keeps running.
 - **⌘-click** a detected [link or file location](#links-and-file-locations) in the
   terminal. **⌥-click** copies its destination without opening it. With Freehand's
   mouse capture enabled, drag to select and release to copy just the selected
-  text, even when the selection ends on a link. Hover over the link icon in the
-  terminal header for a reminder.
-- Several sessions can run at once, one terminal per session ID (plus new sessions). While any terminal exists,
-  a tab strip at the bottom of the detail pane lists **History** and one tab per session with its
-  project, title and status (see [Sidebar status](#sidebar-status)). Matching project names and
-  titles show a short session ID. Hover for the full ID and folder. Choosing a tab, or a
-  sidebar session that has one, shows that terminal and gives it keyboard focus. Choosing
-  another session or **History** shows a history. Terminals in other tabs keep running,
-  keep their output and anything typed, and are never restarted by switching. A tab stays
-  reachable even if Search or **Refresh** hides its session from the sidebar.
-- Press **Ctrl+D** in Freehand to exit it cleanly. **Stop…** asks first, for that tab
-  only, then sends SIGTERM, which can interrupt a turn; SIGKILL follows if that child is
-  still running after 5 seconds. A child exiting in another tab changes only its own tab.
+  text, even when the selection ends on a link. Hover over the session ID line
+  in the live terminal header for a shortcut reminder.
+- Several sessions can run at once, one terminal per session ID (plus new sessions).
+  Choosing a running conversation in the sidebar or [Activity](#activity) shows its
+  terminal and gives it keyboard focus. Choosing another session, or **History** in the
+  header, shows a history. Other terminals keep running, keep their output and anything
+  typed, and are never restarted by switching. A running conversation stays reachable
+  in Activity even if Search or **Refresh** hides its session from the sidebar.
+  (v0.2.0 used a tab strip at the bottom of the detail pane instead.)
+- Press **Ctrl+D** in Freehand to exit it cleanly. **Stop…** asks first, for that
+  conversation only, then sends SIGTERM, which can interrupt a turn; SIGKILL follows if
+  that child is still running after 5 seconds. A child exiting in the background changes
+  nothing you are looking at.
 - While a resume or new session is being checked or opened in Terminal (a small spinner
-  shows next to Resume Here), the sidebar, tabs, **Refresh** and the launch actions are
+  shows next to Resume Here), the sidebar, Activity, **Refresh** and the launch actions are
   disabled; only one is prepared at a time, so repeated clicks start nothing more. Switching
   is also held while **Stop…** is being confirmed and while a quit is waiting.
-- Stopping a process or quitting with active terminals asks for confirmation. Errors and notices appear inline at the top of the detail pane and never take
+- Stopping a process or quitting with active terminals asks for confirmation. The
+  dialogs name a resumed session by its ID and a new one by project and title (with
+  the same distinction as Activity), never by folder. Errors and notices appear inline at the top of the detail pane and never take
   keyboard focus from the terminal.
 - The window cannot be closed while Freehand or a project shell runs here. ⌘Q asks once, only
   if something would be stopped, listing every running session (and new session), whether to
@@ -378,10 +436,18 @@ in current source, not v0.1.0.
   if you then choose Keep Running. While a Terminal window is being opened, the window cannot
   be closed and quitting waits. If opening Terminal fails, the app does not quit; it shows the
   error.
-- When Freehand exits or fails to start, its tab shows why (for example exit code 125
-  when the folder could not be entered) and keeps the output. **Back to History** closes it
-  and reloads the session list and the conversation; the tab's ✕ button only closes it.
-  Only then can that session be resumed here again.
+- When Freehand exits (current source, not v0.2.0), its terminal and output are
+  released at once and the session list reloads. If it was on screen, the detail
+  pane shows that conversation's latest History with **Resume Here** ready; nothing
+  starts until you click it. If the list did not show that conversation at that moment
+  (for example while Freehand rewrote its metadata), Workspace waits for the reload
+  after the exit before letting you choose. A new session returns only to a conversation identified
+  for certain (see [New session](#new-session)). If it exited unexpectedly or failed
+  to start, a red bar says why (for example exit code 125 when the folder could not
+  be entered) until you dismiss it or resume; **Resume Here** works meanwhile. Ctrl+D,
+  **Stop…** and Quit show no error. Saved History holds the conversation, not the
+  terminal's full scrollback. v0.2.0 instead kept an ENDED tab until **Back to History**
+  or ✕ closed it.
 
 Resume is refused if a Freehand turn is running in the session. This check is best
 effort. It cannot see a Freehand window that is open but idle on the same session,

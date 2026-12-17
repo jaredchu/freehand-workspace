@@ -42,7 +42,7 @@ struct PromptOutline: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack {
-                Text("Prompt outline").font(.headline)
+                Text("Prompt outline").font(WorkspaceType.title)
                 Spacer()
                 Button { presented = false } label: { Label("Close outline", systemImage: "xmark.circle.fill") }
                     .buttonStyle(.plain).labelStyle(.iconOnly).help("Close outline (Esc)")
@@ -113,7 +113,7 @@ private struct PromptRow: View {
     var body: some View {
         Button(action: choose) {
             HStack {
-                Text("#\(turn)").monospacedDigit().foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
+                Text("#\(turn)").font(WorkspaceType.count).foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
                 Text(verbatim: preview ?? "…").lineLimit(1)
                 Spacer(minLength: 0)
             }

@@ -3,7 +3,7 @@
 Find an earlier answer in your [Freehand CLI](https://github.com/microsoft/FreeHand)
 history and resume the right session on macOS. Freehand Workspace groups
 conversations by project folder, lets you page through long chats, and runs
-multiple Freehand terminals in tabs.
+several Freehand terminals at once.
 
 ![Freehand Workspace on macOS showing Harbor’s photo grid conversation, an unread Orchard session and a running Atlas terminal](docs/images/freehand-workspace-macos.png)
 
@@ -56,23 +56,30 @@ session IDs and folders, not message text. Select a conversation to preview it.
   Press Return to search across pages and again to move to the next match.
   Press **⌘G** for the [prompt outline](docs/guide.md#prompt-outline) to browse
   prompts or jump to a turn number. Both are in the current source, not v0.1.0.
-- In a running tab, press **⌥⌘T** to [open a shell beside Freehand](docs/guide.md#project-terminal)
-  in that tab's working folder. Press again to hide it without stopping a command.
+- In a live terminal, press **Ctrl + `~`** (Shift optional) to [open a shell beside Freehand](docs/guide.md#project-terminal)
+  in that conversation's working folder. Press again to hide it without stopping a command.
   This is in the current source, not v0.1.0.
-- Click the pin in History, then select a terminal tab to [keep that page beside
+- Click the pin in History, then choose a running conversation to [keep that page beside
   the terminal](docs/guide.md#pin-history-beside-a-terminal). This is in the current source, not v0.1.0.
 - Right-click a saved session and choose **Rename…**. Return saves the title
   in Freehand's `session.json`; Escape cancels. Available in the current source,
   not the v0.1.0 preview.
 - **Resume Here** starts the Freehand CLI in an embedded terminal. Use the arrow
   menu for Terminal.app. Check the displayed folder and session ID first: an
-  idle session in another window may not be detected.
+  idle session in another window may not be detected. In the current source (not
+  v0.2.0), exiting Freehand returns to that conversation's History, where
+  **Resume Here** is one click away.
+- The current source (not v0.2.0) replaces the terminal tabs with an
+  [**Activity** menu](docs/guide.md#activity) at the top of the window. It lists
+  unread, running and idle conversations and project shells, and hides itself
+  when nothing runs. Switch a running conversation between **History** and **Live**
+  in its header.
 - In the current source, **⌘-click** [web links and file locations](docs/guide.md#links-and-file-locations)
   to open a browser or reveal an item in Finder. Plain clicks never open links.
 - Press **⌘V** at the embedded Freehand prompt to [paste text or a screenshot](docs/guide.md#paste-an-image)
   in the current source. **⌃V** explicitly pastes an image in Freehand 0.1.5,
   including with older Workspace builds.
-- After quitting with resumed tabs open, choose a session from **Reopen previous**
+- After quitting with resumed conversations running, choose a session from **Reopen previous**
   at the bottom of the sidebar. Nothing starts automatically. See [what is saved](docs/guide.md#reopen-previous-sessions)
   in the current source (not v0.1.0).
 - **New Session** starts Freehand in the project folder. The new row appears
@@ -80,7 +87,7 @@ session IDs and folders, not message text. Select a conversation to preview it.
   See [how Workspace matches sessions](docs/guide.md#new-session).
 - **RUNNING** means a turn is in progress. **UNREAD** means a turn ended while
   you were away, not that it succeeded. The current source also shows an unread
-  count in the Dock. Press **⇧⌘U** to jump to the oldest unread tab.
+  count in the Dock. Press **⇧⌘U** to jump to the oldest unread conversation.
   See [status](docs/guide.md#sidebar-status) and [alerts](docs/guide.md#unread-alerts).
 
 Browsing doesn't change session files. Starting or resuming a session requires
