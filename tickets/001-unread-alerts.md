@@ -1,6 +1,6 @@
 # FW-001 · Unread alerts
 
-**Status:** Completed in source (unreleased) · [Backlog](README.md) · v0.2.0 target
+**Status:** Released in [v0.2.0](README.md#released-in-v020) (source only)
 
 When I switch to my editor, I want to notice finished turns without repeatedly
 opening Workspace. Use the existing [UNREAD status](../docs/guide.md#sidebar-status),

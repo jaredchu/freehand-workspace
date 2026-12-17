@@ -1,6 +1,6 @@
 # FW-003 · Prompt outline
 
-**Status:** Completed in source (unreleased) · [Backlog](README.md) · v0.3.0 target
+**Status:** Released in [v0.2.0](README.md#released-in-v020) (source only) · Original target: v0.3.0
 
 When I remember the topic or turn number but not an exact phrase, let me browse
 my prompts instead of paging through every answer.

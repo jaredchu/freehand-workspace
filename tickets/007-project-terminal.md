@@ -1,6 +1,6 @@
 # FW-007 · Project Terminal
 
-**Status:** Implemented in source (unreleased) · [Backlog](README.md) · No release target
+**Status:** Released in [v0.2.0](README.md#released-in-v020) (source only)
 
 Run a command in the working session's folder without leaving Freehand. Open a
 regular interactive shell on the right, not a second Freehand conversation or
@@ -96,6 +96,6 @@ shell command. Keep the process alive independently of SwiftUI view lifetime.
   fixture supplied a private pasteboard directly to each view, using SwiftTerm’s
   bracketed text paste API rather than the general system clipboard. No command
   submission was needed. A mounted PTY regression also checks both destinations.
-- **Before release:** manually repeat in the intended build with known harmless
-  clipboard text. Verify both panes after a tab change and an unread jump. The
-  private fixture does not claim to validate the general clipboard or Kitty path.
+- The owner confirmed the manual two-pane clipboard check on Build 7 before
+  publication. This is separate from the private fixture, which did not test
+  the general clipboard or Kitty path.

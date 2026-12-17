@@ -15,13 +15,15 @@ is the first public source-only prerelease, tagged at `bcddc7d`. Start with the
 `b336a31` checkpoint included the icon, selection arrow, links, turn status
 and live sync; the tag also includes the sync repairs and approved MIT license.
 
-**Next:** prepare v0.2.0 as a source-only prerelease. All six R2 follow-up
-source assessments passed on the repaired code (173 Swift tests). Local Build 7
-is installed with the same code and new terminal artwork. Confirm the manual
-system-clipboard check in both panes, then verify the archive against the
-approved tag, including the icon and [notices](first-release.md#source-distribution-inventory).
-The original staged checkpoint precedes Project Terminal and is not the
-complete candidate. Do not publish that snapshot.
+[v0.2.0 — Workspace Productivity & Project Terminal](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.2.0)
+was published December 17, 2026 as a source-only prerelease at `31bf62f`.
+All six R2 follow-up source assessments passed. Local Build 7 includes the
+repaired code and new terminal artwork; it is not a public binary. The owner
+confirmed manual clipboard testing and approved source and artwork distribution.
+Both public attachments matched the verified files. See the [release checks](first-release.md#v020-source-prerelease).
+
+**Next:** monitor reports of rapid relaunch and project shell shutdown. Treat
+binary distribution as a separate [decision](#next-decision).
 
 - Run `swift test` using the [build instructions](../README.md#run). After the
   search repair, 124 tests passed (86 Workspace, 38 Core), along with 18
