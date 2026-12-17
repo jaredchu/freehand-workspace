@@ -644,3 +644,319 @@ final class EmbeddedTerminalTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: box.output), "freehand must not run elsewhere")
     }
 }
+
+extension EmbeddedTerminalTests {
+    @MainActor func testRenameResumedTabKeepsProcessAndSendsNoInput() async throws {
+        let box = try Sandbox(script: echoingCLI)
+        defer { box.remove() }
+        _ = NSApplication.shared
+        let controller = ResumeController()
+        controller.environment = { ["PATH": "/usr/bin:/bin", "OUT_DIR": box.root.path] }
+        let session = try box.session()
+        controller.start(.init(session: session, home: box.home, destination: .embedded), box.plan(box.id))
+        await waitFor("ready") { !box.contents(box.id, "started").isEmpty }
+        let view = try XCTUnwrap(controller.terminal)
+        let pid = view.process.shellPid
+        let saved = try SessionRename.save("New name", for: session, home: box.home)
+        controller.didRename(saved)
+        XCTAssertEqual(controller.selected?.title, "New name")
+        XCTAssertEqual(controller.selectedID, box.id)
+        controller.refreshResumedTitles([saved.withTitle("From CLI")])
+        XCTAssertEqual(controller.selected?.title, "From CLI")
+        XCTAssertTrue(controller.terminal === view)
+        XCTAssertEqual(view.process.shellPid, pid)
+        view.send(txt: "quit\r")
+        await waitFor("exit") { !controller.hasChild }
+        XCTAssertEqual(box.contents(box.id, "input"), "quit\n")
+    }
+}
+
+extension EmbeddedTerminalTests {
+    /// Freehand's full-screen log copies on the SGR release. Local SwiftTerm selection
+    /// tests alone miss a swallowed release because the CLI owns the drag in this mode.
+    @MainActor func testMouseReportingDeliversDragReleasesOverLinks() async throws {
+        let box = try Sandbox(script: #"""
+        stty -echo -icanon min 1 time 0
+        printf '\033[?1002h\033[?1006hprefix https://example.org/path\r\nprefix Sources/App.swift:12\r\nprefix \033]8;;https://example.org/\033\\linked text\033]8;;\033\\\r\n'
+        exec /bin/cat > "$OUT_DIR/$2.input"
+        """#)
+        defer { box.remove() }
+        _ = NSApplication.shared
+        let window = makeWindow()
+        defer { window.close() }
+        let controller = ResumeController()
+        controller.environment = { ["PATH": "/usr/bin:/bin", "OUT_DIR": box.root.path] }
+        controller.start(.init(session: try box.session(), home: box.home, destination: .embedded), box.plan(box.id))
+        let view = try XCTUnwrap(controller.terminal)
+        window.contentView = view
+        view.copyLink = { _ in XCTFail("Never copy the destination instead of the dragged text") }
+        await waitFor("three link rows") { view.visibleRowsText(0..<3).last?.contains("linked text") == true }
+        let cell = view.caretFrame.size
+        func mouse(_ type: NSEvent.EventType, column: Int, row: Int, flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            let point = NSPoint(x: (CGFloat(column) + 0.5) * cell.width, y: view.bounds.maxY - (CGFloat(row) + 0.5) * cell.height)
+            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: flags,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 0.5))
+        }
+        for row in 0..<3 {
+            view.mouseDown(with: try mouse(.leftMouseDown, column: 0, row: row))
+            view.mouseDragged(with: try mouse(.leftMouseDragged, column: 12, row: row))
+            view.mouseUp(with: try mouse(.leftMouseUp, column: 12, row: row, flags: row == 1 ? .command : []))
+        }
+        await waitFor("mouse reports", timeout: 2) { box.contents(box.id, "input").contains(";3m") }
+        controller.requestStop(box.id)
+        controller.confirmStop(box.id)
+        await waitFor("terminal exit") { !controller.hasChild }
+        let reports = box.contents(box.id, "input")
+        for row in 1...3 {
+            let release = "\u{1b}[<0;13;\(row)m"
+            XCTAssertEqual(reports.components(separatedBy: release).count, 2, "Expected one release: \(reports.debugDescription)")
+        }
+    }
+}
+
+// MARK: Project Terminal
+
+extension EmbeddedTerminalTests {
+    /// Two separate PTYs: the disposable Freehand stand-in and a real interactive
+    /// shell with an empty HOME and no user startup files, in a folder with spaces.
+    @MainActor private func shellFixture(_ box: Sandbox) async throws -> (ResumeController, SessionStore, EmbeddedTerminal) {
+        _ = NSApplication.shared
+        let store = SessionStore(environment: ["FREEHAND_HOME": box.home.path], storage: MemoryPinStorage())
+        store.refresh()
+        await waitFor("catalog") { store.phase == .ready }
+        let controller = ResumeController()
+        controller.environment = { ["PATH": "/usr/bin:/bin", "HOME": box.root.path, "ZDOTDIR": box.root.path,
+                                    "HISTFILE": "/dev/null", "OUT_DIR": box.root.path] }
+        controller.loginShell = { "/bin/zsh" }
+        controller.replyToQuit = { _ in XCTFail("unexpected quit") }
+        controller.start(.init(session: try box.session(), home: box.home, destination: .embedded), box.plan(box.id))
+        await waitFor("started") { !box.contents(box.id, "started").isEmpty }
+        return (controller, store, try XCTUnwrap(controller.selected))
+    }
+
+    @MainActor private func launchShell(_ owner: EmbeddedTerminal, _ controller: ResumeController,
+                                        _ store: SessionStore) async throws -> WorkspaceTerminalView {
+        controller.openShell(owner, store: store)
+        controller.openShell(owner, store: store)
+        await waitFor("checked") { controller.shellCheck == nil }
+        let shell = try XCTUnwrap(controller.shell(for: owner), controller.error ?? "no shell")
+        XCTAssertTrue(shell.view.process.running)
+        return shell.view
+    }
+
+    @MainActor func testShellRunsBesideFreehandAndSurvivesHideAndSameFolderTabSwitch() async throws {
+        let box = try Sandbox(script: echoingCLI)
+        defer { box.remove() }
+        let (controller, store, first) = try await shellFixture(box)
+        let one = try await launchShell(first, controller, store)
+        XCTAssertFalse(one is FreehandTerminalView)
+        XCTAssertNotEqual(one.process.shellPid, first.view.process.shellPid)
+        XCTAssertEqual(controller.terminals.count, 1)
+        XCTAssertEqual(controller.shells.count, 1)
+        XCTAssertTrue(controller.syncedSessions.isEmpty)
+        XCTAssertNil(controller.reservation(matching: .capture(box.project)))
+        first.view.send(txt: "draft")
+        one.send(txt: "pwd -P > \"$OUT_DIR/\(box.id).pwd\"; cd ..\recho one")
+        await waitFor("cwd") { !box.contents(box.id, "pwd").isEmpty }
+        let physical = try XCTUnwrap(FolderPath.resolved(box.project))
+        XCTAssertEqual(box.contents(box.id, "pwd"), physical + "\n")
+        controller.showShell(first, visible: false)
+        let next = Sandbox.ids[1]
+        controller.start(.init(session: try box.session(next), home: box.home, destination: .embedded), box.plan(next))
+        let second = try XCTUnwrap(controller.selected)
+        XCTAssertNil(controller.shell(for: second))
+        let two = try await launchShell(second, controller, store)
+        XCTAssertNotEqual(one.process.shellPid, two.process.shellPid)
+        XCTAssertEqual(controller.shells.count, 2)
+        XCTAssertTrue(controller.select(first.id))
+        controller.openShell(first, store: store)
+        XCTAssertTrue(controller.shell(for: first)?.view === one)
+        XCTAssertEqual(controller.shellInput, first.shellKey)
+        XCTAssertTrue(controller.select(next))
+        XCTAssertTrue(controller.select(first.id))
+        XCTAssertNil(controller.shellInput, "return to a conversation does not target its shell")
+        XCTAssertTrue(controller.shell(for: first)?.visible == true)
+        first.view.send(txt: " intact\r")
+        one.send(txt: " > \"$OUT_DIR/\(box.id).shell\"; pwd -P > \"$OUT_DIR/\(box.id).after\"\r")
+        await waitFor("both drafts") { !box.contents(box.id, "input").isEmpty && !box.contents(box.id, "after").isEmpty }
+        XCTAssertEqual(box.contents(box.id, "input"), "draft intact\n")
+        XCTAssertEqual(box.contents(box.id, "shell"), "one\n")
+        XCTAssertEqual(box.contents(box.id, "after"), (physical as NSString).deletingLastPathComponent + "\n")
+        XCTAssertNil(controller.oldestUnread)
+        one.send(txt: "exit\r")
+        two.send(txt: "exit\r")
+        await waitFor("shell exits") { controller.shells.values.allSatisfy { !$0.live } }
+        XCTAssertTrue(controller.hasChild)
+        controller.openShell(first, store: store, restart: true)
+        await waitFor("restart") { controller.shellCheck == nil }
+        let restarted = try XCTUnwrap(controller.shell(for: first)?.view)
+        XCTAssertFalse(restarted === one)
+        restarted.send(txt: "exit\r")
+        first.view.send(txt: "quit\r")
+        second.view.send(txt: "quit\r")
+        await waitFor("all exited") { !controller.hasChild }
+    }
+
+    @MainActor func testQuitWaitsForHiddenShellAfterFreehandEnds() async throws {
+        let box = try Sandbox(script: echoingCLI)
+        defer { box.remove() }
+        let (controller, store, entry) = try await shellFixture(box)
+        let shell = try await launchShell(entry, controller, store)
+        shell.send(txt: "echo ready > \"$OUT_DIR/\(entry.id).ready\"\r")
+        await waitFor("ready") { !box.contents(entry.id, "ready").isEmpty }
+        controller.showShell(entry, visible: false)
+        controller.stop(entry.id)
+        await waitFor("Freehand exit") { controller.selected?.ended != nil }
+        XCTAssertTrue(controller.hasChild)
+        controller.close(entry.id)
+        XCTAssertEqual(controller.shellStop?.id, entry.shellKey)
+        controller.cancelShellStop()
+        XCTAssertEqual(controller.prepareToQuit { $0.isEmpty }, .terminateCancel)
+        XCTAssertTrue(shell.process.running)
+        var replies: [Bool] = []
+        controller.replyToQuit = { replies.append($0) }
+        XCTAssertEqual(controller.prepareToQuit { $0.map(\.id) == [entry.id] }, .terminateLater)
+        await waitFor("shell reaped") { replies == [true] }
+        XCTAssertFalse(shell.process.running)
+        XCTAssertFalse(controller.hasChild)
+    }
+
+    @MainActor func testEndTerminalAndCloseEndedTabAreSeparateFromFreehandStop() async throws {
+        let box = try Sandbox(script: echoingCLI)
+        defer { box.remove() }
+        let (controller, store, entry) = try await shellFixture(box)
+        _ = try await launchShell(entry, controller, store)
+        controller.requestShellStop(entry)
+        controller.confirmShellStop(entry.shellKey)
+        await waitFor("first shell exit") { controller.shell(for: entry)?.live == false }
+        XCTAssertTrue(entry.view.process.running)
+        controller.dismissShell(entry)
+        XCTAssertTrue(controller.shells.isEmpty)
+        let shell = try await launchShell(entry, controller, store)
+        entry.view.send(txt: "quit\r")
+        await waitFor("Freehand ended") { controller.selected?.ended != nil }
+        controller.close(entry.id)
+        XCTAssertEqual(controller.shellStop?.closingTab, true)
+        controller.confirmShellStop(entry.shellKey)
+        await waitFor("closed after reap") { controller.terminals.isEmpty }
+        XCTAssertFalse(shell.process.running)
+        XCTAssertTrue(controller.shells.isEmpty)
+    }
+
+    @MainActor func testShellRefusesHiddenAndReplacedFolderAndCanceledLaunch() async throws {
+        let box = try Sandbox(script: echoingCLI)
+        defer { box.remove() }
+        let (controller, store, entry) = try await shellFixture(box)
+        controller.openShell(entry, store: store)
+        XCTAssertNotNil(controller.shellCheck)
+        XCTAssertEqual(controller.prepareToQuit { _ in false }, .terminateCancel)
+        XCTAssertNil(controller.shellCheck)
+        let config = URL(fileURLWithPath: box.home.path + "/config.json")
+        try JSONSerialization.data(withJSONObject: ["web_projects": ["hidden": [box.project]]]).write(to: config)
+        store.refresh()
+        await waitFor("hidden") { store.phase == .ready }
+        controller.openShell(entry, store: store)
+        XCTAssertNil(controller.shellCheck)
+        XCTAssertTrue(controller.shells.isEmpty)
+        try FileManager.default.removeItem(at: config)
+        store.refresh()
+        await waitFor("visible") { store.phase == .ready }
+        try FileManager.default.moveItem(atPath: box.project, toPath: box.project + " moved")
+        try FileManager.default.createDirectory(atPath: box.project, withIntermediateDirectories: true)
+        controller.openShell(entry, store: store)
+        await waitFor("refused") { controller.shellCheck == nil }
+        XCTAssertNotNil(controller.error)
+        XCTAssertTrue(controller.shells.isEmpty)
+        entry.view.send(txt: "quit\r")
+        await waitFor("exit") { !controller.hasChild }
+    }
+
+    func testProjectTerminalLayoutAndShellValidation() throws {
+        XCTAssertNil(ProjectSplit.width(available: 746, requested: nil))
+        XCTAssertEqual(ProjectSplit.width(available: 1000, requested: nil), 400)
+        XCTAssertEqual(ProjectSplit.width(available: 1000, requested: 20), 320)
+        XCTAssertEqual(ProjectSplit.width(available: 1000, requested: 800), 573)
+        XCTAssertNotNil(ProjectShell.loginShell())
+        XCTAssertThrowsError(try ProjectShell.check(cwd: "/", expected: nil, shell: "/bin/zsh"))
+        XCTAssertThrowsError(try ProjectShell.check(cwd: "/", expected: FolderIdentity(path: "/"), shell: "fake"))
+    }
+}
+
+extension EmbeddedTerminalTests {
+    @MainActor func testForegroundJobStopsOnEndAndQuitWithoutSignalingAnotherTerminal() async throws {
+        for quit in [false, true] {
+            let box = try Sandbox(script: echoingCLI)
+            defer { box.remove() }
+            let (controller, store, entry) = try await shellFixture(box)
+            controller.killDelay = 0.25
+            let view = try await launchShell(entry, controller, store)
+            let pid = view.process.shellPid
+            // The disposable child has a fixed lifetime even if cleanup fails.
+            view.send(txt: "/bin/sh -c 'trap \"\" HUP TERM; echo $$ > \"$OUT_DIR/\(entry.id).job\"; exec /bin/sleep 10'\r")
+            await waitFor("foreground job") { !box.contents(entry.id, "job").isEmpty }
+            let job = try XCTUnwrap(pid_t(box.contents(entry.id, "job").trimmingCharacters(in: .whitespacesAndNewlines)))
+            XCTAssertNotEqual(getpgid(job), getpgrp())
+            XCTAssertEqual(getsid(job), pid)
+            XCTAssertNil(ShellJob.foreground(shell: entry.view.process.shellPid, descriptor: view.process.childfd))
+            XCTAssertEqual(ShellJob.foreground(shell: pid, descriptor: view.process.childfd), job)
+            controller.showShell(entry, visible: false)
+            var replies: [Bool] = []
+            controller.replyToQuit = { replies.append($0) }
+            if quit {
+                XCTAssertEqual(controller.prepareToQuit { _ in true }, .terminateLater)
+                await waitFor("quit drains") { replies == [true] }
+            } else {
+                controller.requestShellStop(entry)
+                controller.confirmShellStop(entry.shellKey)
+                await waitFor("shell ended") { !view.process.running }
+                XCTAssertTrue(entry.view.process.running)
+                entry.view.send(txt: "quit\r")
+            }
+            await waitFor("job exited", timeout: 1) { kill(job, 0) == -1 && errno == ESRCH }
+            await waitFor("reaped") { !controller.hasChild }
+        }
+    }
+}
+
+extension EmbeddedTerminalTests {
+    @MainActor func testShellMountCannotCaptureConversationPaste() async throws {
+        let box = try Sandbox(script: echoingCLI)
+        defer { box.remove() }
+        let (owner, store, tab) = try await shellFixture(box)
+        let shell = try await launchShell(tab, owner, store)
+        XCTAssertTrue(owner.select(tab.id))
+        let window = makeWindow()
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); window.close() }
+        let side = TerminalContainer(frame: .zero)
+        window.contentView?.addSubview(tab.view)
+        window.makeFirstResponder(tab.view)
+        window.contentView?.addSubview(side)
+        side.show(shell)
+        XCTAssertTrue(window.firstResponder === tab.view)
+        XCTAssertFalse(shell.bounds.isEmpty)
+        shell.pasteboardOverride = board
+        tab.view.pasteboardOverride = board
+        board.clearContents()
+        XCTAssertTrue(board.setString("only-prompt", forType: .string))
+        shell.paste(self)
+        tab.view.paste(self)
+        await waitFor("prompt echo", timeout: 2) { tab.view.visibleRowsText(0..<8).joined().contains("only-prompt") }
+        tab.view.send(txt: "\r")
+        await waitFor("paste delivered") { !box.contents(tab.id, "input").isEmpty }
+        XCTAssertEqual(box.contents(tab.id, "input"), "only-prompt\n")
+        window.makeFirstResponder(shell)
+        board.clearContents()
+        XCTAssertTrue(board.setString("echo only-shell", forType: .string))
+        tab.view.paste(self)
+        shell.paste(self)
+        await waitFor("shell echo", timeout: 2) { shell.visibleRowsText(0..<8).joined().contains("only-shell") }
+        shell.send(txt: " > \"$OUT_DIR/\(tab.id).shell\"\r")
+        await waitFor("shell paste", timeout: 2) { !box.contents(tab.id, "shell").isEmpty }
+        XCTAssertEqual(box.contents(tab.id, "shell"), "only-shell\n")
+        tab.view.send(txt: "quit\r")
+        shell.send(txt: "exit\r")
+        await waitFor("both exit") { !owner.hasChild }
+    }
+}

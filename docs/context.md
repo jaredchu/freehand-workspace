@@ -15,11 +15,13 @@ is the first public source-only prerelease, tagged at `bcddc7d`. Start with the
 `b336a31` checkpoint included the icon, selection arrow, links, turn status
 and live sync; the tag also includes the sync repairs and approved MIT license.
 
-**Next:** check the `NSTableView` reentrancy warning on an interactive rapid
-relaunch. It appeared in isolated tests both before and after the sync repairs.
-Use a disposable project and synthetic sessions. Start a new session, exit it,
-then immediately start another in the same folder. Check whether the warning
-recurs and whether the sidebar shows the correct session only once.
+**Next:** prepare v0.2.0 as a source-only prerelease. All six R2 follow-up
+source assessments passed on the repaired code (173 Swift tests). Local Build 7
+is installed with the same code and new terminal artwork. Confirm the manual
+system-clipboard check in both panes, then verify the archive against the
+approved tag, including the icon and [notices](first-release.md#source-distribution-inventory).
+The original staged checkpoint precedes Project Terminal and is not the
+complete candidate. Do not publish that snapshot.
 
 - Run `swift test` using the [build instructions](../README.md#run). After the
   search repair, 124 tests passed (86 Workspace, 38 Core), along with 18
@@ -36,6 +38,78 @@ recurs and whether the sidebar shows the correct session only once.
   [demo](../README.md#try-the-demo) covers paging and same-title navigation,
   not local discovery or resume.
 
+## Feature backlog
+
+[Session rename](../tickets/006-session-rename.md) is complete in source, not
+in v0.1.0. All 131 Swift tests passed (89 Workspace, 42 Core). Native checks
+covered the menu, Return and Escape, history page retention and reading the
+saved title through Freehand 0.1.5.
+
+[Unread alerts](../tickets/001-unread-alerts.md) are also complete in source.
+All 135 Swift tests passed (93 Workspace, 42 Core). Native checks covered the
+Dock count, shortcut and terminal focus under a sidebar filter. Notification
+permission and delivery were simulated; check actual banners only with consent.
+
+[Find in conversation](../tickets/002-find-in-conversation.md) is complete in
+source. All 143 Swift tests passed (98 Workspace, 45 Core). Native checks covered
+⌥⌘F, Return, on-screen highlights within and across pages, Escape and ⌘F.
+
+[Prompt outline](../tickets/003-prompt-outline.md) is complete in source. All
+147 Swift tests passed (101 Workspace, 46 Core). Native checks covered both
+jump methods, invalid input, Escape, lazy previews and Find regression checks.
+
+[Reopen previous sessions](../tickets/004-reopen-sessions.md) is complete in
+source. All 152 Swift tests passed (106 Workspace, 46 Core). A native two-launch
+check with same-title sessions verified no startup process, one chosen resume
+and dismissal without deleting history.
+
+[Pinned history](../tickets/005-pin-history.md) completes the six planned
+[feature tickets](../tickets/README.md) in source. All 156 Swift tests passed
+(110 Workspace, 46 Core). Native checks used one
+history and two synthetic terminals. Switching tabs preserved reference scroll,
+focus and drafts. Copy used a private pasteboard.
+The earlier `NSTableView` warning did not recur in a December 17 rapid-relaunch
+fixture. Two launches in one folder had two distinct tab mappings and one entry
+per session. This does not rule out an intermittent warning.
+
+[Smart Paste](guide.md#paste-an-image) is a separate source-only follow-up.
+The focused live `FreehandTerminalView` checks advertised clipboard types only
+on Paste. For PNG/TIFF without plain text or file URL it sends Control-V, not
+image bytes or Return. Other pastes go to SwiftTerm. Freehand 0.1.5 handles
+reading the clipboard and attaching the image. All 158 tests passed (112
+Workspace, 46 Core), including [private pasteboard checks](../Tests/FreehandWorkspaceTests/TerminalPasteTests.swift).
+Native ⌘V tests used the real Freehand input editor with a simulated clipboard
+read, verifying PNG, TIFF conversion, multiline and mixed text, explicit ⌃V
+and an intact unsent draft. No model call or live clipboard access.
+
+[Shift+Return](guide.md#embedded-terminal) is also complete in source. SwiftTerm
+1.99.6 does not expose `keyDown` for overriding. While attached, `TerminalContainer`
+uses an app-local key monitor to send Control-J (Freehand 0.1.5's newline) for
+Shift+Return or Shift+keypad Enter in the focused live terminal only. It leaves
+marked text and other shortcuts alone. Revisit if SwiftTerm exposes a key hook
+or natively sends a distinct Shift+Return understood by Freehand. All 160 tests
+passed (114 Workspace, 46 Core), including [key routing](../Tests/FreehandWorkspaceTests/TerminalKeyboardTests.swift).
+A native Freehand prompt fixture verified both keys, Option+Return, plain Return
+submission, other-control focus and switching to History and back.
+
+[FW-007 · Project Terminal](../tickets/007-project-terminal.md) is implemented
+in source and installed locally in Build 6. One optional shell per live Freehand view
+starts in the original checked folder. It shares the right column with pinned
+History, not the Freehand session model. Only the Freehand subclass has prompt
+shortcuts and activity polling. Both PTYs participate in the quit and window
+guards. A hidden shell stays alive; closing its ended owner asks first. The
+shell is never saved in the reopen list. All 170 tests passed (124 Workspace,
+46 Core), along with 32 native assertions on the original implementation.
+
+The release repairs separate requesting shell focus from displaying it. A
+native window confirmed conversation focus on tab return and unread jumps;
+compact shell-only completions stayed unread. The List binding now clears the
+underlying row selection for an unmatched new tab while preserving History.
+Two real re-clicks returned directly to the old row. End and Quit request
+termination of a verified foreground group before the shell, escalating only
+while the same PTY and group are still owned. Tests covered a job ignoring
+HUP/TERM. See the [paste check](../tickets/007-project-terminal.md#implementation-and-verification).
+
 ## Next decision
 
 Whether to ship a prebuilt app in a future release is still open.
@@ -50,14 +124,19 @@ remains background, not a prerequisite.
 
 ## Current state
 
-The [app icon](../Assets/AppIcon.png) is a 1024 × 1024 transparent PNG. The
+The [app icon](../Assets/AppIcon.png) is a 1024 × 1024 transparent PNG. Build 7
+uses a graphite tile, mint-to-blue prompt and violet-to-coral cursor, with
+heavier strokes for small sizes. All ten ICNS representations were decoded and
+checked for dimensions, transparent corners and visible stroke colors. The
 local macOS bundle uses `AppIcon.icns` with 1× and 2× representations at 16,
 32, 128, 256 and 512 points. The [SwiftPM build](../README.md#run) creates an
 executable, not a Finder app; rebuilding it does not update an installed bundle.
 
 Local mode browses paged histories, resumes sessions in embedded tabs or Terminal.app,
 and starts new sessions in project folders. Multiple tabs can run concurrently;
-only one is visible. Sidebar search matches metadata, not message text.
+only one Freehand tab is visible. Sidebar search (⌘F) matches metadata, not message text.
+[History Find](guide.md#find-in-conversation) (⌥⌘F) searches visible messages
+within one selected conversation.
 See [limitations](#limitations) before interpreting results.
 
 - `--demo` keeps the original mock-up in
@@ -68,6 +147,8 @@ See [limitations](#limitations) before interpreting results.
   `FreehandCore`, a library with no UI that is covered by tests with synthetic fixtures:
   - [Sessions.swift](../Sources/FreehandCore/Sessions.swift): finding sessions, grouping
     them by project and choosing titles
+  - [SessionRename.swift](../Sources/FreehandCore/SessionRename.swift): explicit
+    title edits of listed sessions, using Freehand's shared metadata
   - [Journal.swift](../Sources/FreehandCore/Journal.swift): journal indexing, rewinds
     and paging
   - [Resume.swift](../Sources/FreehandCore/Resume.swift): resume checks, the lock probe,
@@ -123,6 +204,14 @@ See [limitations](#limitations) before interpreting results.
   Session folders, `session.json`, `log/` and `journal.jsonl` are opened with
   `O_NOFOLLOW`, so symlinks there are refused. Malformed, mismatched or relative-cwd
   sessions are skipped and counted in the sidebar footer.
+- **Rename…** edits only the selected sidebar record's top-level `title` in
+  `session.json`. The inferred association between a tab and a session is never
+  the source of write authority. A background save checks the original ID, cwd,
+  project, interactive flag and title, preserves other bytes, and rechecks the
+  directory and file snapshot before atomic replacement. A failed save holds
+  the quit guard until dismissed. A successful save refreshes the catalog and
+  matching tabs, retaining the history page on title-only edits. A pre-save scan
+  cannot restore the old title or widen an ended tab's candidate set.
 - Malformed journal lines and a final line cut off by a write in progress are skipped and
   counted. A preview is refused instead of shown when its turns could be wrong:
   - any complete line larger than 16 MB, because it is never parsed and could be a prompt
@@ -178,9 +267,16 @@ See [limitations](#limitations) before interpreting results.
   children; Stop and Quit stops each, and quitting is answered once, after SwiftTerm has
   reaped the last one. With no running child, ⌘Q does not ask. While a quit is pending,
   nothing is requested, confirmed or spawned. Nothing launches from selection, Refresh,
-  focus, view updates or state restoration; only the explicit Resume Here, Resume in Terminal
-  and New Session actions start the flow, and no observer re-triggers an old request.
-- Stop… and Quit-with-running-children are the only confirmations. Resume, new-session and
+  focus, view updates or state restoration; only explicit Resume Here (including a
+  Reopen previous choice), Resume in Terminal and New Session actions start the flow.
+- [PreviousSessions](../Sources/FreehandWorkspace/PreviousSessions.swift) records
+  running resumed tabs just after quit confirmation and before teardown. The
+  `FreehandWorkspace.PreviousSessions` defaults suite holds IDs, cwd and folder
+  device/inode per home. No titles or inferred identities are stored. The menu
+  resolves current visible entries only after a successful catalog and config read.
+  Reopening rechecks the catalog at click and commit and requires the original
+  folder identity at both launch checks. The offer is not a stored launch plan.
+- Stopping a child or quitting with live children requires confirmation. Resume, new-session and
   project-list errors, the reason a Quit was refused and short notices are inline bars at the
   top of the detail column (visible with the sidebar collapsed). They never take keyboard
   focus; errors and the quit refusal stay until dismissed or resolved; long text scrolls in a
@@ -377,6 +473,14 @@ See [limitations](#limitations) before interpreting results.
   project headers and footer menu: STOPPING… and ENDED from the controller's own process
   events; otherwise RUNNING while a turn is seen, UNREAD when one finished unseen, else LIVE
   (process open, no turn seen).
+- [Unread alerts](../Sources/FreehandWorkspace/UnreadAlerts.swift) use the same
+  tab status for the Dock count, oldest-first queue and notifications. The
+  controller reconciles the queue on terminal changes; a tab entering UNREAD
+  can generate one alert. The Workspace menu routes ⇧⌘U through the window's
+  normal tab selection path. Notification permission is requested only on opt-in
+  in the bundled app; the preference is app-wide. macOS receives only a fixed
+  heading and bounded project and tab titles, never terminal output. The bare
+  SwiftPM executable does not access `UNUserNotificationCenter.current()`.
 - Turns: Freehand 0.1.5's `Agent.submit` runs each turn inside
   `open(<session>/.state/session.lock)` with `flock(LOCK_EX|LOCK_NB)` and closes the file
   before printing its final summary. Freehand prints no bell and reports no new session ID,
@@ -395,7 +499,7 @@ See [limitations](#limitations) before interpreting results.
   or guess a session.
 - `TurnActivity` (pure): `held` → running; the first `released` → settling (still shown as
   RUNNING); a second `released` → finished; `unknown` changes nothing. A finish is unread
-  unless the tab was attended (selected while the app is active) when either released sample
+  unless the Freehand view was attended (visible in the active key window) when either released sample
   was taken, at apply time, or acknowledged in between. Showing the tab (selection, or the app
   becoming active with it selected) clears unread. Stop and exit reset the state, so neither
   is ever a completion, and the second sample means a child closing its files while it exits
@@ -416,31 +520,38 @@ See [limitations](#limitations) before interpreting results.
 
 ### Links
 
-- [ResultLinks.swift](../Sources/FreehandWorkspace/ResultLinks.swift) checks ordinary clicks: a link
-  may be opened only if it is `http`/`https` written as `scheme://`, has a non-empty host, no
-  `@` in the authority (so no user name or password), no whitespace, control or format
-  characters, no backslash, and at most 2,048 UTF-8 bytes in the source text, before
-  percent encoding. Copies refuse control characters (a
-  pasted newline could run a command).
-- Live terminal: SwiftTerm 1.99.6's own link detection and reporting (implicit URLs and
-  OSC 8) with `linkHighlightMode = .hover`. `FreehandTerminalView` records the click's
-  modifiers only for the duration of `mouseUp`, during which SwiftTerm calls
-  `requestOpenLink` synchronously; outside a click a request does nothing. ⌥ copies the full
-  destination without opening; a plain click passes only policy-approved web links to
-  `super.requestOpenLink` (SwiftTerm's own checks and opening); ⌘ passes any link to it;
-  shift and control clicks do nothing. The hand cursor shows for web links, and for others
-  only while ⌘ is held. Selection and ⌘C stay SwiftTerm's.
-- History: assistant text is shown as `Text(AttributedString)` built from the exact text;
-  only link runs get a `.link` URL and an underline, nothing is parsed as Markdown, and the
-  text stays selectable. Detection scans for `http://`/`https://` not preceded by an ASCII
-  letter or digit, runs to whitespace, an angle bracket, a double quote or a backtick, drops trailing punctuation and unmatched
-  closing brackets (so Markdown `[t](url)` and `(url).` work and `…/X_(y)` keeps its
-  parentheses), and skips URLs cut off by the preview or failing the policy. At most 200 links per
-  message. When a URL runs into `](`, the scanner treats it as a Markdown label
-  and resumes looking for the destination. The `openURL` action accepts only web
-  destinations detected in that message. It does not reapply the source length
-  limit to the longer percent-encoded URL. A per-message **Link(s)** menu opens or copies each distinct link
-  (numbered, up to 50).
+- [ResultLinks.swift](../Sources/FreehandWorkspace/ResultLinks.swift) now requires
+  Command-click in the live terminal, History and pinned History. This replaces
+  plain web clicks and the History menu's open action. Only checked HTTP(S)
+  URLs can open in a browser: nonempty host, no credentials, whitespace, control
+  or format characters or backslashes. The source limit is 2,048 UTF-8 bytes
+  before percent encoding. Copies also refuse control characters.
+- SwiftTerm 1.99.6 with `.hover` consumed releases over links when the child
+  owned the drag. Freehand 0.1.5 copies selected text on mouse-up, so merely
+  ignoring a link in `requestOpenLink` lost the copy. `FreehandTerminalView`
+  now uses `.hoverWithModifier` and tracks drags. Only a deliberate Command
+  or Option click gets SwiftTerm's Command activation flag. The original
+  modifiers decide open vs copy. Freehand receives drag releases exactly once;
+  Workspace doesn't duplicate auto-copy. Recheck the modifier workaround when
+  SwiftTerm distinguishes mouse-reported drags and supports Option activation.
+- [FileLocations](../Sources/FreehandWorkspace/FileLocations.swift) maps absolute,
+  home-relative, session-relative and local file URLs to Finder selections.
+  Parsing uses the originating launch or History cwd, not the active tab's folder.
+  No filesystem checks while rendering or hovering. Only a Command-click checks
+  existence off the main thread; missing paths beep. Never execute the file.
+- Selectable assistant text keeps its source characters and highlight ranges.
+  Only links detected in that message are eligible for opening. Scanner limits:
+  200 web/file references per message, 50 distinct **Copy Link** entries. Skip
+  truncated URLs and Markdown URL labels. Keep the prior selection-editor
+  cleanup on ignored clicks as well as opens so the next click works.
+- All 163 tests passed (117 Workspace, 46 Core). Native checks intercepted
+  browser and Finder actions and used a private pasteboard: 24 passed, covering
+  plain and Command-click, terminal Option-copy, OSC 8, wrapped URLs, drag
+  selection, selectable History and identical relative paths in separate folders.
+- After the selection fix, all 164 Swift tests passed (118 Workspace, 46 Core).
+  A native Freehand log fixture reproduced five missed copies before the fix.
+  All six cases then copied the exact selection once, including partial and
+  reverse drags and Command held on release. The 24 click checks passed again.
 
 ## Costs
 
@@ -452,6 +563,29 @@ See [limitations](#limitations) before interpreting results.
   to 16 MB are parsed individually. Each page reads at most 30 lines by offset and reopens
   the journal path once to recheck the snapshot. Indexing runs off the main
   thread, can be cancelled, and ignores results for a selection that is no longer current.
+- [JournalSearch](../Sources/FreehandCore/JournalSearch.swift) scans the visible
+  journal entries off the main thread on Return, in batches of 30. It holds
+  cumulative match counts by message, not a second copy of the conversation.
+  [HistoryFind](../Sources/FreehandWorkspace/HistoryFind.swift) maps occurrences
+  to newest-first pages, revalidates the snapshot by rereading the destination
+  page, and highlights the original text without replacing URL attributes.
+  Query changes and manual navigation invalidate pending results. No persistent
+  index, full-text search across projects or terminal scrollback search.
+
+- [Prompt outline](../Sources/FreehandWorkspace/PromptOutline.swift) uses
+  binary search on the existing post-rewind turn numbers. Only the first
+  non-queued user entry starts a turn. A lazy stack requests previews one
+  row at a time from a background actor. Jumps verify the destination page
+  before replacing History. The lazy stack avoided the table delegate warning
+  observed on outline opening; the separate rapid-relaunch check is still open.
+
+- [Pinned history](../Sources/FreehandWorkspace/PinnedHistory.swift) retains one
+  bounded page, its file snapshot and initial reading position, not the full
+  index or a second terminal. The pane keeps its identity across terminal
+  switches and collapses below 700 points of detail width. A title change alone
+  is allowed. A missing, ambiguous or hidden catalog entry removes the pin;
+  journal checks at pin, terminal selection and Refresh run off the main thread.
+  No substitute page is loaded.
 
 ## Limitations
 
@@ -460,9 +594,10 @@ See [limitations](#limitations) before interpreting results.
 - External resume uses Terminal.app only. Your login shell interprets the typed command.
   With csh or tcsh, a `!` in a path may still trigger history expansion. Paths containing
   format characters such as emoji joiners are refused.
-- Embedded terminals use SwiftTerm's defaults: one terminal visible at a time (tabs, no
-  split view), no scrollback search, no font or theme settings, and a tab's output is lost
-  once it is closed. Tabs are not restored after relaunch. Background terminals keep a
+- Embedded terminals use SwiftTerm's defaults: one Freehand tab, optionally paired with
+  a [project shell](guide.md#project-terminal) or read-only history page, no scrollback search, no font or theme settings, and a tab's output is lost
+  once it is closed. [Reopening](guide.md#reopen-previous-sessions) is manual and
+  starts a new process, not a restored terminal. Background terminals keep a
   live PTY and memory each. Freehand's own children (tools) get SIGHUP when it exits; a
   tool that ignores it can outlive a forced stop. If the app crashes, children are not
   stopped by the app.
@@ -483,11 +618,16 @@ See [limitations](#limitations) before interpreting results.
   Use **Refresh** for external changes; it also reloads a changed open preview.
 - Change detection relies on file timestamps. On file systems with coarse timestamps
   (such as HFS+), a same-length rewrite within the same second may go unnoticed.
+- Renames: Freehand 0.1.5 `session.set_title` does not share Workspace's file
+  lock. A concurrent writer between the last snapshot check and replacement,
+  or writing afterwards, can still win or lose an edit. Avoid simultaneous
+  changes. The 256 KB metadata limit also applies after editing.
 - Sessions whose cwd contains `..` cannot be resumed from the app.
 - Links: user prompts are not linked; a Markdown link's title is not clickable (its URL is);
   a URL running directly into following non-space text (such as CJK) includes that text and
-  may be refused. Whether a plain click reaches the app at all, and how SwiftTerm detects
-  links, is SwiftTerm's behavior.
+  may be refused. Live path detection depends on SwiftTerm; use an explicit
+  relative prefix (`./`) for bare filenames. File locations reveal in Finder,
+  not at a line in an editor.
 - New sessions: the folder reservation covers this app only, and only sessions whose cwd
   is exactly that folder. A Freehand that changes folder, or another app, is not covered.
   There is a short window between the re-check and `env -C` where a folder swap is not
@@ -500,8 +640,8 @@ See [limitations](#limitations) before interpreting results.
   than the 0.5 s interval can be missed; a finish shows up to about 1 s late. Only the direct
   child is checked: a `freehand` wrapper that forks the real CLI as a grandchild shows only
   LIVE. If sampling keeps failing during a turn, RUNNING stays until a later sample or the
-  exit. "Finished" includes interrupted turns and failures. "Attended" means selected while
-  the app is active; a minimized or covered window still counts as attended. Unread marks
+  exit. "Finished" includes interrupted turns and failures. Minimized, non-key and
+  compact shell-only windows do not count as attended. Unread marks
   are not kept after a tab ends or after relaunch.
 - Folder groups, missing-folder warnings and the sidebar's reserved state are computed from
   the last Refresh (or pin); a folder renamed or linked since then shows under its old path
@@ -598,8 +738,9 @@ backslashes, format characters and over-long links, attributed text that keeps e
 character and marks only links, distinct menu labels, the click and open decisions, copying
 to a private disposable pasteboard (refused copies leave it alone), and a disposable
 `FreehandTerminalView` routing ⌥, plain and ⌘ clicks to a stubbed open action or a copy
-closure. Nothing is opened. Real mouse events over a terminal link and the SwiftUI menu are
-not exercised.
+closure. Nothing is opened. `EmbeddedTerminalTests` also sends mouse events
+through a disposable PTY with mouse reporting enabled and checks for exactly
+one release over each of a URL, source path and OSC 8 hyperlink.
 
 `TurnActivityTests` covers the pure turn state (hidden vs seen finishes, acknowledgement
 while settling, unknown and idle samples never completing, stop and exit resetting), status

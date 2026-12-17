@@ -48,6 +48,28 @@ During rapid relaunch, AppKit logged an `NSTableView` reentrancy
 warning on both the original and repaired builds. Check this separately on a
 normal interactive launch.
 
+## Source distribution inventory
+
+For the **v0.2.0 source-only candidate** (not a binary redistribution):
+
+- Include the project [MIT license](../LICENSE) and Emil Löfquist’s
+  [MIT notice](kitty-adwaita-LICENSE.txt) for the incorporated Adwaita Dark palette.
+- The [icon](../Assets/AppIcon.png) was redrawn for Build 7 with Core Graphics
+  paths and gradients, without third-party glyphs. It replaces the blue folder
+  after the R2 source review. Recheck the new asset in the final archive.
+  The [screenshot](images/freehand-workspace-macos.png) uses demo data and is
+  unchanged from v0.1.0. The [terminal concept](images/project-terminal-concept.png)
+  matches the original project mockup drawn with synthetic content.
+- [SwiftPM](../Package.resolved) fetches [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm/blob/2ac12e98beadedc67cd56e622285a38f369075b8/LICENSE)
+  (MIT) and transitive dependencies [swift-png](https://github.com/tayloraswift/swift-png),
+  [h](https://github.com/rarestype/h) and [swift-argument-parser](https://github.com/apple/swift-argument-parser)
+  (Apache 2.0). These dependencies, Freehand CLI, `.build`, generated apps and
+  signing material are not bundled in the source archive. Recheck the locked
+  revisions, LICENSE and NOTICE files before any binary distribution.
+- Before publishing, verify the final archive matches the reviewed source,
+  retains both notices and contains no private fixtures. Asset provenance is
+  evidence for the owner's rights review, not a substitute for approval.
+
 ## Before publishing
 
 The checked items below apply to the source preview. The remaining checks
@@ -56,10 +78,14 @@ are follow-up work, not a claim that a binary was distributed.
 - [x] Verify both metadata recovery cases and rerun the regression suites.
 - [x] Verify hidden project aliases during discovery, metadata failure and recovery.
 - [x] Resolve search filtering during a metadata rewrite and obtain a passing sync review.
-- [ ] Check the AppKit warning during interactive rapid relaunch.
+- [x] Recheck rapid relaunch. On December 17 a native disposable window opened
+  two successive new sessions in one folder, with one catalog entry per ID and
+  distinct tab mappings. No table warning appeared on this run. Keep monitoring.
 - [x] Adopt the [MIT License](../LICENSE) and link it from the [README](../README.md#license-and-credits).
-- [ ] Verify distribution rights for the source, icon and screenshot, and include
-  the required third-party notices in the release.
+- [x] Owner approved preparation of v0.2.0 as a source-only prerelease.
+- [ ] Confirm the manual two-pane clipboard check on Build 7 and distribution
+  rights for the [source and artwork](#source-distribution-inventory). Check
+  both notices and all source files against the tag before publication.
 - [x] Confirm v0.1.0 as a source-only prerelease. Obtain approval for the push,
   tag, release notes and source attachments.
 - [x] Verify the README and screenshot, demo startup, issue tracker and public

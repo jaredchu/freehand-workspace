@@ -300,3 +300,69 @@ final class JournalTests: XCTestCase {
         })) { XCTAssertTrue($0 is CancellationError) }
     }
 }
+
+extension JournalTests {
+    func testFindAcrossThousandTurnsExcludesRewoundDuplicateAndHiddenText() throws {
+        var lines = [user("discard"), assistant("Unique phrase"), rewind(0),
+                     user("Unique phrase", contextOnly: true), assistant("Unique phrase", contextOnly: true),
+                     line(["kind": "tool", "text": "Unique phrase"]), line(["kind": "reasoning", "text": "Unique phrase"])]
+        for turn in 1...1000 {
+            lines.append(user("<context>Unique phrase</context>Question \(turn)"))
+            lines.append(assistant(turn == 420 ? "A UNIQUE phrase!" : "Answer \(turn)"))
+        }
+        let dir = try fixture.session(id, journal: lines)
+        let index = try JournalReader.index(sessionDirectory: dir)
+        let search = try JournalSearch.find("unique phrase", in: index, sessionDirectory: dir)
+        XCTAssertEqual(search.count, 1)
+        XCTAssertNil(search.hit(at: -1))
+        XCTAssertNil(search.hit(at: 1))
+        let hit = try XCTUnwrap(search.hit(at: 0))
+        XCTAssertEqual(hit.position, 839)
+        XCTAssertEqual(index.entries[hit.position].turn, 420)
+        let message = try XCTUnwrap(JournalReader.messages(index, range: 839..<840, sessionDirectory: dir).first)
+        XCTAssertEqual(try search.highlight(hit, in: message), NSRange(location: 2, length: 13))
+    }
+
+    func testFindCountsOccurrencesAndRespectsPreviewLimitsAndUnicode() throws {
+        let dir = try fixture.session(id, journal: [user("🐈 café cAFE\u{301}"), user("CAFÉ", queued: true),
+                                                    assistant(String(repeating: "x", count: 20_000) + "café")])
+        let index = try JournalReader.index(sessionDirectory: dir)
+        let search = try JournalSearch.find("café", in: index, sessionDirectory: dir)
+        let page = try JournalReader.messages(index, range: 0..<3, sessionDirectory: dir)
+        XCTAssertEqual(search.count, 3)
+        XCTAssertEqual((0..<3).compactMap { search.hit(at: $0)?.position }, [0, 0, 1])
+        XCTAssertEqual((0..<3).compactMap { search.hit(at: $0)?.occurrence }, [0, 1, 0])
+        let hit = try XCTUnwrap(search.hit(at: 1))
+        let range = try search.highlight(hit, in: page[0])
+        XCTAssertEqual((page[0].text as NSString).substring(with: range), "cAFE\u{301}")
+        XCTAssertEqual(try JournalSearch.find("xx", in: index, sessionDirectory: dir).count, 10_000)
+        XCTAssertEqual(try JournalSearch.find("", in: index, sessionDirectory: dir).count, 0)
+    }
+
+    func testFindCancellationAndChangedJournal() throws {
+        let dir = try fixture.session(id, journal: [user("Find me"), assistant("answer")])
+        let index = try JournalReader.index(sessionDirectory: dir)
+        var calls = 0
+        XCTAssertThrowsError(try JournalSearch.find("me", in: index, sessionDirectory: dir) {
+            calls += 1
+            return calls == 3
+        }) { XCTAssertTrue($0 is CancellationError) }
+        try fixture.writeJournal(id, user("replaced") + "\n")
+        assertFails(try JournalSearch.find("Find", in: index, sessionDirectory: dir)) { $0 == .journalChanged }
+    }
+}
+
+extension JournalTests {
+    func testPromptPositionsAfterRewindIgnoreQueuedAndContextOnlyMessages() throws {
+        let dir = try fixture.session(id, journal: [assistant("intro"), user("queued", queued: true),
+            user("initial"), user("hidden", contextOnly: true), assistant("first answer"),
+            user("follow-up", queued: true), user("discarded"), rewind(1), user("replacement"), assistant("last")])
+        let index = try JournalReader.index(sessionDirectory: dir)
+        XCTAssertEqual(index.turnCount, 2)
+        XCTAssertEqual(index.promptPosition(turn: 1), 2)
+        XCTAssertEqual(index.promptPosition(turn: 2), 5)
+        XCTAssertNil(index.promptPosition(turn: 0))
+        XCTAssertNil(index.promptPosition(turn: 3))
+        XCTAssertNil(JournalIndex.empty.promptPosition(turn: 1))
+    }
+}

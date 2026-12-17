@@ -1,4 +1,6 @@
+import Combine
 import AppKit
+import Carbon.HIToolbox
 import FreehandCore
 import SwiftTerm
 import SwiftUI
@@ -58,16 +60,11 @@ final class OutputActivity: @unchecked Sendable {
     }
 }
 
-/// SwiftTerm's PTY view with exit and output callbacks. Keyboard, mouse, selection, copy/paste and resize are SwiftTerm's.
-final class FreehandTerminalView: LocalProcessTerminalView {
+/// Both PTY types share appearance, link handling and exit reporting. Only the
+/// Freehand subclass has prompt shortcuts or is ever added to the session list.
+class WorkspaceTerminalView: LocalProcessTerminalView {
     var onExit: ((Int32?) -> Void)?
     var onLaunchFailure: ((LocalProcessError) -> Void)?
-    /// Main thread, at most once per arming of `activity`, with the generation the notification fired in.
-    var onBackgroundOutput: ((UInt64) -> Void)?
-    let activity = OutputActivity()
-    /// Main actor only. Remember visits between starting a turn sample and receiving its result.
-    fileprivate(set) var turnVisits: UInt64 = 0
-
     /// Emil Löfquist's Kitty Adwaita Dark palette (MIT, see docs/kitty-adwaita-LICENSE.txt).
     /// https://github.com/ewal/kitty-adwaita/blob/main/adwaita_dark.conf
     func applyAdwaitaDark() {
@@ -89,11 +86,14 @@ final class FreehandTerminalView: LocalProcessTerminalView {
         ].compactMap(SwiftTerm.Color.parse))
         // Lift low-contrast text (including explicit CLI colors) without changing the installed palette.
         minimumContrastRatio = 4.5
-        // Links (implicit URLs and OSC 8 hyperlinks, SwiftTerm's default reporting) are highlighted under the pointer.
-        linkHighlightMode = .hover
+        // In mouse-reporting mode SwiftTerm consumes the release over a .hover link
+        // before Freehand can finish its selection, even if we ignore requestOpenLink.
+        linkHighlightMode = .hoverWithModifier
     }
 
     // MARK: Links
+
+    var linkDirectory: String?
 
     /// Modifiers of the click SwiftTerm is handling, set only for the duration of `mouseUp`. Nil otherwise, so a link
     /// request outside a click opens nothing.
@@ -101,13 +101,49 @@ final class FreehandTerminalView: LocalProcessTerminalView {
     /// Copies a link destination. Replaceable for tests so they never touch the general pasteboard.
     var copyLink: (String) -> Void = { ResultLinks.copy($0) }
 
-    override func mouseUp(with event: NSEvent) {
-        clickModifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        defer { clickModifiers = nil }
-        super.mouseUp(with: event)  // calls `requestOpenLink` synchronously for a click on a link
+    // SwiftTerm tracks its own selection drags, but not drags reported to the child.
+    var onPaneClick: (() -> Void)?
+    var wantsFocus: (() -> Bool)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, wantsFocus?() == true, !(window.firstResponder is NSTextView) else { return }
+        window.makeFirstResponder(self)
+    }
+    private var dragged = false
+
+    override func mouseDown(with event: NSEvent) {
+        dragged = false
+        super.mouseDown(with: event)
+        if window?.firstResponder === self { onPaneClick?() }
     }
 
-    /// ⌥-click copies; a plain click passes only web links to SwiftTerm's own handling; ⌘-click passes any link.
+    override func mouseDragged(with event: NSEvent) {
+        dragged = true
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let flags = event.modifierFlags
+        let linkClick = !dragged && (flags.contains(.option) || ResultLinks.commandOnly(flags))
+        clickModifiers = linkClick ? flags : nil
+        defer { clickModifiers = nil; dragged = false }
+
+        // SwiftTerm uses Command to gate link activation, but doesn't encode it in
+        // mouse reports. Let Option-click reach our copy handler, and never let a
+        // drag ending with Command held consume the release. Forward exactly once.
+        guard linkClick != flags.contains(.command),
+              let routed = NSEvent.mouseEvent(with: .leftMouseUp, location: event.locationInWindow,
+                  modifierFlags: flags.symmetricDifference(.command), timestamp: event.timestamp,
+                  windowNumber: event.windowNumber, context: nil, eventNumber: event.eventNumber,
+                  clickCount: event.clickCount, pressure: event.pressure) else {
+            super.mouseUp(with: event)
+            return
+        }
+        super.mouseUp(with: routed)
+    }
+
+    /// ⌥-click copies. Only ⌘-click opens a checked web URL or reveals a local path.
     override func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
         guard let modifiers = clickModifiers else { return }
         handleLink(request.link, modifiers: modifiers) { super.requestOpenLink(source: source, request: request) }
@@ -116,19 +152,18 @@ final class FreehandTerminalView: LocalProcessTerminalView {
     /// Applies `ResultLinks.terminalAction`. `open` runs SwiftTerm's own action (tests pass a stub).
     @discardableResult
     func handleLink(_ link: String, modifiers: NSEvent.ModifierFlags, open: () -> Void) -> ResultLinks.TerminalAction {
-        let action = ResultLinks.terminalAction(link: link, modifiers: modifiers)
+        let action = ResultLinks.terminalAction(link: link, modifiers: modifiers, cwd: linkDirectory)
         switch action {
         case .open: open()
+        case .reveal(let url): FileLocations.reveal(url)
         case .copy(let text): copyLink(text)
         case .ignore: break
         }
         return action
     }
 
-    /// The hand cursor promises that a plain click does something: web links, or any link SwiftTerm accepts while ⌘ is held.
     override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool {
-        if ResultLinks.webURL(link) != nil { return true }
-        return NSEvent.modifierFlags.contains(.command) && super.pointerShowsHand(overLink: link, isExplicit: isExplicit)
+        ResultLinks.terminalAction(link: link, modifiers: NSEvent.modifierFlags, cwd: linkDirectory) != .ignore
     }
 
     override func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
@@ -141,10 +176,28 @@ final class FreehandTerminalView: LocalProcessTerminalView {
         onLaunchFailure?(error)
     }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        window?.makeFirstResponder(self)
+    // Tests inject a private board for both type checks and bracketed paste.
+    // Keep SwiftTerm's native clipboard handling for normal user actions.
+    var pasteboard: NSPasteboard { pasteboardOverride ?? .general }
+    var pasteboardOverride: NSPasteboard?
+
+    override func paste(_ sender: Any) {
+        guard window?.firstResponder === self, process.running else { return }
+        if let board = pasteboardOverride {
+            if let text = board.string(forType: .string) { pasteText(text) }
+        } else {
+            super.paste(sender)
+        }
     }
+
+}
+
+final class FreehandTerminalView: WorkspaceTerminalView {
+    /// Main thread, at most once per arming of `activity`, with the generation the notification fired in.
+    var onBackgroundOutput: ((UInt64) -> Void)?
+    let activity = OutputActivity()
+    /// Main actor only. Remember visits between starting a turn sample and receiving its result.
+    fileprivate(set) var turnVisits: UInt64 = 0
 
     /// Registers SwiftTerm's output notification (no data is passed). The view is captured weakly, so a late
     /// notification after the tab is closed does nothing.
@@ -162,6 +215,25 @@ final class FreehandTerminalView: LocalProcessTerminalView {
         activity.invalidate()
         onBackgroundOutput = nil
         setProcessOutputHandler(nil)
+    }
+
+    // MARK: Prompt input
+
+    /// Freehand reads PNG or TIFF from the clipboard on Control-V. Inspect only the types
+    /// on an explicit Paste. Keep text (including mixed rich content) and file URLs on
+    /// SwiftTerm's normal path, so a preview image never replaces the user's text or path.
+    static func shouldPasteImage(from board: NSPasteboard) -> Bool {
+        guard let types = board.types, !types.contains(.string), !types.contains(.fileURL) else { return false }
+        return types.contains(.png) || types.contains(.tiff)
+    }
+
+    override func paste(_ sender: Any) {
+        guard window?.firstResponder === self, process.running else { return }
+        if Self.shouldPasteImage(from: pasteboard) {
+            send(txt: "\u{16}")  // Control-V only, never Return or the image bytes
+        } else {
+            super.paste(sender)
+        }
     }
 }
 
@@ -184,6 +256,8 @@ struct EmbeddedTerminal: Identifiable {
     /// Full session ID for a resume, or a local `new-N` for a new session. Never changes.
     let id: String
     let launch: Launch
+    /// Captured by the final resume preflight. Never inferred from a new tab or resolved at quit.
+    fileprivate(set) var resumedFolder: FolderIdentity?
     let view: FreehandTerminalView
     fileprivate(set) var state: State
     /// Output arrived while this tab was not shown; cleared when it is shown. It does not mean a turn is running.
@@ -261,9 +335,12 @@ struct EmbeddedTerminal: Identifiable {
         }
     }
 
+    /// Display only. Resumed tabs retain their immutable launch target and plan.
+    fileprivate var resumedTitle: String?
+
     var title: String {
         switch launch {
-        case .resume(let target, _): return target.session.displayTitle
+        case .resume(let target, _): return resumedTitle ?? target.session.displayTitle
         case .fresh: return discovered?.displayTitle ?? "New session"
         }
     }
@@ -313,6 +390,8 @@ final class ResumeController: ObservableObject {
         let session: LocalSession
         let home: FreehandHome
         let destination: Destination
+        /// Reopening requires the folder used by the previous launch, even if its alias was retargeted.
+        var expectedFolder: FolderIdentity? = nil
     }
 
     /// A new session requested for a project folder (always embedded).
@@ -336,10 +415,10 @@ final class ResumeController: ObservableObject {
         case launchingNew(NewTarget, NewSessionPlan)
     }
 
-    static let shared = ResumeController()
+    static let shared = ResumeController(alerts: .system(), previous: .local())
     static let externalRefusal = """
-        Resume in Terminal is unavailable while Freehand runs in this window. \
-        Exit or stop every embedded Freehand first, then try again.
+        Resume in Terminal is unavailable while a process is running in this window. \
+        Exit or stop all embedded sessions and project terminals first, then try again.
         """
 
     static func reservedRefusal(_ folder: String) -> String {
@@ -356,6 +435,7 @@ final class ResumeController: ObservableObject {
         didSet {
             updateWindowGuard()
             updateActivity()
+            updateUnread()
             updateTurnPolling()
             updateSessionSync()
         }
@@ -365,6 +445,8 @@ final class ResumeController: ObservableObject {
     /// before it was shown are discarded. While the app is active it also clears the tab's unread turn.
     @Published private(set) var selectedID: String? {
         didSet {
+            // Navigation means the conversation, never an implicit command prompt.
+            if shellInput != nil { shellInput = nil }
             if let id = selectedID, let index = terminals.firstIndex(where: { $0.id == id }) {
                 if id != oldValue { terminals[index].view.activity.invalidate() }
                 if terminals[index].unseenOutput { terminals[index].unseenOutput = false }
@@ -376,8 +458,20 @@ final class ResumeController: ObservableObject {
     /// The app is active. While it is not, the selected tab counts as not shown, so a turn finishing then is unread until
     /// the app is active again. The workspace reports changes; tests set it directly.
     @Published private(set) var appActive = true
-    /// The one child a pending Stop… confirmation is for. Pinned by tab ID, never "the selected one".
+    /// The Freehand child a pending Stop… confirmation is for. Pinned by tab ID, never "the selected one".
     @Published private(set) var stopConfirmation: String?
+    struct ShellStop: Identifiable {
+        let id: ObjectIdentifier
+        let closingTab: Bool
+    }
+    @Published private(set) var shellStop: ShellStop?
+    /// Explicit shell activation, distinct from a shell that is merely visible.
+    @Published private(set) var shellInput: ObjectIdentifier?
+    @Published private(set) var shellCheck: UUID? { didSet { updateWindowGuard() } }
+    @Published private(set) var shells: [ObjectIdentifier: ProjectShell] = [:] {
+        didSet { updateWindowGuard() }
+    }
+    var loginShell: @Sendable () -> String? = { ProjectShell.loginShell() }
     /// A quit is waiting for children to be reaped or for the Terminal hand-off to return.
     @Published private(set) var quitPending = false
     /// Counts new-session tabs that ended, so the session list can be refreshed to show what Freehand created.
@@ -435,7 +529,19 @@ final class ResumeController: ObservableObject {
     /// refused and the window is not closable. One per controller, never shared between controllers.
     let settingsSaves: SettingsSaveGuard
 
-    init() {
+    let alerts: UnreadAlerts
+    /// The window handles menu requests with its normal tab and sidebar selection logic.
+    let toggleProjectTerminal = PassthroughSubject<Void, Never>()
+    let jumpToUnread = PassthroughSubject<Void, Never>()
+    private var unreadOrder = UnreadOrder()
+
+    @Published private(set) var previous: PreviousSessions?
+    /// Revalidate the current catalog after a previous-session request's asynchronous preflight.
+    private weak var reopenStore: SessionStore?
+
+    init(alerts: UnreadAlerts? = nil, previous: PreviousSessions? = nil) {
+        self.previous = previous
+        self.alerts = alerts ?? UnreadAlerts()
         settingsSaves = SettingsSaveGuard()
         settingsSaves.onChange = { [weak self] in self?.updateWindowGuard() }
         settingsSaves.isQuitting = { [weak self] in self?.quitPending ?? false }
@@ -446,10 +552,10 @@ final class ResumeController: ObservableObject {
 
     /// Sidebar and tab switching are held during a request, a stop confirmation and a pending quit,
     /// so a dialog or a launch always applies to what it was shown for.
-    var canSwitch: Bool { phase == .idle && stopConfirmation == nil && !quitPending }
+    var canSwitch: Bool { phase == .idle && stopConfirmation == nil && shellStop == nil && shellCheck == nil && !quitPending }
 
     /// Any embedded child that has not been reaped yet.
-    var hasChild: Bool { terminals.contains { $0.isAlive } }
+    var hasChild: Bool { terminals.contains { $0.isAlive } || shells.values.contains { $0.live } }
 
     func entry(_ id: String) -> EmbeddedTerminal? { terminals.first { $0.id == id } }
 
@@ -519,6 +625,22 @@ final class ResumeController: ObservableObject {
         return true
     }
 
+    func reopenOffers(in store: SessionStore) -> [LocalSession] {
+        previous?.offered(in: store, excluding: Set(terminals.compactMap(\.sessionID))) ?? []
+    }
+
+    func dismissPrevious() { previous?.dismiss() }
+
+    /// The menu can be stale when clicked. Resolve again against the current, unfiltered
+    /// catalog, then use the same two checks and folder reservations as Resume Here.
+    func reopen(_ ref: LocalSession.Ref, in store: SessionStore) {
+        guard canSwitch, let home = store.home,
+              let session = reopenOffers(in: store).first(where: { $0.ref == ref }),
+              let identity = store.info(session.cwd).identity else { return }
+        reopenStore = store
+        request(session, home: home, destination: .embedded, direct: true, expectedFolder: identity)
+    }
+
     /// Explicit Resume Here / Resume in Terminal: the same checks as `request` followed by `confirm`, without waiting in
     /// between. The preflight runs first; only if it succeeds and the request is still current does the final re-check
     /// start, and only that re-check's result launches. Any failure, refusal or quit stops the request.
@@ -546,7 +668,8 @@ final class ResumeController: ObservableObject {
     /// Step 1: check the session off the main thread, then wait for `confirm` (or, with `direct`, continue at once).
     /// Never launches by itself. A session that already has a tab (running or ended, whatever its metadata now says)
     /// is only shown.
-    func request(_ session: LocalSession, home: FreehandHome, destination: Destination, direct: Bool = false) {
+    func request(_ session: LocalSession, home: FreehandHome, destination: Destination, direct: Bool = false,
+                 expectedFolder: FolderIdentity? = nil) {
         guard phase == .idle, canSwitch else { return }
         if destination == .embedded, entry(session.id) != nil {
             selectedID = session.id
@@ -561,7 +684,7 @@ final class ResumeController: ObservableObject {
             error = Self.reservedRefusal(reserved.cwd)
             return
         }
-        let target = Target(session: session, home: home, destination: destination)
+        let target = Target(session: session, home: home, destination: destination, expectedFolder: expectedFolder)
         phase = .checking(target)
         token += 1
         let (current, prepare) = (token, prepare)
@@ -570,6 +693,9 @@ final class ResumeController: ObservableObject {
                 // Refused before any session check when the captured folder is reserved.
                 let folder = await capture(session.cwd)
                 guard current == token, phase == .checking(target) else { return }
+                if let expectedFolder, folder.identity != expectedFolder {
+                    return fail(WorkspaceError.staleSession("the previous folder changed"))
+                }
                 if let reserved = reservation(matching: folder) {
                     return fail(ResumeRefusal(errorDescription: Self.reservedRefusal(reserved.cwd)))
                 }
@@ -641,7 +767,11 @@ final class ResumeController: ObservableObject {
             let result = await Task.detached(priority: .userInitiated) { () throws -> (ResumePlan, FolderInfo) in
                 let fresh = try prepare(target.session, target.home)
                 guard fresh == plan else { throw WorkspaceError.staleSession("resume details changed after confirmation") }
-                return (fresh, captureFolder(fresh.cwd))
+                let folder = captureFolder(fresh.cwd)
+                if let expected = target.expectedFolder, folder.identity != expected {
+                    throw WorkspaceError.staleSession("the previous folder changed")
+                }
+                return (fresh, folder)
             }.result
             guard current == token, phase == .launching(target, plan), !quitPending else { return }
             switch result {
@@ -652,6 +782,13 @@ final class ResumeController: ObservableObject {
                     if let reserved = reservation(matching: folder) {
                         error = Self.reservedRefusal(reserved.cwd)
                         return
+                    }
+                    if target.expectedFolder != nil {
+                        guard let store = reopenStore,
+                              reopenOffers(in: store).contains(where: { $0.ref == target.session.ref }) else {
+                            error = "This previous session is no longer available. Refresh and try again."
+                            return
+                        }
                     }
                     start(target, fresh, folder: folder)
                 } else if hasChild {
@@ -701,6 +838,7 @@ final class ResumeController: ObservableObject {
         if case .success = result { succeeded = true } else { succeeded = false }
         if quitPending {
             quitPending = false
+            if succeeded { previous?.dismiss() }
             replyToQuit(succeeded)
         }
         if case .failure(let failure) = result { error = describe(failure) }
@@ -718,7 +856,7 @@ final class ResumeController: ObservableObject {
         }
         guard folder.path == plan.cwd, reservation(matching: folder) == nil else { return }
         spawn(id: plan.sessionID, launch: .resume(target, plan), arguments: plan.embeddedArguments,
-              environment: plan.embeddedEnvironment(from: environment()))
+              environment: plan.embeddedEnvironment(from: environment()), resumedFolder: folder.identity)
     }
 
     /// Spawns a bare `freehand` in the plan's folder under a fresh local tab ID. A folder that already has a live
@@ -750,7 +888,7 @@ final class ResumeController: ObservableObject {
     }
 
     private func spawn(id: String, launch: EmbeddedTerminal.Launch, arguments: [String], environment: [String],
-                       knownSessions: Set<String>? = nil) {
+                       knownSessions: Set<String>? = nil, resumedFolder: FolderIdentity? = nil) {
         let view = FreehandTerminalView(frame: CGRect(x: 0, y: 0, width: 800, height: 480))
         // Freehand queries the background when choosing its own palette at startup.
         view.applyAdwaitaDark()
@@ -766,8 +904,18 @@ final class ResumeController: ObservableObject {
             guard let self, let view else { return }
             self.noteOutput(view, generation: generation)
         }
+        view.wantsFocus = { [weak self, weak view] in
+            guard let self, let view else { return false }
+            return terminal === view && shellInput == nil
+        }
+        view.onPaneClick = { [weak self, weak view] in
+            guard let self, let view, terminal === view, shellInput != nil else { return }
+            shellInput = nil
+        }
         view.watchOutput()
         var entry = EmbeddedTerminal(id: id, launch: launch, view: view, state: .running)
+        view.linkDirectory = entry.cwd
+        entry.resumedFolder = resumedFolder
         entry.knownSessions = knownSessions
         terminals.append(entry)
         selectedID = id
@@ -803,6 +951,23 @@ final class ResumeController: ObservableObject {
         let visits: UInt64
     }
 
+    /// Every terminal is reachable independently of the sidebar. Recheck the guard at dispatch
+    /// because a launch, stop or quit may have started while the menu was visible.
+    var oldestUnread: EmbeddedTerminal? {
+        guard canSwitch, let id = unreadOrder.ids.first else { return nil }
+        return entry(id)
+    }
+
+    private func updateUnread() {
+        let count = unreadOrder.ids.count
+        let added = unreadOrder.update(terminals.compactMap { $0.status == .unread ? $0.id : nil })
+        if count != unreadOrder.ids.count { alerts.showCount(unreadOrder.ids.count) }
+        guard !quitPending else { return }
+        for id in added {
+            if let tab = entry(id) { alerts.finished(project: tab.projectName, title: tab.title) }
+        }
+    }
+
     /// The workspace reports app activation. Becoming active clears the shown tab's unread turn.
     func setAppActive(_ active: Bool) {
         guard appActive != active else { return }
@@ -810,11 +975,16 @@ final class ResumeController: ObservableObject {
         acknowledgeShownTurn()
     }
 
-    /// The tab is in front of the user: selected while the app is active.
-    func isAttended(_ id: String) -> Bool { appActive && selectedID == id }
+    /// An active app can still have a minimized, covered, or compact shell-only tab.
+    func isAttended(_ id: String) -> Bool {
+        guard appActive, selectedID == id, let view = terminal else { return false }
+        guard let window else { return true } // Controller without a UI host (unit tests).
+        return window.isKeyWindow && window.isVisible && !window.isMiniaturized &&
+            view.window === window && !view.isHiddenOrHasHiddenAncestor && !view.visibleRect.isEmpty
+    }
 
-    private func acknowledgeShownTurn() {
-        guard appActive, let id = selectedID, let index = terminals.firstIndex(where: { $0.id == id }) else { return }
+    func acknowledgeShownTurn() {
+        guard let id = selectedID, isAttended(id), let index = terminals.firstIndex(where: { $0.id == id }) else { return }
         terminals[index].view.turnVisits &+= 1
         var turn = terminals[index].turn
         if turn.acknowledge() { terminals[index].turn = turn }
@@ -881,6 +1051,42 @@ final class ResumeController: ObservableObject {
         if turn.observe(sample, seen: seen) { terminals[index].turn = turn }
     }
 
+    /// Refresh also picks up a `/rename` performed in Freehand, without reopening the terminal.
+    func refreshResumedTitles(_ sessions: [LocalSession]) {
+        for i in terminals.indices {
+            guard case .resume(let target, _) = terminals[i].launch,
+                  let match = sessions.first(where: { $0.ref == target.session.ref && $0.directory == target.session.directory }),
+                  terminals[i].title != match.displayTitle else { continue }
+            terminals[i].resumedTitle = match.displayTitle
+        }
+    }
+
+    /// Discard scans started before the save, including a last look for an ended tab. The next
+    /// scan can still report subsequent changes. Never change the match itself or the tab ID.
+    private var titleRevision: UInt64 = 0
+
+    func didRename(_ saved: LocalSession) {
+        titleRevision &+= 1
+        refreshResumedTitles([saved])
+        for i in terminals.indices where terminals[i].isNew {
+            var tab = terminals[i]
+            func matches(_ session: LocalSession) -> Bool {
+                session.ref == saved.ref && session.directory == saved.directory
+            }
+            var changed = false
+            if let found = tab.discovered, matches(found) {
+                tab.discovered = found.withTitle(saved.title)
+                changed = true
+            }
+            if let j = tab.syncMatches.firstIndex(where: matches) {
+                tab.syncMatches[j] = tab.syncMatches[j].withTitle(saved.title)
+                newSessionsChanged &+= 1
+                changed = true
+            }
+            if changed { terminals[i] = tab }
+        }
+    }
+
     // MARK: Created sessions
 
     /// One new-session tab as it was when a round started. Internal so tests can deliver late or stale results.
@@ -890,6 +1096,7 @@ final class ResumeController: ObservableObject {
         let request: NewSessionSync.Request
         /// The round is the final one after the child ended.
         let final: Bool
+        var titleRevision: UInt64 = 0
     }
 
     /// Looking for created sessions runs only while a new-session tab needs it (`needsSessionSync`).
@@ -938,7 +1145,8 @@ final class ResumeController: ObservableObject {
             }
             let request = NewSessionSync.Request(home: FreehandHome(path: plan.freehandHome), folder: plan.cwd,
                                                  known: known, unrelated: entry.syncUnrelated, limit: entry.syncLimit)
-            return SyncTarget(id: entry.id, view: entry.view, request: request, final: !entry.isAlive)
+            return SyncTarget(id: entry.id, view: entry.view, request: request, final: !entry.isAlive,
+                              titleRevision: titleRevision)
         }
     }
 
@@ -954,16 +1162,20 @@ final class ResumeController: ObservableObject {
               terminals[index].needsSessionSync else { return }
         var entry = terminals[index]
         var changed = false
-        if target.final {
-            entry.finalLooks -= 1
-            if result?.complete == true || entry.finalLooks <= 0 { entry.finalSync = false }
+        // Even a pre-rename scan fixes the first post-exit candidate set. Discarding that
+        // listing would let a later session appear to belong to an already ended tab.
+        if let result, target.final && !entry.finalFenced {
+            entry.finalFenced = true
+            entry.syncLimit = entry.syncLimit?.intersection(result.candidates) ?? result.candidates
             changed = true
         }
-        if var result {
-            if target.final && !entry.finalFenced {
-                entry.finalFenced = true
-                entry.syncLimit = entry.syncLimit?.intersection(result.candidates) ?? result.candidates
-            }
+        let stale = target.titleRevision != titleRevision
+        if target.final {
+            entry.finalLooks -= 1
+            if (!stale && result?.complete == true) || entry.finalLooks <= 0 { entry.finalSync = false }
+            changed = true
+        }
+        if var result, !stale {
             // A result taken before the tab was fenced (by a later launch, or by its first look after exit): names outside
             // the fence may be that launch's, or may have appeared since.
             if let limit = entry.syncLimit { result.matches.removeAll { !limit.contains($0.id) } }
@@ -1069,13 +1281,19 @@ final class ResumeController: ObservableObject {
     /// Closes an ended tab (Back to History). Live tabs cannot be closed.
     func close(_ id: String) {
         guard let index = terminals.firstIndex(where: { $0.id == id }), !terminals[index].isAlive else { return }
+        let owner = terminals[index]
+        if shells[owner.shellKey]?.live == true {
+            requestShellStop(owner, closingTab: true)
+            return
+        }
+        shells[owner.shellKey] = nil
         terminals[index].view.stopWatchingOutput()
         terminals.remove(at: index)
         if selectedID == id { selectedID = nil }
     }
 
     /// ⌘Q and closing the last window. A pending check, confirmation or re-check is always dropped first, so
-    /// nothing launches during or after the quit dialog. Live children (resumed and new) are stopped only after one
+    /// nothing launches during or after the quit dialog. Live children (including shells) stop only after one
     /// confirmation listing all of them, and quitting waits until every one has been reaped. A committed Terminal
     /// hand-off (never concurrent with embedded children) is waited for as well.
     ///
@@ -1084,6 +1302,7 @@ final class ResumeController: ObservableObject {
     /// is waited for or any child confirmation is shown; the reason is shown inline in the sidebar.
     func prepareToQuit(confirm: ([EmbeddedTerminal]) -> Bool) -> NSApplication.TerminateReply {
         if quitPending { return .terminateCancel }
+        shellCheck = nil
         switch phase {
         case .checking, .confirming, .launching, .checkingNew, .confirmingNew, .launchingNew:
             token += 1
@@ -1096,12 +1315,17 @@ final class ResumeController: ObservableObject {
             quitPending = true  // answered when osascript has returned
             return .terminateLater
         }
-        let running = terminals.filter { $0.state == .running }
+        let running = terminals.filter { $0.state == .running || shells[$0.shellKey]?.state == .running }
         if !running.isEmpty, !confirm(running) { return .terminateCancel }
+        previous?.remember(running.filter { $0.state == .running })
         guard hasChild else { return .terminateNow }  // they may have exited while the alert was open
         quitPending = true
         stopConfirmation = nil
-        for entry in terminals where entry.state == .running { stop(entry.id) }
+        shellStop = nil
+        for entry in terminals {
+            if entry.state == .running { stop(entry.id) }
+            stopShell(entry, closingTab: false)
+        }
         return .terminateLater  // answered when the last child is reaped
     }
 
@@ -1112,7 +1336,7 @@ final class ResumeController: ObservableObject {
 
     private func updateWindowGuard() {
         guard let window else { return }
-        var guarded = hasChild || settingsSaves.isHolding
+        var guarded = hasChild || settingsSaves.isHolding || shellCheck != nil
         switch phase {
         case .launching(let target, _) where target.destination == .embedded: guarded = true
         case .launchingNew, .openingTerminal: guarded = true
@@ -1122,13 +1346,143 @@ final class ResumeController: ObservableObject {
     }
 }
 
+// MARK: Per-tab project terminals
+
+extension ResumeController {
+    func shell(for entry: EmbeddedTerminal) -> ProjectShell? { shells[entry.shellKey] }
+
+    func showShell(_ entry: EmbeddedTerminal, visible: Bool) {
+        guard canSwitch, selected?.view === entry.view, shells[entry.shellKey] != nil else { return }
+        shellInput = visible ? entry.shellKey : nil
+        shells[entry.shellKey]?.visible = visible
+    }
+
+    /// Checking the folder must not hang keyboard input. A late result cannot launch
+    /// after Quit, in a new owner with the same ID, or into a now-hidden project.
+    func openShell(_ entry: EmbeddedTerminal, store: SessionStore, restart: Bool = false) {
+        guard canSwitch, selected?.view === entry.view, store.permitsShell(entry) else { return }
+        let key = entry.shellKey
+        if let existing = shells[key], !restart || existing.live {
+            showShell(entry, visible: true)
+            return
+        }
+        guard store.canLaunchShell, selected?.state == .running || shells[key] != nil else { return }
+        let check = UUID(), folder = entry.cwd, expected = entry.launchFolder, resolve = loginShell
+        shellCheck = check
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                try ProjectShell.check(cwd: folder, expected: expected, shell: resolve())
+            }.result
+            guard let self, shellCheck == check else { return }
+            shellCheck = nil
+            guard canSwitch, let owner = selected, owner.view === entry.view, store.canLaunchShell, store.permitsShell(owner),
+                  owner.state == .running || shells[key] != nil, shells[key]?.live != true else { return }
+            do {
+                let executable = try result.get()
+                let view = WorkspaceTerminalView(frame: CGRect(x: 0, y: 0, width: 480, height: 400))
+                view.applyAdwaitaDark()
+                view.linkDirectory = folder
+                view.wantsFocus = { [weak self, weak view] in
+                    guard let self, let view else { return false }
+                    return selected?.shellKey == key && shellInput == key && shells[key]?.view === view && shells[key]?.state == .running
+                }
+                view.onPaneClick = { [weak self] in
+                    guard let self, selected?.shellKey == key, shellInput != key, shells[key]?.state == .running else { return }
+                    shellInput = key
+                }
+                view.onExit = { [weak self, weak view] code in
+                    guard let view else { return }
+                    self?.shellEnded(key, view: view, message: code.map { "Shell exited (\($0))." } ?? "Shell ended.")
+                }
+                view.onLaunchFailure = { [weak self, weak view] _ in
+                    guard let view else { return }
+                    self?.shellEnded(key, view: view, message: "Could not start the shell.")
+                }
+                shellInput = key
+                shells[key] = ProjectShell(view: view, executable: executable)
+                // env -C fails closed if it cannot enter the folder. No shell command string.
+                view.startProcess(executable: ResumePlan.embeddedLauncher, args: ["-C", folder, executable, "-l"],
+                                  environment: owner.shellEnvironment(from: environment(), executable: executable))
+            } catch {
+                self.error = "Can't open project terminal. \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func dismissShell(_ entry: EmbeddedTerminal) {
+        guard canSwitch, shells[entry.shellKey]?.live == false else { return }
+        if shellInput == entry.shellKey { shellInput = nil }
+        shells[entry.shellKey] = nil
+    }
+
+    func requestShellStop(_ entry: EmbeddedTerminal, closingTab: Bool = false) {
+        guard canSwitch, shells[entry.shellKey]?.state == .running else { return }
+        shellStop = ShellStop(id: entry.shellKey, closingTab: closingTab)
+    }
+
+    func cancelShellStop() { shellStop = nil }
+
+    func confirmShellStop(_ key: ObjectIdentifier) {
+        guard let request = shellStop, request.id == key, let owner = terminals.first(where: { $0.shellKey == key }) else { return }
+        shellStop = nil
+        stopShell(owner, closingTab: request.closingTab)
+    }
+
+    private func stopShell(_ entry: EmbeddedTerminal, closingTab: Bool) {
+        let key = entry.shellKey
+        guard var shell = shells[key], shell.state == .running else { return }
+        shell.state = .stopping
+        shell.closeTabOnExit = closingTab
+        shells[key] = shell
+        let view = shell.view, pid = view.process.shellPid, delay = killDelay
+        // Keep the shell alive while its job is draining so delayed signals can be
+        // checked against the same PTY and session, never a cached group alone.
+        if let group = ShellJob.foreground(shell: pid, descriptor: view.process.childfd) {
+            kill(-group, SIGTERM)
+            Task { [weak self, weak view] in
+                try? await Task.sleep(nanoseconds: UInt64(min(1, delay) * 1_000_000_000))
+                guard let self, let view, shells[key]?.view === view, view.process.running,
+                      view.process.shellPid == pid, shells[key]?.state == .stopping else { return }
+                if ShellJob.foreground(shell: pid, descriptor: view.process.childfd) == group {
+                    kill(-group, SIGKILL)
+                }
+                terminateShell(key, view: view, pid: pid)
+            }
+        } else {
+            terminateShell(key, view: view, pid: pid)
+        }
+    }
+
+    private func terminateShell(_ key: ObjectIdentifier, view: WorkspaceTerminalView, pid: pid_t) {
+        if view.process.running, TurnProbe.isDirectChild(pid) { kill(pid, SIGHUP) }
+        view.terminate()
+        let delay = killDelay
+        Task { [weak self, weak view] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self, let view, shells[key]?.view === view, shells[key]?.state == .stopping,
+                  view.process.running, view.process.shellPid == pid, TurnProbe.isDirectChild(pid) else { return }
+            kill(pid, SIGKILL)
+        }
+    }
+
+    private func shellEnded(_ key: ObjectIdentifier, view: WorkspaceTerminalView, message: String) {
+        guard var shell = shells[key], shell.view === view, shell.live else { return }
+        shell.state = .ended(shell.state == .stopping ? "Terminal stopped." : message)
+        shells[key] = shell
+        if shellStop?.id == key { shellStop = nil }
+        if shell.closeTabOnExit, let owner = terminals.first(where: { $0.shellKey == key }) { close(owner.id) }
+        answerQuitIfDrained()
+    }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Nil in the app (the shared controller); tests set their own so the real termination path never touches it.
     var controller: ResumeController?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        (controller ?? ResumeController.shared).prepareToQuit { entries in
+        let owner = controller ?? ResumeController.shared
+        return owner.prepareToQuit { entries in
             let alert = NSAlert()
             alert.messageText = entries.count == 1 ? "Freehand is still running" : "Freehand is running in \(entries.count) tabs"
             alert.informativeText = """
@@ -1136,6 +1490,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             and can interrupt a turn in progress. The app quits after every one has ended.
             To exit cleanly, choose Keep Running and press Ctrl+D in each terminal.
             """
+            let count = entries.filter { owner.shells[$0.shellKey]?.live == true }.count
+            if count > 0 {
+                alert.messageText = "Quit Freehand Workspace?"
+                let sessions = entries.filter { $0.state == .running }.count
+                alert.informativeText = """
+                Freehand sessions: \(sessions) · Project terminals: \(count) (including hidden ones).
+                Quitting can interrupt running commands.\n
+                \(entries.map(\.summary).joined(separator: "\n"))
+                """
+            }
             alert.addButton(withTitle: "Keep Running")
             alert.addButton(withTitle: "Stop and Quit").hasDestructiveAction = true
             return alert.runModal() == .alertSecondButtonReturn
@@ -1167,16 +1531,45 @@ struct WindowReader: NSViewRepresentable {
 /// Holds the selected tab's terminal view. Switching moves the existing view in (the process is untouched)
 /// and gives it keyboard focus; unrelated SwiftUI updates do not move focus.
 final class TerminalContainer: NSView {
-    private(set) weak var shown: FreehandTerminalView?
+    private(set) weak var shown: WorkspaceTerminalView?
+    private var newlineMonitor: Any?
 
-    func show(_ view: FreehandTerminalView) {
+    /// Freehand 0.1.5 binds Control-J to the same newline action as Option-Return.
+    /// Legacy terminal encoding can otherwise make Shift-Return look like plain Return.
+    static func isNewlineKey(_ event: NSEvent) -> Bool {
+        (event.keyCode == kVK_Return || event.keyCode == kVK_ANSI_KeypadEnter) &&
+            event.modifierFlags.intersection([.shift, .control, .option, .command]) == .shift
+    }
+
+    // SwiftTerm 1.99.6 doesn't expose keyDown for overriding. Intercept only while this
+    // container is attached; leave IME composition, other fields and other windows alone.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let newlineMonitor { NSEvent.removeMonitor(newlineMonitor) }
+        newlineMonitor = nil
+        guard window != nil else { return }
+        newlineMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard Self.isNewlineKey(event), let self, let window, window.isKeyWindow,
+                  event.window == nil || event.window === window,
+                  let shown = shown as? FreehandTerminalView, window.firstResponder === shown, shown.process.running, !shown.hasMarkedText()
+            else { return event }
+            shown.send(txt: "\n")
+            return nil
+        }
+    }
+
+    func show(_ view: WorkspaceTerminalView) {
         guard shown !== view || view.superview !== self else { return }
         detach()
-        view.frame = bounds
+        if !bounds.isEmpty { view.frame = bounds }
         view.autoresizingMask = [.width, .height]
         addSubview(view)
         shown = view
-        window?.makeFirstResponder(view)
+    }
+
+    override func layout() {
+        super.layout()
+        if !bounds.isEmpty, let shown, shown.superview === self, shown.frame != bounds { shown.frame = bounds }
     }
 
     func detach() {
@@ -1186,8 +1579,8 @@ final class TerminalContainer: NSView {
 }
 
 /// Hosts the controller's existing terminal views; SwiftUI never creates or destroys a process.
-private struct TerminalHost: NSViewRepresentable {
-    let view: FreehandTerminalView
+struct TerminalHost: NSViewRepresentable {
+    let view: WorkspaceTerminalView
     func makeNSView(context: Context) -> TerminalContainer { TerminalContainer() }
     func updateNSView(_ container: TerminalContainer, context: Context) { container.show(view) }
     static func dismantleNSView(_ container: TerminalContainer, coordinator: ()) { container.detach() }
@@ -1293,6 +1686,9 @@ struct TerminalTabs: View {
                                     Text(suffix).font(.caption.monospaced()).foregroundStyle(.secondary)
                                 }
                                 TerminalStatusBadge(status: entry.status)
+                                if controller.shell(for: entry)?.live == true {
+                                    Image(systemName: "terminal").help("Project terminal running")
+                                }
                                 if entry.unseenOutput && entry.status != .unread { NewOutputBadge() }
                             }
                         } select: { onSelect(entry) }
@@ -1356,9 +1752,10 @@ struct TerminalTabs: View {
     }
 }
 
-struct TerminalPane: View {
+struct TerminalPane<Controls: View>: View {
     @ObservedObject var controller: ResumeController
     let entry: EmbeddedTerminal
+    let controls: Controls
     let onBack: () -> Void
 
     private var idLine: String {
@@ -1374,6 +1771,7 @@ struct TerminalPane: View {
                 Text("/").foregroundStyle(.tertiary)
                 Text(entry.title).fontWeight(.semibold).lineLimit(1)
                 Spacer()
+                controls
                 Image(systemName: "link").foregroundStyle(.secondary)
                     .help(ResultLinks.terminalHelp)
                     .accessibilityLabel("Links help")
@@ -1381,7 +1779,11 @@ struct TerminalPane: View {
                 switch entry.state {
                 case .ended(let message):
                     TerminalStatusBadge(status: .ended).help(message)
-                    Button("Back to History", action: onBack).keyboardShortcut(.defaultAction)
+                    if controller.shell(for: entry)?.live == true {
+                        Button("Close Tab…", action: onBack)
+                    } else {
+                        Button("Back to History", action: onBack)
+                    }
                 case .stopping:
                     TerminalStatusBadge(status: .stopping).help(TerminalStatus.stopping.help)
                 case .running:
