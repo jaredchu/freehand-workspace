@@ -1,6 +1,6 @@
 # FW-002 · Find in conversation
 
-**Status:** Completed in source (unreleased) · [Backlog](README.md) · v0.3.0 target
+**Status:** Released in [v0.2.0](README.md#released-in-v020) (source only) · Original target: v0.3.0
 
 I remember a phrase from an earlier answer, not its page. Add an inline find bar
 for the selected history. Keep ⌘F for [sidebar search](../docs/guide.md#local-sessions).

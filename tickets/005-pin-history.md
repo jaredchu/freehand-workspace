@@ -1,6 +1,6 @@
 # FW-005 · Pin history beside a terminal
 
-**Status:** Completed in source (unreleased) · [Backlog](README.md) · v0.5.0 target
+**Status:** Released in [v0.2.0](README.md#released-in-v020) (source only) · Original target: v0.5.0
 
 I want to consult an earlier answer while typing in a different conversation.
 Pin one read-only history pane beside the [active terminal](../docs/guide.md#embedded-terminal),

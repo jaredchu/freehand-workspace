@@ -1,6 +1,6 @@
 # FW-006 · Rename a session from the sidebar
 
-**Status:** Completed in source (unreleased) · [Backlog](README.md) · v0.2.0 target
+**Status:** Released in [v0.2.0](README.md#released-in-v020) (source only)
 
 Give a saved conversation a meaningful name without opening a terminal. Use
 Freehand's own `session.json` title, not a Workspace-only alias.

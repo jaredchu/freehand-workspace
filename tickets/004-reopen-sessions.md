@@ -1,6 +1,6 @@
 # FW-004 · Reopen previous sessions
 
-**Status:** Completed in source (unreleased) · [Backlog](README.md) · v0.4.0 target
+**Status:** Released in [v0.2.0](README.md#released-in-v020) (source only) · Original target: v0.4.0
 
 After quitting or updating Workspace, I want a short list of sessions I can
 resume without searching across projects. This restores references, not running

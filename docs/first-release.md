@@ -48,15 +48,28 @@ During rapid relaunch, AppKit logged an `NSTableView` reentrancy
 warning on both the original and repaired builds. Check this separately on a
 normal interactive launch.
 
+## v0.2.0 source prerelease
+
+Published [Workspace Productivity & Project Terminal](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.2.0)
+on December 17, 2026. The annotated tag points to `31bf62f`. All [seven features](../tickets/README.md)
+ship in source; no Mac app was attached. The extracted ZIP passed 173 tests and
+an optimized build using all four locked SwiftPM dependencies. After publication,
+both attachments downloaded without authentication and matched the originals.
+The public ZIP passed `SHA256SUMS`. All 62 files matched the Git tag byte for byte,
+including both project shell sources, the new icon and both license notices.
+
+`Freehand-Workspace-0.2.0-source.zip` SHA-256:
+`273b8a4a69ba3f4aae15697d232cdfd9de2773b8c29004347f957b15165df3df`.
+
 ## Source distribution inventory
 
-For the **v0.2.0 source-only candidate** (not a binary redistribution):
+For the **v0.2.0 source-only prerelease** (not a binary redistribution):
 
 - Include the project [MIT license](../LICENSE) and Emil Löfquist’s
   [MIT notice](kitty-adwaita-LICENSE.txt) for the incorporated Adwaita Dark palette.
 - The [icon](../Assets/AppIcon.png) was redrawn for Build 7 with Core Graphics
   paths and gradients, without third-party glyphs. It replaces the blue folder
-  after the R2 source review. Recheck the new asset in the final archive.
+  after the R2 source review. The final archive includes the Build 7 artwork.
   The [screenshot](images/freehand-workspace-macos.png) uses demo data and is
   unchanged from v0.1.0. The [terminal concept](images/project-terminal-concept.png)
   matches the original project mockup drawn with synthetic content.
@@ -83,9 +96,9 @@ are follow-up work, not a claim that a binary was distributed.
   distinct tab mappings. No table warning appeared on this run. Keep monitoring.
 - [x] Adopt the [MIT License](../LICENSE) and link it from the [README](../README.md#license-and-credits).
 - [x] Owner approved preparation of v0.2.0 as a source-only prerelease.
-- [ ] Confirm the manual two-pane clipboard check on Build 7 and distribution
-  rights for the [source and artwork](#source-distribution-inventory). Check
-  both notices and all source files against the tag before publication.
+- [x] Owner confirmed the manual two-pane clipboard check on Build 7 and approved
+  distribution of the [source and artwork](#source-distribution-inventory).
+- [x] Verify source and notices against the tag, publish v0.2.0 and check the public downloads.
 - [x] Confirm v0.1.0 as a source-only prerelease. Obtain approval for the push,
   tag, release notes and source attachments.
 - [x] Verify the README and screenshot, demo startup, issue tracker and public
