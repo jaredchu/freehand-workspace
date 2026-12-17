@@ -1,0 +1,238 @@
+import FreehandCore
+import SwiftUI
+
+/// One entry of the toolbar Activity menu: a Freehand conversation that is running or stopping, or a project shell that
+/// is still running. Finished processes are never listed. Labels hold project names, titles and short IDs, never paths.
+struct ActivityItem: Identifiable, Equatable {
+    enum Target: Hashable {
+        /// A Freehand tab, by tab ID.
+        case conversation(String)
+        /// A project shell, by `ProjectShell.id`.
+        case shell(UInt64)
+    }
+
+    enum Category: Int, CaseIterable {
+        case unread, working, idle, stopping, shells
+
+        var title: String {
+            switch self {
+            case .unread: return "Unread"
+            case .working: return "Working"
+            case .idle: return "Idle"
+            case .stopping: return "Stopping"
+            case .shells: return "Project terminals"
+            }
+        }
+    }
+
+    let target: Target
+    let category: Category
+    let project: String
+    let title: String
+    /// Tells identical project and title apart: a short session ID, else an ordinal.
+    let distinction: String?
+    /// The Freehand status, or for a shell `.live` (running) or `.stopping`.
+    let status: TerminalStatus
+    let newOutput: Bool
+    /// Shown in the detail column now.
+    let shown: Bool
+    /// A shell whose Freehand has exited.
+    let alone: Bool
+
+    var id: Target { target }
+
+    var label: String {
+        var text = "\(TextSafety.singleLine(project)) / \(TextSafety.singleLine(title))"
+        if let distinction { text += " (\(distinction))" }
+        switch target {
+        case .conversation:
+            text += " — \(status.label)"
+            if newOutput { text += " · new output" }
+        case .shell:
+            text += alone ? " — Freehand exited" : ""
+            if status == .stopping { text += " — STOPPING…" }
+        }
+        if shown { text += " · shown" }
+        return text
+    }
+}
+
+/// Counts for the toolbar label. Shells are counted on their own, never as live conversations.
+struct ActivitySummary: Equatable {
+    let conversations: TerminalSummary
+    let shells: Int
+
+    var isEmpty: Bool { conversations.open == 0 && shells == 0 }
+
+    /// "3 live · 1 running · 1 unread · 1 shell".
+    var label: String {
+        var parts = [conversations.label].filter { !$0.isEmpty }
+        if shells > 0 { parts.append(shells == 1 ? "1 shell" : "\(shells) shells") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+enum Activity {
+    /// Unread conversations first, oldest unread first (`unreadOrder`), then working, idle and stopping ones in opening
+    /// order, then running and stopping shells (beside Freehand or on their own) in opening order.
+    /// `shown`: the entry's pane is actually displayed now (not merely its conversation selected).
+    static func items(terminals: [EmbeddedTerminal], unreadOrder: [String], shells: [ProjectShell],
+                      shown: (ActivityItem.Target) -> Bool) -> [ActivityItem] {
+        func category(_ entry: EmbeddedTerminal) -> ActivityItem.Category {
+            switch entry.status {
+            case .unread: return .unread
+            case .running: return .working
+            case .stopping: return .stopping
+            case .live, .ended: return .idle
+            }
+        }
+        let rank = Dictionary(unreadOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let ordered = terminals.enumerated().sorted { lhs, rhs in
+            let (a, b) = (category(lhs.element), category(rhs.element))
+            if a != b { return a.rawValue < b.rawValue }
+            if a == .unread, let x = rank[lhs.element.id], let y = rank[rhs.element.id], x != y { return x < y }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+        let distinctions = distinctions(terminals.map { (key: "\($0.projectName)\u{0}\($0.title)", id: $0.shownSessionID) })
+        let conversations = ordered.map { entry -> ActivityItem in
+            ActivityItem(target: .conversation(entry.id), category: category(entry), project: entry.projectName,
+                         title: entry.title, distinction: distinctions[terminals.firstIndex { $0.id == entry.id }!],
+                         status: entry.status, newOutput: entry.unseenOutput && entry.status != .unread,
+                         shown: shown(.conversation(entry.id)), alone: false)
+        }
+        let live = shells.filter(\.live).sorted { $0.id < $1.id }
+        var shellSeen: [String: Int] = [:]
+        let lone = live.map { shell -> ActivityItem in
+            let key = "\(shell.projectName)\u{0}\(shell.title)"
+            shellSeen[key, default: 0] += 1
+            let duplicated = live.filter { $0.projectName == shell.projectName && $0.title == shell.title }.count > 1
+            return ActivityItem(target: .shell(shell.id), category: .shells, project: shell.projectName,
+                                title: "Terminal · \(shell.title)", distinction: duplicated ? "#\(shellSeen[key]!)" : nil,
+                                status: shell.state == .stopping ? .stopping : .live, newOutput: false,
+                                shown: shown(.shell(shell.id)), alone: shell.owner == nil)
+        }
+        return conversations + lone
+    }
+
+    /// Tells entries with the same key (project and title) apart, in opening order so the result stays put. Entries with a
+    /// session ID get its last six characters, extended to time and suffix (`HHMMSS-xxxxxx`), then the full ID while
+    /// another entry of the group shares them; the same ID twice also gets its place (`#n`). Entries without an ID get an
+    /// ordinal among those. Nil for a key nothing else has.
+    static func distinctions(_ entries: [(key: String, id: String?)]) -> [String?] {
+        var ordinal: [String: Int] = [:]
+        var repeated: [String: Int] = [:]
+        return entries.map { entry in
+            let group = entries.filter { $0.key == entry.key }
+            guard group.count > 1 else { return nil }
+            guard let id = entry.id else {
+                ordinal[entry.key, default: 0] += 1
+                return "#\(ordinal[entry.key]!)"
+            }
+            let ids = group.compactMap(\.id)
+            let short = [6, 13].lazy.map { String(id.suffix($0)) }
+                .first { part in ids.filter { $0.hasSuffix(part) }.count == 1 }
+            if let short { return short }
+            guard ids.filter({ $0 == id }).count > 1 else { return id }
+            repeated["\(entry.key)\u{0}\(id)", default: 0] += 1
+            return "\(id) #\(repeated["\(entry.key)\u{0}\(id)"]!)"
+        }
+    }
+
+    static func summary(terminals: [EmbeddedTerminal], shells: [ProjectShell]) -> ActivitySummary {
+        ActivitySummary(conversations: TerminalSummary(terminals), shells: shells.filter(\.live).count)
+    }
+}
+
+extension ResumeController {
+    var activityItems: [ActivityItem] {
+        Activity.items(terminals: terminals, unreadOrder: unreadIDs, shells: Array(shells.values)) { target in
+            switch target {
+            case .conversation(let id): return entry(id).map(showsFreehand) ?? false
+            case .shell(let id): return shells[id].map(showsShell) ?? false
+            }
+        }
+    }
+
+    var activitySummary: ActivitySummary {
+        Activity.summary(terminals: terminals, shells: Array(shells.values))
+    }
+}
+
+/// Menu entries shared by the toolbar control and the Workspace menu. Opening a menu changes nothing; only choosing an
+/// entry shows it (never launching anything), and only showing a conversation marks it read.
+struct ActivityMenuContent: View {
+    @ObservedObject var controller: ResumeController
+    let choose: (ActivityItem.Target) -> Void
+    /// Offer Jump to Oldest Unread first (the Workspace menu has its own item with the shortcut).
+    var jump = true
+
+    var body: some View {
+        let items = controller.activityItems
+        if jump, controller.oldestUnread != nil {
+            Button("Jump to Oldest Unread (⇧⌘U)") { controller.jumpToUnread.send() }
+            Divider()
+        }
+        ForEach(ActivityItem.Category.allCases, id: \.self) { category in
+            let members = items.filter { $0.category == category }
+            if !members.isEmpty {
+                Section(category.title) {
+                    ForEach(members) { item in
+                        Button(item.label) { choose(item.target) }
+                            .accessibilityLabel(item.label)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The toolbar Activity control: hidden while nothing runs. It fits its label to the space (full counts, glyph counts,
+/// icon) so it stays usable beside the sidebar buttons and with the sidebar collapsed.
+struct ActivityControl: View {
+    @ObservedObject var controller: ResumeController
+    let choose: (ActivityItem.Target) -> Void
+
+    var body: some View {
+        let summary = controller.activitySummary
+        if !summary.isEmpty {
+            Menu {
+                ActivityMenuContent(controller: controller, choose: choose)
+            } label: {
+                ViewThatFits(in: .horizontal) {
+                    Label(summary.label, systemImage: "waveform.path.ecg")
+                        .labelStyle(.titleAndIcon).font(WorkspaceType.count).fixedSize()
+                    compact(summary).fixedSize()
+                    Image(systemName: "waveform.path.ecg")
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize(horizontal: false, vertical: true)
+            .disabled(!controller.canSwitch)
+            .help("Activity: \(summary.label). Unread first; choose one to show it. Opening this menu marks nothing read.")
+            .accessibilityLabel("Activity: \(summary.label)")
+        }
+    }
+
+    private func compact(_ summary: ActivitySummary) -> some View {
+        HStack(spacing: 4) {
+            if summary.conversations.unread > 0 {
+                TerminalStatusGlyph(status: .unread)
+                Text("\(summary.conversations.unread)")
+            }
+            if summary.conversations.running > 0 {
+                TerminalStatusGlyph(status: .running)
+                Text("\(summary.conversations.running)")
+            }
+            if summary.conversations.open > 0 {
+                TerminalStatusGlyph(status: summary.conversations.top == .stopping ? .stopping : .live)
+                Text("\(summary.conversations.open)")
+            }
+            if summary.shells > 0 {
+                Image(systemName: "terminal").font(.caption)
+                Text("\(summary.shells)")
+            }
+        }
+        .font(WorkspaceType.badge)
+    }
+}

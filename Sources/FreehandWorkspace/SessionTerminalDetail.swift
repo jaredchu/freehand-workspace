@@ -20,13 +20,15 @@ struct SessionTerminalDetail: View {
     let pin: PinnedHistory?
     let pinnedSession: LocalSession?
     let unpin: () -> Void
+    /// Shows this conversation's History (Freehand keeps running), or nil when there is none to show.
+    let showHistory: (() -> Void)?
     @State private var requestedWidth: CGFloat?
     @GestureState private var translation: CGFloat = 0
     @State private var shellFocused = false
 
     private struct FocusTarget: Equatable {
-        let owner: ObjectIdentifier
-        let shell: ObjectIdentifier?
+        let owner: UInt64
+        let shell: UInt64?
         let compact: Bool
         let requested: Bool
         let running: Bool
@@ -34,8 +36,13 @@ struct SessionTerminalDetail: View {
 
     private var shell: ProjectShell? { controller.shell(for: entry) }
     private var allowed: Bool { store.permitsShell(entry) }
-    private var requested: Bool { controller.shellInput == entry.shellKey }
-    private var visible: Bool { shell?.visible == true && allowed && (requested || !compactWidth) }
+    private var requested: Bool { shell.map { controller.shellInput == $0.id } ?? false }
+    // Activity may explicitly show an existing shell even when the project is no longer listed.
+    // Never offer a launch, restart or start path there.
+    private var visible: Bool {
+        guard let shell, shell.visible else { return false }
+        return allowed ? (requested || !compactWidth) : requested && shell.live
+    }
     @State private var compactWidth = false
     private var hasPin: Bool { pinnedSession != nil && pin != nil }
 
@@ -53,18 +60,19 @@ struct SessionTerminalDetail: View {
             if controller.shellCheck != nil {
                 ProgressView().controlSize(.small)
             } else if allowed && (entry.state == .running || shell != nil) {
+                // Hidden projects never offer the button; a shell already running there stays reachable from Activity.
                 Button(action: toggle) {
-                    ViewThatFits(in: .horizontal) {
-                        Label("Terminal", systemImage: "terminal").fixedSize()
-                        Image(systemName: "terminal")
-                    }
+                    Label("Project Terminal", systemImage: visible ? "terminal.fill" : "terminal")
                 }
+                .labelStyle(HeaderToolIcon())
+                .buttonStyle(.accessoryBar)
+                .fixedSize()
                 .disabled(shell == nil && !store.canLaunchShell)
                 .tint(visible ? Color.accentColor : nil)
-                .help(visible ? "Hide Project Terminal (⌥⌘T)" : "Project Terminal (⌥⌘T) · Start: \(TextSafety.singleLine(entry.cwd))")
+                .help(visible ? "Hide Project Terminal (⌃`)" : "Project Terminal (⌃`) · Start: \(TextSafety.singleLine(entry.cwd))")
                 .accessibilityLabel(visible ? "Hide Project Terminal" : "Show Project Terminal")
-            } else if shell?.live == true {
-                Button("End Terminal…") { controller.requestShellStop(entry) }
+            } else if let shell, shell.live {
+                Button("End Terminal…") { controller.requestShellStop(shell.id) }
             }
         }.disabled(!controller.canSwitch)
     }
@@ -85,12 +93,10 @@ struct SessionTerminalDetail: View {
                                 Label("Widen to show pinned history", systemImage: "pin.fill").lineLimit(1)
                                 Spacer()
                                 Button("Unpin", action: unpin)
-                            }.font(.caption).padding(.horizontal, 10).padding(.top, 6)
+                            }.font(WorkspaceType.detail).padding(.horizontal, 10).padding(.top, 6)
                         }
-                        TerminalPane(controller: controller, entry: entry, controls: toggleButton) {
-                            controller.close(entry.id)
-                            store.refresh()
-                        }
+                        TerminalPane(controller: controller, entry: entry, controls: toggleButton, showHistory: showHistory,
+                                     showPaths: allowed)
                         .overlay(alignment: .top) {
                             if visible && !shellFocused { Color.accentColor.frame(height: 2) }
                         }
@@ -119,22 +125,32 @@ struct SessionTerminalDetail: View {
                 }
             }
             .onChange(of: width == nil, initial: true) { _, narrow in compactWidth = narrow }
+            // Activity and the window's own shell checks use what is on screen, not the selection alone.
+            .onChange(of: ResumeController.DisplayedPanes(owner: entry.serial, freehand: !compact,
+                                                          shell: visible ? shell?.id : nil), initial: true) { _, panes in
+                controller.reportDisplayed(panes, owner: panes.owner)
+            }
             // Focus follows an explicit command, not the existence of a right pane.
-            .task(id: FocusTarget(owner: entry.shellKey,
-                                  shell: visible ? shell.map { ObjectIdentifier($0.view) } : nil,
+            .task(id: FocusTarget(owner: entry.serial,
+                                  shell: visible ? shell?.id : nil,
                                   compact: compact, requested: requested, running: shell?.state == .running)) {
                 await Task.yield()
                 guard !Task.isCancelled, controller.selected?.view === entry.view else { return }
                 controller.acknowledgeShownTurn()
-                let target = visible && requested && shell?.state == .running ? shell?.view : entry.view
+                let toShell = visible && requested && shell?.state == .running
+                let target: WorkspaceTerminalView? = toShell ? shell?.view : entry.view
                 if let target, let window = target.window {
                     let current = window.firstResponder
-                    if current is WorkspaceTerminalView || current === window || current == nil {
+                    // A text field (sidebar search) keeps the keyboard unless Activity or the unread jump asked for this.
+                    let explicit = toShell ? shell.map { controller.claimFocus($0.id) } ?? false
+                                           : controller.claimFocus(entry.serial)
+                    if explicit || current is WorkspaceTerminalView || current === window || current == nil {
                         window.makeFirstResponder(target)
                     }
                 }
             }
         }
+        .onDisappear { controller.reportDisplayed(nil, owner: entry.serial) }
         .onReceive(controller.toggleProjectTerminal) {
             guard controller.window?.isKeyWindow == true, controller.window?.isVisible == true else { return }
             toggle()
@@ -177,21 +193,23 @@ struct SessionTerminalDetail: View {
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                     .help("Return to pinned history without ending the shell")
                 }
-                Text((shell.executable as NSString).lastPathComponent).lineLimit(1)
+                Text((shell.executable as NSString).lastPathComponent).font(WorkspaceType.title).lineLimit(1)
                 Spacer()
                 if shell.live {
                     Menu {
-                        Button("End Terminal…", role: .destructive) { controller.requestShellStop(entry) }
+                        Button("End Terminal…", role: .destructive) { controller.requestShellStop(shell.id) }
                     } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Project terminal actions")
                     .disabled(shell.state != .running)
                 }
                 Button(action: toggle) { Label("Hide terminal", systemImage: "xmark.circle.fill") }
-                    .buttonStyle(.plain).labelStyle(.iconOnly).help("Hide without ending the terminal (⌥⌘T)")
+                    .buttonStyle(.plain).labelStyle(.iconOnly).help("Hide without ending the terminal (⌃`)")
             }.disabled(!controller.canSwitch).padding([.top, .horizontal])
-            Text("Start: \(TextSafety.singleLine(entry.cwd))")
-                .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                .padding(.horizontal).padding(.bottom, 8)
+            if allowed {
+                Text("Start: \(TextSafety.singleLine(entry.cwd))")
+                    .font(WorkspaceType.path).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    .padding(.horizontal).padding(.bottom, 8)
+            }
             if case .ended(let message) = shell.state {
                 HStack {
                     Text(message).lineLimit(1)
@@ -204,11 +222,14 @@ struct SessionTerminalDetail: View {
                 Text("Stopping…").padding(.horizontal)
             }
             Divider()
-            TerminalHost(view: shell.view).frame(maxWidth: .infinity, maxHeight: .infinity)
+            TerminalHost(view: shell.view) { controller.toggleProjectTerminal.send() }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
 
+/// The End Terminal… confirmation, pinned to one shell. Mounted on the detail column, so it works for a shell beside
+/// Freehand, a hidden one and one whose Freehand has exited.
 struct ShellStopPrompt: ViewModifier {
     @ObservedObject var resume: ResumeController
 
@@ -216,12 +237,44 @@ struct ShellStopPrompt: ViewModifier {
         content
             .alert("End Project Terminal?", isPresented: Binding(get: { resume.shellStop != nil }, set: { if !$0 { resume.cancelShellStop() } }),
                    presenting: resume.shellStop) { request in
-                Button(request.closingTab ? "End Terminal and Close Tab" : "End Terminal", role: .destructive) {
-                    resume.confirmShellStop(request.id)
-                }
+                Button("End Terminal", role: .destructive) { resume.confirmShellStop(request.id) }
                 Button("Cancel", role: .cancel) { resume.cancelShellStop() }
-            } message: { _ in
-                Text("This stops the shell and can interrupt running commands. It does not stop Freehand.")
+            } message: { request in
+                Text(Self.message(resume.shells[request.id]))
             }
+    }
+
+    static func message(_ shell: ProjectShell?) -> String {
+        let name = shell.map { " in \(TextSafety.singleLine($0.projectName))" } ?? ""
+        return "This stops the project terminal\(name) and can interrupt running commands. It does not stop Freehand."
+    }
+}
+
+/// A project shell whose Freehand has exited, shown on its own (chosen from Activity). It can be used and ended here;
+/// its conversation's History and Resume Here stay available from the sidebar meanwhile.
+struct LoneShellPane: View {
+    let shell: ProjectShell
+    @ObservedObject var controller: ResumeController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                ConversationHeading(project: shell.projectName, title: "Project Terminal")
+                Text("· \(shell.title)").foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                if shell.state == .stopping {
+                    ProgressView().controlSize(.small).accessibilityLabel("Stopping project terminal")
+                } else {
+                    Button("End Terminal…") { controller.requestShellStop(shell.id) }
+                        .help("End this shell. It can interrupt running commands.")
+                }
+            }
+            .disabled(!controller.canSwitch).padding([.top, .horizontal])
+            Text("Freehand has exited. This terminal is still running.")
+                .font(WorkspaceType.detail).foregroundStyle(.secondary).lineLimit(1)
+                .padding(.horizontal).padding(.bottom, 8)
+            Divider()
+            TerminalHost(view: shell.view).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }

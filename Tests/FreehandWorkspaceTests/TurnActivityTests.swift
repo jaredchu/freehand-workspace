@@ -280,15 +280,14 @@ final class TurnActivityTests: XCTestCase {
         await rounds(pidA, 4)
         XCTAssertEqual(status(a), .running)
         viewA.send(txt: "quit\r")
-        await waitFor("A ended") { controller.entry(a)?.ended != nil }
-        XCTAssertEqual(status(a), .ended)
-        XCTAssertFalse(controller.entry(a)!.turn.unread || controller.entry(a)!.turn.isRunning)
+        await waitFor("A ended") { controller.entry(a) == nil }
+        XCTAssertFalse(controller.unreadIDs.contains(a), "an exit is never unread")
+        XCTAssertFalse(controller.activityItems.contains { $0.target == .conversation(a) })
 
-        // A late or stale sample for the ended, then closed and replaced, tab changes nothing.
+        // A late or stale sample for the ended, removed and replaced tab changes nothing.
         let stale = ResumeController.TurnTarget(id: a, view: viewA, pid: pidA, freehandHome: box.home.path, seen: false, visits: 0)
         controller.applyTurn(.held, to: stale)
-        XCTAssertEqual(status(a), .ended)
-        controller.close(a)
+        XCTAssertNil(status(a))
         try box.start(a, in: controller)
         await waitFor("A again ready") { controller.entry(a)?.view.process.shellPid ?? 0 > 0 }
         XCTAssertFalse(controller.entry(a)?.view === viewA)
@@ -307,16 +306,16 @@ final class TurnActivityTests: XCTestCase {
         XCTAssertEqual(status(b), .stopping)
         XCTAssertEqual(TerminalSummary([try XCTUnwrap(controller.entry(b))]).top, .stopping)
         samples.set(pidB, .released)
-        await waitFor("B ended") { controller.entry(b)?.ended != nil }
-        XCTAssertEqual(status(b), .ended)
-        XCTAssertFalse(controller.entry(b)!.turn.unread)
+        await waitFor("B ended") { controller.entry(b) == nil }
+        XCTAssertFalse(controller.unreadIDs.contains(b), "a stopped turn is never unread")
+        XCTAssertNil(controller.exitFailure, "a confirmed Stop is not a failure")
 
         // Polling stops with the last running tab.
         let viewA2 = try XCTUnwrap(controller.entry(a)?.view)
         let pidA2 = viewA2.process.shellPid
         XCTAssertGreaterThan(samples.count(pidA2), 0, "the replacement is sampled under its own process ID")
         viewA2.send(txt: "quit\r")
-        await waitFor("A ended") { controller.entry(a)?.ended != nil }
+        await waitFor("A ended") { controller.entry(a) == nil }
         XCTAssertFalse(controller.isPollingTurns)
         try await Task.sleep(nanoseconds: 50_000_000)  // a round already in flight may still sample once
         let taken = samples.count(pidA2) + samples.count(pidB)
@@ -383,7 +382,7 @@ final class TurnActivityTests: XCTestCase {
         XCTAssertEqual(controller.entry(id)?.status, .live, "unknown samples changed nothing")
 
         view.send(txt: "quit\r")
-        await waitFor("ended") { controller.entry(id)?.ended != nil }
+        await waitFor("ended") { controller.entry(id) == nil }
         XCTAssertEqual(TurnProbe.sample(request), .unknown, "a reaped child is not sampled")
     }
 
@@ -445,8 +444,8 @@ final class TurnActivityTests: XCTestCase {
         XCTAssertEqual(status(), .live)
 
         view.send(txt: "quit\r")
-        await waitFor("ended") { controller.entry(id)?.ended != nil }
-        XCTAssertEqual(status(), .ended)
+        await waitFor("ended") { controller.entry(id) == nil }
+        XCTAssertNil(status())
         XCTAssertFalse(controller.isPollingTurns)
     }
 }
@@ -566,7 +565,7 @@ extension TurnActivityTests {
         XCTAssertEqual(badges.suffix(2), ["1", nil])
         try sample(b, [.held, .released, .released])
         controller.entry(b)?.view.send(txt: "quit\r")
-        await waitFor("unread exited") { controller.entry(b)?.ended != nil }
+        await waitFor("unread exited") { controller.entry(b) == nil }
         XCTAssertNil(controller.oldestUnread)
         XCTAssertEqual(badges.suffix(2), ["1", nil])
         controller.select(nil)

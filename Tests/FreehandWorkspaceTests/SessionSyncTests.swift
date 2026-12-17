@@ -272,15 +272,24 @@ final class SessionSyncTests: XCTestCase {
         XCTAssertEqual(controller.entry("new-1")?.discovered?.id, created)
         XCTAssertEqual(controller.newSessionsChanged, 2)
 
-        // A title written as it exits is still picked up; then syncing stops and the ended tab stays reachable.
+        // The tab goes at exit; a title written as it exits is still picked up by the final looks, then syncing stops
+        // and the shown tab returns to its saved conversation with that title.
         view.send(txt: "final\r")
-        await waitFor("ended") { controller.entry("new-1")?.ended != nil }
-        await waitFor("final title") { controller.entry("new-1")?.title == "Final title" }
+        await waitFor("ended") { controller.entry("new-1") == nil }
+        XCTAssertTrue(controller.terminals.isEmpty, "no ended tab is kept")
         await waitFor("sync stopped") { !controller.isSyncingSessions }
-        XCTAssertEqual(controller.terminals.map(\.id), ["new-1"], "one tab, kept after exit")
-        XCTAssertEqual(controller.tab(forSession: created)?.id, "new-1")
+        XCTAssertNil(controller.finishing("new-1"), "the final looks are over")
+        XCTAssertEqual(controller.exitReturn?.pending, false)
+        XCTAssertEqual(controller.exitReturn?.session?.id, created)
+        XCTAssertEqual(controller.exitReturn?.session?.title, "Final title")
+        XCTAssertNil(controller.tab(forSession: created))
         XCTAssertNil(controller.reservation(matching: .capture(box.project)))
         XCTAssertEqual(controller.newSessionsEnded, 1)
+        store.refresh()
+        await waitFor("store") { !store.refreshing && store.phase == .ready }
+        XCTAssertEqual(controller.exitReturn?.selection(in: store.listing), store.visibleSessions.first { $0.id == created }?.ref,
+                       "listed and visible, so its History is shown")
+        XCTAssertNotNil(controller.exitReturn?.selection(in: store.listing))
         let settled = rounds.values.count
         try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertEqual(rounds.values.count, settled, "no rounds after the final one")
@@ -311,21 +320,25 @@ final class SessionSyncTests: XCTestCase {
         XCTAssertNil(controller.tab(forSession: second))
         XCTAssertEqual(controller.entry("new-1")?.title, "New session")
 
-        // A late result for another view, or after the tab was closed, is ignored.
+        // A late result for another run, or after the final looks ended, is ignored.
+        let serial = try XCTUnwrap(controller.entry("new-1")?.serial)
         let request = NewSessionSync.Request(home: box.home, folder: box.project, known: [], unrelated: [])
         var unique = NewSessionSync.Result()
         unique.matches = [LocalSession(id: created, cwd: box.project, project: nil, title: "Stale", interactive: true,
                                        lastActivity: nil, directory: box.home.sessionDirectory(created))]
-        controller.applySync(unique, to: .init(id: "new-1", view: FreehandTerminalView(frame: .zero), request: request,
-                                               final: false))
+        controller.applySync(unique, to: .init(id: "new-1", serial: serial &+ 1000, request: request, final: false))
         XCTAssertNil(controller.entry("new-1")?.discovered)
 
+        // Ambiguous at exit: the return gives the choice to the user, never the newest session.
         view.send(txt: "quit\r")
-        await waitFor("ended") { controller.entry("new-1")?.ended != nil }
+        await waitFor("ended") { controller.entry("new-1") == nil }
         await waitFor("sync stopped") { !controller.isSyncingSessions }
-        controller.close("new-1")
-        controller.applySync(unique, to: .init(id: "new-1", view: view, request: request, final: true))
+        XCTAssertNil(controller.finishing("new-1"))
+        XCTAssertEqual(controller.exitReturn?.pending, false)
+        XCTAssertNil(controller.exitReturn?.session)
+        controller.applySync(unique, to: .init(id: "new-1", serial: serial, request: request, final: true))
         XCTAssertTrue(controller.terminals.isEmpty)
+        XCTAssertNil(controller.exitReturn?.session, "a late result changes nothing")
     }
 
     /// Without a list taken before launch (here a direct start), nothing is ever looked for or claimed.
@@ -346,7 +359,10 @@ final class SessionSyncTests: XCTestCase {
         XCTAssertNil(controller.entry("new-1")?.discovered)
         XCTAssertTrue(rounds.values.isEmpty)
         view.send(txt: "quit\r")
-        await waitFor("ended") { controller.entry("new-1")?.ended != nil }
+        await waitFor("ended") { controller.terminals.isEmpty }
+        XCTAssertTrue(controller.finishing.isEmpty, "no final looks without a baseline")
+        XCTAssertEqual(controller.exitReturn?.pending, false)
+        XCTAssertNil(controller.exitReturn?.session, "nothing to show: the user chooses")
     }
 
     // MARK: Regressions
@@ -380,10 +396,13 @@ final class SessionSyncTests: XCTestCase {
         await waitFor("store") { store.phase == .ready }
         XCTAssertTrue(listed().isEmpty)
         XCTAssertFalse(store.visibleSessions.contains { $0.id == created })
-        XCTAssertEqual(controller.terminals.map(\.id), ["new-1"], "the terminal stays in the tab strip")
+        XCTAssertEqual(controller.activityItems.map(\.target), [.conversation("new-1")], "the terminal stays reachable")
         await waitFor("ready") { box.step == "ready\n" }
         try XCTUnwrap(controller.entry("new-1")).view.send(txt: "quit\r")
-        await waitFor("ended") { controller.entry("new-1")?.ended != nil }
+        await waitFor("ended") { controller.terminals.isEmpty }
+        await waitFor("sync stopped") { !controller.isSyncingSessions }
+        XCTAssertEqual(controller.exitReturn?.session?.id, created, "uniquely matched")
+        XCTAssertNil(controller.exitReturn?.selection(in: store.listing), "but hidden: no row is restored or shown")
     }
 
     /// F2: two confirmed matches are ambiguous even while another new name is unreadable; a different single match is
@@ -397,7 +416,8 @@ final class SessionSyncTests: XCTestCase {
         controller.startNew(.init(folder: box.project, name: "Project", home: box.home), try box.plan(box.project), known: [])
         let view = try XCTUnwrap(controller.entry("new-1")?.view)
         let target = ResumeController.SyncTarget(
-            id: "new-1", view: view, request: .init(home: box.home, folder: box.project, known: [], unrelated: []), final: false)
+            id: "new-1", serial: try XCTUnwrap(controller.entry("new-1")?.serial),
+            request: .init(home: box.home, folder: box.project, known: [], unrelated: []), final: false)
         func apply(_ matches: [LocalSession], complete: Bool) {
             controller.applySync(NewSessionSync.Result(matches: matches, complete: complete), to: target)
         }
@@ -417,7 +437,7 @@ final class SessionSyncTests: XCTestCase {
         XCTAssertEqual(controller.entry("new-1")?.title, "Later")
         await waitFor("ready") { box.step == "ready\n" }
         view.send(txt: "quit\r")
-        await waitFor("ended") { controller.entry("new-1")?.ended != nil }
+        await waitFor("ended") { controller.terminals.isEmpty }
     }
 
     /// F3: A exits before creating anything; B starts in the same folder at once and creates its session before A's
@@ -431,25 +451,32 @@ final class SessionSyncTests: XCTestCase {
         let target = ResumeController.NewTarget(folder: box.project, name: "Project", home: box.home)
         controller.startNew(target, try box.plan(box.project), known: [])
         let viewA = try XCTUnwrap(controller.entry("new-1")?.view)
+        let serialA = try XCTUnwrap(controller.entry("new-1")?.serial)
         await waitFor("ready") { box.step == "ready\n" }
         viewA.send(txt: "quit\r")
-        await waitFor("A ended") { controller.entry("new-1")?.ended != nil }
-        XCTAssertEqual(controller.entry("new-1")?.needsSessionSync, true, "A's final look is still due")
+        await waitFor("A ended") { controller.entry("new-1") == nil }
+        XCTAssertEqual(controller.finishing("new-1")?.needsSessionSync, true, "A's final look is still due")
+        XCTAssertEqual(controller.exitReturn?.pending, true, "the shown tab's return waits for it")
 
         controller.startNew(target, try box.plan(box.project), known: [])
+        XCTAssertNil(controller.exitReturn, "B's launch is the user's navigation; A's return is dropped")
+        XCTAssertEqual(controller.finishing("new-1")?.sync.limit, [], "fenced to the names B listed before launch")
         let viewB = try XCTUnwrap(controller.entry("new-2")?.view)
+        let serialB = try XCTUnwrap(controller.entry("new-2")?.serial)
         try box.session(created, cwd: box.project)
         let request = NewSessionSync.Request(home: box.home, folder: box.project, known: [], unrelated: [])
         let result = NewSessionSync.Result(matches: [box.match(created)])
-        controller.applySync(result, to: .init(id: "new-1", view: viewA, request: request, final: true))
-        XCTAssertNil(controller.entry("new-1")?.discovered)
-        controller.applySync(result, to: .init(id: "new-2", view: viewB, request: request, final: false))
+        controller.applySync(result, to: .init(id: "new-1", serial: serialA, request: request, final: true))
+        XCTAssertNil(controller.finishing("new-1"), "A's last look is done")
+        XCTAssertTrue(controller.syncedSessions.isEmpty, "A claimed nothing")
+        XCTAssertEqual(controller.selectedID, "new-2", "A's late result never changes the selection")
+        controller.applySync(result, to: .init(id: "new-2", serial: serialB, request: request, final: false))
         XCTAssertEqual(controller.tab(forSession: created)?.id, "new-2")
         let fenced = NewSessionSync.Request(home: box.home, folder: box.project, known: [], unrelated: [], limit: [])
         XCTAssertEqual(NewSessionSync.scan(fenced, list: { try SessionDiscovery.sessionIDs(home: $0) },
                                            load: { try SessionDiscovery.load(home: $0, id: $1) }), NewSessionSync.Result())
         viewB.send(txt: "quit\r")
-        await waitFor("B ended") { controller.entry("new-2")?.ended != nil }
+        await waitFor("B ended") { controller.terminals.isEmpty }
     }
 
     /// Round 2, F1: A runs in one folder; B is launched in another. After B has listed its baseline and while its final
@@ -481,18 +508,21 @@ final class SessionSyncTests: XCTestCase {
 
         viewA.send(txt: "create\r")
         await waitFor("A created its session") { box.step == "create\n" }
+        let serialA = try XCTUnwrap(controller.entry("new-1")?.serial)
         viewA.send(txt: "quit\r")
-        await waitFor("A ended") { controller.entry("new-1")?.ended != nil }
-        XCTAssertNil(controller.entry("new-1")?.discovered, "no look succeeded before A exited")
-        XCTAssertEqual(controller.entry("new-1")?.needsSessionSync, true, "A's final look is due")
+        await waitFor("A ended") { controller.entry("new-1") == nil }
+        XCTAssertNil(controller.finishing("new-1")?.discovered, "no look succeeded before A exited")
+        XCTAssertEqual(controller.finishing("new-1")?.needsSessionSync, true, "A's final look is due")
 
         gate.signal()
         await settle(controller)
         XCTAssertNil(controller.error)
-        XCTAssertEqual(controller.terminals.map(\.id), ["new-1", "new-2"])
+        XCTAssertEqual(controller.terminals.map(\.id), ["new-2"])
         XCTAssertEqual(controller.entry("new-2")?.knownSessions, [], "B's baseline predates A's session")
-        XCTAssertEqual(controller.entry("new-1")?.needsSessionSync, true, "B's launch in another folder kept A's final look")
+        XCTAssertEqual(controller.finishing("new-1")?.needsSessionSync, true, "B's launch in another folder kept A's final look")
+        XCTAssertNil(controller.finishing("new-1")?.sync.limit, "and did not fence it")
         let viewB = try XCTUnwrap(controller.entry("new-2")?.view)
+        let serialB = try XCTUnwrap(controller.entry("new-2")?.serial)
 
         // Each tab's look as a round takes it.
         let list: (FreehandHome) throws -> Set<String> = { try SessionDiscovery.sessionIDs(home: $0) }
@@ -500,21 +530,22 @@ final class SessionSyncTests: XCTestCase {
         let requestA = NewSessionSync.Request(home: box.home, folder: box.project, known: [], unrelated: [])
         let lookA = NewSessionSync.scan(requestA, list: list, load: load)
         XCTAssertEqual(lookA?.unique?.id, created)
-        controller.applySync(lookA, to: .init(id: "new-1", view: viewA, request: requestA, final: true))
-        XCTAssertEqual(controller.entry("new-1")?.discovered?.id, created, "A's own session, not fenced by B's launch")
-        XCTAssertEqual(controller.entry("new-1")?.needsSessionSync, false, "the final look is done")
+        let changes = controller.newSessionsChanged
+        controller.applySync(lookA, to: .init(id: "new-1", serial: serialA, request: requestA, final: true))
+        XCTAssertEqual(controller.newSessionsChanged, changes + 1, "A's own session is matched and the list reloads")
+        XCTAssertNil(controller.finishing("new-1"), "the final look is done")
 
         let requestB = NewSessionSync.Request(home: box.home, folder: box.other, known: [], unrelated: [])
         let lookB = NewSessionSync.scan(requestB, list: list, load: load)
         XCTAssertEqual(lookB?.matches, [])
         XCTAssertEqual(lookB?.unrelated, [created], "recorded in A's folder, so never B's")
-        controller.applySync(lookB, to: .init(id: "new-2", view: viewB, request: requestB, final: false))
+        controller.applySync(lookB, to: .init(id: "new-2", serial: serialB, request: requestB, final: false))
         XCTAssertNil(controller.entry("new-2")?.discovered)
-        XCTAssertEqual(controller.tab(forSession: created)?.id, "new-1")
+        XCTAssertNil(controller.tab(forSession: created), "B never claims it")
 
         await waitFor("B ready") { box.step == "ready\n" }
         viewB.send(txt: "quit\r")
-        await waitFor("B ended") { controller.entry("new-2")?.ended != nil }
+        await waitFor("B ended") { controller.terminals.isEmpty }
     }
 
     /// Round 2, F2: the shown new tab of a pinned worktree finds a session whose parent project is hidden. Showing the
@@ -579,7 +610,8 @@ final class SessionSyncTests: XCTestCase {
         XCTAssertEqual(shown(), NewSessionSelection.Shown())
         await waitFor("ready") { box.step == "ready\n" }
         try XCTUnwrap(controller.entry("new-1")).view.send(txt: "quit\r")
-        await waitFor("ended") { controller.entry("new-1")?.ended != nil }
+        await waitFor("ended") { controller.terminals.isEmpty }
+        XCTAssertNil(controller.exitReturn, "History was shown: a background exit never navigates")
     }
 
     /// F4: with history H selected, a launched tab's found session becomes the sidebar selection once listed (so Back to
@@ -648,8 +680,9 @@ final class SessionSyncTests: XCTestCase {
         view.send(txt: "create\r")
         await waitFor("created") { box.step == "create\n" }
         view.send(txt: "quit\r")
-        await waitFor("ended") { controller.entry("new-1")?.ended != nil }
-        XCTAssertNil(controller.entry("new-1")?.discovered, "no look succeeded before A exited")
+        await waitFor("ended") { controller.entry("new-1") == nil }
+        XCTAssertNil(controller.finishing("new-1")?.discovered, "no look succeeded before A exited")
+        XCTAssertEqual(controller.exitReturn?.pending, true)
 
         let b = "20261216-200005-ffffff"
         try FileManager.default.createDirectory(atPath: box.home.sessionDirectory(b), withIntermediateDirectories: true)
@@ -661,8 +694,9 @@ final class SessionSyncTests: XCTestCase {
         XCTAssertEqual(lookOne?.complete, false, "B's metadata is not written yet")
         XCTAssertEqual(lookOne?.candidates, [created, b])
         controller.applySync(lookOne, to: first)
-        XCTAssertNil(controller.entry("new-1")?.discovered, "not unique while B is unreadable")
-        XCTAssertEqual(controller.entry("new-1")?.needsSessionSync, true, "an incomplete final look is retried")
+        XCTAssertNil(controller.finishing("new-1")?.discovered, "not unique while B is unreadable")
+        XCTAssertEqual(controller.finishing("new-1")?.needsSessionSync, true, "an incomplete final look is retried")
+        XCTAssertEqual(controller.exitReturn?.pending, true, "the return waits; nothing is shown meanwhile")
 
         // B finishes writing (another folder); a session appears in A's folder after that look.
         try box.session(b, cwd: box.other)
@@ -675,10 +709,11 @@ final class SessionSyncTests: XCTestCase {
         XCTAssertEqual(lookTwo?.unique?.id, created)
         XCTAssertEqual(lookTwo?.unrelated, [b])
         controller.applySync(lookTwo, to: retry)
-        XCTAssertEqual(controller.entry("new-1")?.discovered?.id, created, "the ended placeholder joins its saved session")
-        XCTAssertEqual(controller.entry("new-1")?.needsSessionSync, false, "a complete look ends the final looks")
+        XCTAssertEqual(controller.exitReturn?.session?.id, created, "the shown tab returns to its own saved session")
+        XCTAssertEqual(controller.exitReturn?.pending, false)
+        XCTAssertNil(controller.finishing("new-1"), "a complete look ends the final looks")
         XCTAssertNil(controller.tab(forSession: late))
-        XCTAssertEqual(controller.syncedSessions.map(\.id), [created])
+        XCTAssertTrue(controller.finishing.isEmpty && controller.terminals.isEmpty, "nothing is kept once they end")
     }
 
     /// Round 3, F1: a name that stays unreadable cannot keep an ended tab looking; the looks end after `finalSyncLooks`.
@@ -698,7 +733,7 @@ final class SessionSyncTests: XCTestCase {
         viewA.send(txt: "create\r")
         await waitFor("created") { box.step == "create\n" }
         viewA.send(txt: "quit\r")
-        await waitFor("A ended") { controller.entry("new-1")?.ended != nil }
+        await waitFor("A ended") { controller.entry("new-1") == nil }
 
         let stuck = "20261216-200005-ffffff"  // never gets its metadata
         try FileManager.default.createDirectory(atPath: box.home.sessionDirectory(stuck), withIntermediateDirectories: true)
@@ -720,16 +755,18 @@ final class SessionSyncTests: XCTestCase {
             XCTAssertEqual(result?.complete, false)
             XCTAssertEqual(result?.candidates.contains(fromC), false)
             controller.applySync(result, to: retry)
+            XCTAssertNil(controller.finishing("new-1")?.discovered, "never unique while a candidate is unreadable")
             looks += 1
         }
         XCTAssertEqual(looks, 3, "bounded although a name stays unreadable")
-        XCTAssertEqual(controller.entry("new-1")?.needsSessionSync, false)
-        XCTAssertNil(controller.entry("new-1")?.discovered, "never unique while a candidate is unreadable")
+        XCTAssertNil(controller.finishing("new-1"), "the looks ended and nothing of the tab is kept")
         XCTAssertNil(controller.tab(forSession: fromC))
+        XCTAssertNil(controller.exitReturn, "C's launch superseded A's return")
+        XCTAssertEqual(controller.selectedID, "new-2")
 
         await waitFor("C ready") { box.step == "ready\n" }
         viewC.send(txt: "quit\r")
-        await waitFor("C ended") { controller.entry("new-2")?.ended != nil }
+        await waitFor("C ended") { controller.terminals.isEmpty }
     }
 
     /// Round 3, F2: a confirmed session's metadata cannot be read during the Refresh its discovery asked for, and reads fine
@@ -896,11 +933,13 @@ final class SessionSyncTests: XCTestCase {
         await waitFor("refresh after hiding") { store.phase == .ready }
         XCTAssertNil(store.settingsError)
         XCTAssertTrue(listed().isEmpty)
-        XCTAssertEqual(controller.terminals.map(\.id), ["new-1"], "the terminal stays in the tab strip")
+        XCTAssertEqual(controller.activityItems.map(\.target), [.conversation("new-1")], "the terminal stays reachable")
+        XCTAssertFalse(controller.activityItems.contains { $0.label.contains(box.other) || $0.label.contains(alias) },
+                       "no hidden path in Activity")
 
         await waitFor("ready") { box.step == "ready\n" }
         try XCTUnwrap(controller.entry("new-1")).view.send(txt: "quit\r")
-        await waitFor("ended") { controller.entry("new-1")?.ended != nil }
+        await waitFor("ended") { controller.terminals.isEmpty }
     }
 
     /// Round 4, F1: a found session's alias is captured afresh whenever it is tracked again: an older capture (the alias
@@ -1062,7 +1101,7 @@ final class SessionSyncTests: XCTestCase {
 
         await waitFor("ready") { box.step == "ready\n" }
         try XCTUnwrap(controller.entry("new-1")).view.send(txt: "quit\r")
-        await waitFor("ended") { controller.entry("new-1")?.ended != nil }
+        await waitFor("ended") { controller.terminals.isEmpty }
     }
 }
 
@@ -1136,7 +1175,8 @@ extension SessionSyncTests {
         controller.startNew(.init(folder: box.project, name: "Project", home: box.home), try box.plan(box.project), known: [])
         await waitFor("ready") { box.step == "ready\n" }
         let target = try XCTUnwrap(controller.syncTargets().first)
-        target.view.send(txt: "create\r")
+        let view = try XCTUnwrap(controller.terminal)
+        view.send(txt: "create\r")
         await waitFor("created") { box.step == "create\n" }
         let session = try SessionDiscovery.load(home: box.home, id: created)
         let stale = NewSessionSync.Result(matches: [session], complete: true)
@@ -1148,23 +1188,26 @@ extension SessionSyncTests {
         XCTAssertEqual(controller.syncedSessions, [saved])
         XCTAssertEqual(controller.reservation(matching: .capture(box.project))?.id, "new-1")
         XCTAssertNil(controller.selected?.sessionID)
-        XCTAssertTrue(controller.terminal === target.view)
+        XCTAssertEqual(controller.selected?.serial, target.serial)
         let next = try XCTUnwrap(controller.syncTargets().first)
         controller.applySync(.init(matches: [saved.withTitle("Later title")], complete: true), to: next)
         XCTAssertEqual(controller.selected?.title, "Later title")
-        target.view.send(txt: "quit\r")
+        view.send(txt: "quit\r")
         await waitFor("exit") { !controller.hasChild }
 
         // A rename during the first post-exit look must invalidate the old title, not the fence.
         let last = try XCTUnwrap(controller.syncTargets().first)
+        XCTAssertTrue(last.final)
+        XCTAssertEqual(last.serial, target.serial, "the same run, after its terminal was released")
         let final = try SessionRename.save("After exit", for: saved, home: box.home)
         controller.didRename(final)
         controller.applySync(.init(matches: [saved], candidates: [created]), to: last)
+        XCTAssertEqual(controller.syncedSessions, [final], "the rename reached the ended tab's match")
         let retry = try XCTUnwrap(controller.syncTargets().first)
         XCTAssertEqual(retry.request.limit, [created])
         controller.applySync(.init(matches: [final, box.match(second)], candidates: [created, second]), to: retry)
-        XCTAssertEqual(controller.entry("new-1")?.title, "After exit")
-        XCTAssertEqual(controller.syncedSessions, [final])
+        XCTAssertNil(controller.finishing("new-1"))
+        XCTAssertEqual(controller.exitReturn?.session?.title, "After exit")
     }
 }
 

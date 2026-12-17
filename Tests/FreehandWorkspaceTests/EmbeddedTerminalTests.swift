@@ -324,14 +324,24 @@ final class EmbeddedTerminalTests: XCTestCase {
         XCTAssertEqual(controller.terminals.count, 1)
         XCTAssertEqual(calls.values.count, 2, "no preflight for a session that already has a tab")
 
-        await waitFor("exit") { controller.shownTerminal?.ended != nil }
-        XCTAssertEqual(controller.shownTerminal?.ended, "Freehand exited with code 3.")
+        // A failed exit: the tab goes at once, History of the same session is shown and the reason is kept inline.
+        await waitFor("exit") { controller.terminals.isEmpty }
+        XCTAssertEqual(controller.exitFailure?.message, "Freehand exited with code 3.")
+        XCTAssertEqual(controller.exitFailure?.tab, box.id)
+        XCTAssertNil(controller.selectedID)
+        XCTAssertNil(controller.terminal)
+        XCTAssertEqual(controller.exitReturn?.session?.id, box.id)
         XCTAssertTrue(window.styleMask.contains(.closable))
-        XCTAssertFalse(controller.isBusy, "an ended terminal does not hold the browser")
-        XCTAssertEqual(controller.terminals.count, 1, "the ended terminal stays until Back to History")
-        controller.request(try box.session(), home: box.home, destination: .embedded)  // no implicit restart
-        XCTAssertEqual(calls.values.count, 2)
-        XCTAssertTrue(controller.terminal === view)
+        XCTAssertFalse(controller.isBusy, "an exit does not hold the browser")
+        XCTAssertEqual(calls.values.count, 2, "nothing restarts by itself")
+
+        // Resume Here is offered without dismissing the error first: an explicit request checks the session again.
+        controller.request(try box.session(), home: box.home, destination: .embedded)
+        await waitFor("confirmation") { isConfirming(controller) }
+        XCTAssertEqual(calls.values.count, 3)
+        XCTAssertNotNil(controller.exitFailure)
+        controller.cancelConfirmation()
+        XCTAssertTrue(controller.terminals.isEmpty)
 
         var resolved = [CChar](repeating: 0, count: Int(PATH_MAX))
         XCTAssertNotNil(realpath(box.project, &resolved))
@@ -340,12 +350,7 @@ final class EmbeddedTerminalTests: XCTestCase {
             "pwd=\(box.project)", "phys=\(String(cString: resolved))", "home=\(box.home.path)", "term=xterm-256color",
             "program=unset", "args=2|--resume|\(box.id)", "tty=yes", "input=no"
         ])
-
-        controller.close(box.id)
         XCTAssertEqual(controller.phase, .idle)
-        XCTAssertNil(controller.terminal)
-        XCTAssertNil(controller.selectedID)
-        XCTAssertTrue(controller.terminals.isEmpty)
     }
 
     /// Two real, simultaneous PTYs for different sessions: switching, focus, deduplication by full session ID,
@@ -455,31 +460,26 @@ final class EmbeddedTerminalTests: XCTestCase {
         XCTAssertEqual(calls.values.count, 4)
         controller.error = nil
 
-        // A natural exit in the background changes only that tab: no selection or focus change.
+        // A natural exit in the background removes only that tab: no selection, focus or return change.
         viewA.send(txt: "quit\r")
-        await waitFor("A exit") { controller.entry(a)?.ended != nil }
-        XCTAssertEqual(controller.entry(a)?.ended, "Freehand exited with code 7.")
+        await waitFor("A exit") { controller.entry(a) == nil }
+        XCTAssertEqual(controller.terminals.map(\.id), [b])
+        XCTAssertEqual(controller.exitFailure?.message, "Freehand exited with code 7.", "a nonzero status is reported")
+        XCTAssertNil(controller.exitReturn, "a background exit never navigates")
         XCTAssertEqual(controller.selectedID, b)
         XCTAssertTrue(window.firstResponder === viewB)
         XCTAssertEqual(controller.entry(b)?.state, .running)
         XCTAssertEqual(kill(pidB, 0), 0)
         XCTAssertFalse(window.styleMask.contains(.closable), "B still holds the window")
-
-        // The ended tab is retained and shown again; requesting it starts nothing.
-        controller.request(try box.session(a), home: box.home, destination: .embedded)
-        XCTAssertEqual(controller.selectedID, a)
-        XCTAssertTrue(controller.entry(a)?.view === viewA)
-        XCTAssertEqual(calls.values.count, 4)
         controller.requestStop(a)
         XCTAssertNil(controller.stopConfirmation, "an ended child has nothing to stop")
 
-        // Closed explicitly, it can be resumed again as a new child.
-        controller.close(a)
-        XCTAssertNil(controller.entry(a))
-        XCTAssertNil(controller.selectedID)
+        // Resumed again with one explicit request: checked, a new child, never the old terminal.
         try await resume(a)
+        XCTAssertEqual(calls.values.count, 6)
         let viewA2 = try XCTUnwrap(controller.entry(a)?.view)
         XCTAssertFalse(viewA2 === viewA)
+        XCTAssertNil(controller.exitFailure, "the new run clears the earlier failure of that tab")
         let pidA2 = viewA2.process.shellPid
 
         // Stop… is pinned to its session: switching is held while it is confirmed, and only that child stops.
@@ -497,15 +497,20 @@ final class EmbeddedTerminalTests: XCTestCase {
         controller.requestStop(a)  // a background tab
         controller.confirmStop(a)
         XCTAssertNil(controller.stopConfirmation)
-        await waitFor("A stop") { controller.entry(a)?.ended != nil }
-        XCTAssertEqual(controller.entry(a)?.ended, "Stopped from the app.")
+        await waitFor("A stop") { controller.entry(a) == nil }
+        XCTAssertNil(controller.exitFailure, "a confirmed stop is not an error")
+        XCTAssertNil(controller.exitReturn)
         XCTAssertEqual(kill(pidA2, 0), -1, "the stopped child was reaped")
         XCTAssertEqual(controller.selectedID, b)
         XCTAssertEqual(controller.entry(b)?.state, .running)
         XCTAssertEqual(kill(pidB, 0), 0)
 
+        // The shown tab exiting returns to its own History.
         viewB.send(txt: "quit\r")
-        await waitFor("B exit") { controller.entry(b)?.ended != nil }
+        await waitFor("B exit") { controller.terminals.isEmpty }
+        XCTAssertNil(controller.selectedID)
+        XCTAssertEqual(controller.exitReturn?.session?.id, b)
+        XCTAssertEqual(controller.exitFailure?.tab, b)
         XCTAssertTrue(window.styleMask.contains(.closable))
         XCTAssertEqual(kill(pidB, 0), -1)
         XCTAssertTrue(opened.values.isEmpty)
@@ -583,12 +588,12 @@ final class EmbeddedTerminalTests: XCTestCase {
         XCTAssertEqual(controller.terminals.map(\.id), [a, b])
         XCTAssertEqual(calls.values, [c, c])
 
-        await waitFor("A stopped") { controller.entry(a)?.ended != nil }
-        if controller.entry(b)?.isAlive == true {
+        await waitFor("A stopped") { controller.entry(a) == nil }
+        if controller.entry(b) != nil {
             XCTAssertTrue(replies.values.isEmpty, "quit waits for every child")
         }
-        await waitFor("B killed") { controller.entry(b)?.ended != nil }
-        XCTAssertEqual(controller.terminals.map(\.ended), ["Stopped from the app.", "Stopped from the app."])
+        await waitFor("B killed") { controller.terminals.isEmpty }
+        XCTAssertNil(controller.exitFailure, "stopped by Quit, not a failure")
         XCTAssertEqual(replies.values, [true], "answered once, after the last child")
         XCTAssertTrue(pids.allSatisfy { kill($0, 0) == -1 }, "every child was reaped")
         XCTAssertTrue(window.styleMask.contains(.closable))
@@ -622,8 +627,8 @@ final class EmbeddedTerminalTests: XCTestCase {
         XCTAssertEqual(controller.prepareToQuit { _ in true }, .terminateCancel, "one pending quit at a time")
         XCTAssertEqual(controller.entry(box.id)?.state, .stopping)
 
-        await waitFor("stop") { controller.shownTerminal?.ended != nil }
-        XCTAssertEqual(controller.shownTerminal?.ended, "Stopped from the app.")
+        await waitFor("stop") { controller.terminals.isEmpty }
+        XCTAssertNil(controller.exitFailure, "stopped by Quit, not a failure")
         XCTAssertEqual(replies.values, [true])
         XCTAssertEqual(kill(pid, 0), -1, "the child was reaped")
         XCTAssertEqual(controller.prepareToQuit { _ in XCTFail("no child"); return false }, .terminateNow)
@@ -638,9 +643,11 @@ final class EmbeddedTerminalTests: XCTestCase {
         let gone = box.root.appendingPathComponent("deleted folder").path
         let plan = ResumePlan(sessionID: box.id, cwd: gone, executable: box.executable, freehandHome: box.home.path)
         controller.start(.init(session: try box.session(), home: box.home, destination: .embedded), plan)
-        await waitFor("exit") { controller.shownTerminal?.ended != nil }
-        XCTAssertTrue(controller.shownTerminal?.ended?.contains("could not enter the working folder") == true,
-                      controller.shownTerminal?.ended ?? "")
+        await waitFor("exit") { controller.exitFailure != nil }
+        XCTAssertTrue(controller.exitFailure?.message.contains("could not enter the working folder") == true,
+                      controller.exitFailure?.message ?? "")
+        XCTAssertTrue(controller.terminals.isEmpty)
+        XCTAssertEqual(controller.exitReturn?.session?.id, box.id, "its History is shown with the reason")
         XCTAssertFalse(FileManager.default.fileExists(atPath: box.output), "freehand must not run elsewhere")
     }
 }
@@ -772,7 +779,7 @@ extension EmbeddedTerminalTests {
         XCTAssertTrue(controller.select(first.id))
         controller.openShell(first, store: store)
         XCTAssertTrue(controller.shell(for: first)?.view === one)
-        XCTAssertEqual(controller.shellInput, first.shellKey)
+        XCTAssertEqual(controller.shellInput, controller.shell(for: first)?.id)
         XCTAssertTrue(controller.select(next))
         XCTAssertTrue(controller.select(first.id))
         XCTAssertNil(controller.shellInput, "return to a conversation does not target its shell")
@@ -807,41 +814,92 @@ extension EmbeddedTerminalTests {
         await waitFor("ready") { !box.contents(entry.id, "ready").isEmpty }
         controller.showShell(entry, visible: false)
         controller.stop(entry.id)
-        await waitFor("Freehand exit") { controller.selected?.ended != nil }
-        XCTAssertTrue(controller.hasChild)
-        controller.close(entry.id)
-        XCTAssertEqual(controller.shellStop?.id, entry.shellKey)
+        await waitFor("Freehand exit") { controller.terminals.isEmpty }
+        XCTAssertTrue(controller.hasChild, "the hidden shell keeps running")
+        XCTAssertTrue(shell.process.running)
+        let lone = try XCTUnwrap(controller.shells.values.first)
+        XCTAssertTrue(lone.view === shell)
+        XCTAssertNil(lone.owner, "on its own once its Freehand has exited")
+        XCTAssertNil(controller.selectedID)
+        XCTAssertEqual(controller.exitReturn?.session?.id, entry.id, "the conversation's History, not the shell")
+        XCTAssertNil(controller.exitFailure, "a confirmed stop is not an error")
+
+        // Reachable from Activity without counting as a live conversation; shown on its own, with keyboard input.
+        XCTAssertEqual(controller.activityItems.map(\.target), [.shell(lone.id)])
+        XCTAssertEqual(controller.activityItems.first?.alone, true)
+        XCTAssertEqual(controller.activitySummary.label, "1 shell")
+        XCTAssertTrue(controller.selectShell(lone.id))
+        XCTAssertEqual(controller.shownShell, lone.id)
+        XCTAssertEqual(controller.shellInput, lone.id)
+        XCTAssertNil(controller.exitReturn, "choosing the shell supersedes the return")
+        controller.requestShellStop(lone.id)
+        XCTAssertEqual(controller.shellStop?.id, lone.id)
         controller.cancelShellStop()
-        XCTAssertEqual(controller.prepareToQuit { $0.isEmpty }, .terminateCancel)
+
+        // The same conversation resumes normally; the new run never adopts the shell.
+        controller.start(.init(session: try box.session(), home: box.home, destination: .embedded), box.plan(box.id))
+        let rerun = try XCTUnwrap(controller.entry(box.id))
+        XCTAssertNotEqual(rerun.serial, entry.serial)
+        XCTAssertNil(controller.shell(for: rerun))
+        XCTAssertNil(controller.shells[lone.id]?.owner)
+        XCTAssertNil(controller.shownShell, "showing the new run replaces the lone shell")
+        XCTAssertEqual(controller.activityItems.map(\.target), [.conversation(box.id), .shell(lone.id)])
+        await waitFor("rerun started") { rerun.view.process.shellPid > 0 }
+
+        XCTAssertEqual(controller.prepareToQuit { _ in false }, .terminateCancel, "declining keeps both")
         XCTAssertTrue(shell.process.running)
         var replies: [Bool] = []
         controller.replyToQuit = { replies.append($0) }
-        XCTAssertEqual(controller.prepareToQuit { $0.map(\.id) == [entry.id] }, .terminateLater)
+        XCTAssertEqual(controller.prepareToQuit { $0.map(\.id) == [box.id] }, .terminateLater)
         await waitFor("shell reaped") { replies == [true] }
         XCTAssertFalse(shell.process.running)
         XCTAssertFalse(controller.hasChild)
+        XCTAssertTrue(controller.shells.isEmpty, "a lone shell is removed once it ends")
     }
 
-    @MainActor func testEndTerminalAndCloseEndedTabAreSeparateFromFreehandStop() async throws {
+    /// Only a lone shell runs: Quit still asks once (with no Freehand listed) and waits for it.
+    @MainActor func testQuitAsksForALoneShell() async throws {
+        let box = try Sandbox(script: echoingCLI)
+        defer { box.remove() }
+        let (controller, store, entry) = try await shellFixture(box)
+        let shell = try await launchShell(entry, controller, store)
+        entry.view.send(txt: "quit\r")
+        await waitFor("Freehand exit") { controller.terminals.isEmpty }
+        XCTAssertEqual(controller.runningShells.map(\.view), [shell])
+        var asked: [[String]] = []
+        XCTAssertEqual(controller.prepareToQuit { asked.append($0.map(\.id)); return false }, .terminateCancel)
+        XCTAssertEqual(asked, [[]], "asked once, although no Freehand runs")
+        var replies: [Bool] = []
+        controller.replyToQuit = { replies.append($0) }
+        XCTAssertEqual(controller.prepareToQuit { $0.isEmpty }, .terminateLater)
+        await waitFor("shell reaped") { replies == [true] }
+        XCTAssertFalse(controller.hasChild)
+    }
+
+    @MainActor func testEndTerminalIsSeparateFromFreehandStopAndOutlivesIt() async throws {
         let box = try Sandbox(script: echoingCLI)
         defer { box.remove() }
         let (controller, store, entry) = try await shellFixture(box)
         _ = try await launchShell(entry, controller, store)
-        controller.requestShellStop(entry)
-        controller.confirmShellStop(entry.shellKey)
+        let firstID = try XCTUnwrap(controller.shell(for: entry)?.id)
+        controller.requestShellStop(firstID)
+        controller.confirmShellStop(firstID)
         await waitFor("first shell exit") { controller.shell(for: entry)?.live == false }
         XCTAssertTrue(entry.view.process.running)
         controller.dismissShell(entry)
         XCTAssertTrue(controller.shells.isEmpty)
         let shell = try await launchShell(entry, controller, store)
+        let id = try XCTUnwrap(controller.shell(for: entry)?.id)
+        XCTAssertNotEqual(id, firstID, "shell IDs are never reused")
         entry.view.send(txt: "quit\r")
-        await waitFor("Freehand ended") { controller.selected?.ended != nil }
-        controller.close(entry.id)
-        XCTAssertEqual(controller.shellStop?.closingTab, true)
-        controller.confirmShellStop(entry.shellKey)
-        await waitFor("closed after reap") { controller.terminals.isEmpty }
+        await waitFor("Freehand ended") { controller.terminals.isEmpty }
+        XCTAssertTrue(shell.process.running, "Freehand's exit never stops its shell")
+        XCTAssertNil(controller.shellInput, "History is shown, not an implicit command prompt")
+        controller.requestShellStop(id)
+        controller.confirmShellStop(id)
+        await waitFor("shell reaped and removed") { controller.shells.isEmpty }
         XCTAssertFalse(shell.process.running)
-        XCTAssertTrue(controller.shells.isEmpty)
+        XCTAssertFalse(controller.hasChild)
     }
 
     @MainActor func testShellRefusesHiddenAndReplacedFolderAndCanceledLaunch() async throws {
@@ -870,6 +928,82 @@ extension EmbeddedTerminalTests {
         XCTAssertTrue(controller.shells.isEmpty)
         entry.view.send(txt: "quit\r")
         await waitFor("exit") { !controller.hasChild }
+    }
+
+    /// Compact width shows only the shell while its Freehand runs unseen. Activity marks what is on screen, and when that
+    /// Freehand exits the shell stays in front on its own, with its draft and keyboard, instead of History replacing it.
+    @MainActor func testCompactShellStaysInFrontWhenItsUnseenFreehandExits() async throws {
+        let box = try Sandbox(script: echoingCLI)
+        defer { box.remove() }
+        let (controller, store, entry) = try await shellFixture(box)
+        let shell = try await launchShell(entry, controller, store)
+        let id = try XCTUnwrap(controller.shell(for: entry)?.id)
+        XCTAssertEqual(controller.activityItems.map(\.target), [.conversation(entry.id), .shell(id)])
+        controller.reportDisplayed(.init(owner: entry.serial, freehand: true, shell: id), owner: entry.serial)
+        XCTAssertEqual(controller.activityItems.map(\.shown), [true, true], "wide: both panes")
+        controller.reportDisplayed(.init(owner: entry.serial, freehand: true, shell: nil), owner: entry.serial)
+        XCTAssertEqual(controller.activityItems.map(\.shown), [true, false], "a shell not on screen is not marked shown")
+        controller.reportDisplayed(.init(owner: entry.serial, freehand: false, shell: id), owner: entry.serial)
+        XCTAssertEqual(controller.activityItems.map(\.shown), [false, true], "compact: only the shell")
+
+        shell.send(txt: "echo dra")
+        entry.view.send(txt: "quit\r")
+        await waitFor("Freehand exit") { controller.terminals.isEmpty }
+        XCTAssertNil(controller.selectedID)
+        XCTAssertEqual(controller.shownShell, id, "the shell the user is in stays shown")
+        XCTAssertEqual(controller.shellInput, id)
+        XCTAssertNil(controller.exitReturn, "History does not replace it")
+        XCTAssertEqual(controller.exitFailure?.tab, entry.id, "the unexpected exit is still reported")
+        XCTAssertNil(controller.displayed)
+        XCTAssertNil(controller.shells[id]?.owner)
+        let items = controller.activityItems
+        XCTAssertEqual(items.map(\.target), [.shell(id)])
+        XCTAssertEqual(items.map(\.shown), [true])
+        XCTAssertEqual(items.map(\.alone), [true])
+        XCTAssertFalse(items[0].label.contains(box.root.path))
+        shell.send(txt: "ft > \"$OUT_DIR/\(entry.id).draft\"\r")
+        await waitFor("draft") { !box.contents(entry.id, "draft").isEmpty }
+        XCTAssertEqual(box.contents(entry.id, "draft"), "draft\n", "the shell draft was kept")
+        shell.send(txt: "exit\r")
+        await waitFor("shell exit") { !controller.hasChild }
+        XCTAssertNil(controller.shownShell)
+    }
+
+    /// An Activity entry built before its shell ended (its Freehand still runs, behind another conversation) is refused
+    /// before any navigation: no switch, no read mark, no keyboard request.
+    @MainActor func testStaleShellChoiceChangesNothing() async throws {
+        let box = try Sandbox(script: echoingCLI)
+        defer { box.remove() }
+        let (controller, store, entry) = try await shellFixture(box)
+        controller.probeTurn = { _ in .unknown }
+        let shell = try await launchShell(entry, controller, store)
+        let id = try XCTUnwrap(controller.shell(for: entry)?.id)
+        let next = Sandbox.ids[1]
+        controller.start(.init(session: try box.session(next), home: box.home, destination: .embedded), box.plan(next))
+        XCTAssertEqual(controller.selectedID, next)
+        let turn = ResumeController.TurnTarget(id: entry.id, view: entry.view, pid: entry.view.process.shellPid,
+                                               freehandHome: box.home.path, seen: false, visits: entry.view.turnVisits)
+        for sample: TurnSample in [.held, .released, .released] { controller.applyTurn(sample, to: turn) }
+        XCTAssertEqual(controller.unreadIDs, [entry.id])
+        let stale = controller.activityItems
+        XCTAssertTrue(stale.contains { $0.target == .shell(id) })
+
+        shell.send(txt: "exit\r")
+        await waitFor("shell ended") { controller.shells[id]?.live == false }
+        XCTAssertFalse(controller.choose(.shell(id)))
+        XCTAssertEqual(controller.selectedID, next, "the conversation did not switch")
+        XCTAssertEqual(controller.unreadIDs, [entry.id], "nothing was marked read")
+        XCTAssertNil(controller.shellInput)
+        XCTAssertNil(controller.focusRequest)
+        XCTAssertFalse(controller.choose(.conversation("20261216-999999-ffffff")), "an ended conversation too")
+        XCTAssertEqual(controller.selectedID, next)
+
+        XCTAssertTrue(controller.choose(.conversation(entry.id)))
+        XCTAssertEqual(controller.selectedID, entry.id)
+        XCTAssertTrue(controller.unreadIDs.isEmpty, "choosing it shows it")
+        entry.view.send(txt: "quit\r")
+        controller.entry(next)?.view.send(txt: "quit\r")
+        await waitFor("all exited") { !controller.hasChild }
     }
 
     func testProjectTerminalLayoutAndShellValidation() throws {
@@ -907,8 +1041,9 @@ extension EmbeddedTerminalTests {
                 XCTAssertEqual(controller.prepareToQuit { _ in true }, .terminateLater)
                 await waitFor("quit drains") { replies == [true] }
             } else {
-                controller.requestShellStop(entry)
-                controller.confirmShellStop(entry.shellKey)
+                let shellID = try XCTUnwrap(controller.shell(for: entry)?.id)
+                controller.requestShellStop(shellID)
+                controller.confirmShellStop(shellID)
                 await waitFor("shell ended") { !view.process.running }
                 XCTAssertTrue(entry.view.process.running)
                 entry.view.send(txt: "quit\r")
@@ -920,6 +1055,24 @@ extension EmbeddedTerminalTests {
 }
 
 extension EmbeddedTerminalTests {
+    @MainActor func testOutgoingPaneCannotReclaimStandaloneShellDuringTeardown() {
+        let window = makeWindow()
+        defer { window.close() }
+        let outgoing = TerminalContainer(frame: window.contentLayoutRect)
+        let standalone = TerminalContainer(frame: window.contentLayoutRect)
+        window.contentView?.addSubview(outgoing)
+        window.contentView?.addSubview(standalone)
+        let shell = WorkspaceTerminalView(frame: window.contentLayoutRect)
+        outgoing.show(shell)
+        standalone.show(shell)
+        window.makeFirstResponder(shell)
+        // SwiftUI may update the old compact pane after mounting the new one.
+        outgoing.show(shell)
+        outgoing.detach()
+        XCTAssertTrue(shell.superview === standalone)
+        XCTAssertTrue(window.firstResponder === shell)
+    }
+
     @MainActor func testShellMountCannotCaptureConversationPaste() async throws {
         let box = try Sandbox(script: echoingCLI)
         defer { box.remove() }

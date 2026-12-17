@@ -281,7 +281,7 @@ struct ResultLinksMenu: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .font(.caption)
+        .font(WorkspaceType.detail)
         .help(shown.count == 1 ? "\(shown[0].text)\n\(ResultLinks.historyHelp)" : ResultLinks.historyHelp)
         .accessibilityLabel(shown.count == 1 ? "Copy link in this message" : "Copy one of \(shown.count) links in this message")
     }

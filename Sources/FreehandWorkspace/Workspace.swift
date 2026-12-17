@@ -1,4 +1,59 @@
+import AppKit
 import SwiftUI
+
+/// Use the same face and metrics for live terminals and saved conversation text.
+enum ConversationTypography {
+    static let font: NSFont = {
+        let size: CGFloat = 14
+        return NSFont(name: "FiraCodeNerdFont-Regular", size: size)
+            ?? NSFont(name: "FiraCode Nerd Font", size: size)
+            ?? NSFont(name: "Menlo-Regular", size: size)
+            ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }()
+    static let historyFont = Font(font)
+}
+
+/// Keep navigation in the system face. Only conversation text and paths need fixed-width letters.
+enum WorkspaceType {
+    static let title = Font.system(size: 14, weight: .semibold)
+    static let detail = Font.callout
+    static let count = detail.monospacedDigit()
+    static let badge = Font.subheadline.weight(.semibold).monospacedDigit()
+    static let path = Font(ConversationTypography.font.withSize(NSFont.preferredFont(forTextStyle: .callout).pointSize))
+}
+
+/// Secondary actions share a hit target and native toolbar hover and press feedback.
+struct HeaderToolIcon: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Label(configuration)
+            .labelStyle(.iconOnly)
+            .font(.system(size: 14, weight: .medium))
+            .frame(width: 18, height: 18)
+            .contentShape(Rectangle())
+    }
+}
+
+/// Prefer a full breadcrumb. Drop the project name before truncating the conversation title.
+struct ConversationHeading: View {
+    let project: String
+    let title: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                Label(project, systemImage: "folder").font(.body).foregroundStyle(.secondary)
+                Text("/").foregroundStyle(.tertiary)
+                Text(title)
+            }.fixedSize(horizontal: true, vertical: false)
+            Label(title, systemImage: "folder")
+        }
+        .font(WorkspaceType.title)
+        .lineLimit(1)
+        .help("\(project) / \(title)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(project), \(title)")
+    }
+}
 
 // The demo can open a deep history without allocating a transcript.
 struct Conversation: Identifiable, Hashable {
@@ -32,11 +87,9 @@ struct History: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label(session.project, systemImage: "folder")
-                Text("/").foregroundStyle(.tertiary)
-                Text(session.title).fontWeight(.semibold)
+                ConversationHeading(project: session.project, title: session.title)
                 Spacer()
-                Text("SAMPLE DATA").font(.caption2.bold()).foregroundStyle(.orange)
+                Text("SAMPLE DATA").font(WorkspaceType.badge).foregroundStyle(.orange)
             }.padding()
             Divider()
             ScrollView {
@@ -48,7 +101,7 @@ struct History: View {
                         }
                     }
                 }
-                .font(.system(.body, design: .monospaced))
+                .font(ConversationTypography.historyFont)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
@@ -63,7 +116,7 @@ struct History: View {
                 Button("Older") { page += 1 }.disabled(first == 1).keyboardShortcut("[")
                 Button("Newer") { page -= 1 }.disabled(page == 0).keyboardShortcut("]")
                 Spacer()
-                Text("\(first)–\(last) of \(session.turns) turns").monospacedDigit()
+                Text("\(first)–\(last) of \(session.turns) turns").font(WorkspaceType.count)
                 Button("Latest") { page = 0 }.disabled(page == 0).keyboardShortcut("l")
             }.padding()
         }
@@ -84,7 +137,7 @@ struct ProjectSection<Header: View, Content: View>: View {
     var body: some View {
         HStack(spacing: 6) {
             header()
-                .font(.system(.body, design: .monospaced, weight: .bold))
+                .font(.headline)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button { isExpanded.toggle() } label: {
                 Image(systemName: isExpanded ? "chevron.down" : "chevron.forward")
@@ -163,6 +216,7 @@ struct TreeRow<Content: View>: View {
 
     var body: some View {
         content()
+            .font(.body)
             .padding(.leading, SidebarTree.indent)
             .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
             .background(alignment: .leading) {
@@ -206,12 +260,23 @@ private struct SidebarSelectionStyle: NSViewRepresentable {
     func updateNSView(_ view: Marker, context: Context) {}
 }
 
-/// Keep the window title for the Window menu, but use the sidebar for navigation and search.
-struct WorkspaceSplit<Sidebar: View, Actions: View, Detail: View>: View {
+/// Keep the window title for the Window menu, but use the sidebar for navigation and search. The toolbar row (above the
+/// sidebar, or above the detail with the sidebar collapsed) holds `status` after the window buttons and `actions` last.
+struct WorkspaceSplit<Sidebar: View, Actions: View, Status: View, Detail: View>: View {
     @Binding var query: String
     @ViewBuilder let sidebar: () -> Sidebar
     @ViewBuilder let actions: () -> Actions
+    @ViewBuilder let status: () -> Status
     @ViewBuilder let detail: () -> Detail
+
+    init(query: Binding<String>, @ViewBuilder sidebar: @escaping () -> Sidebar, @ViewBuilder actions: @escaping () -> Actions,
+         @ViewBuilder status: @escaping () -> Status, @ViewBuilder detail: @escaping () -> Detail) {
+        _query = query
+        self.sidebar = sidebar
+        self.actions = actions
+        self.status = status
+        self.detail = detail
+    }
     @State private var columns: NavigationSplitViewVisibility = .all
     @State private var searching = false
     @FocusState private var searchFocused: Bool
@@ -230,6 +295,7 @@ struct WorkspaceSplit<Sidebar: View, Actions: View, Detail: View>: View {
 
     private var controls: some View {
         HStack(spacing: 2) {
+            status().layoutPriority(-1)
             Spacer(minLength: 0)
             Button {
                 columns = columns == .detailOnly ? .all : .detailOnly
@@ -288,6 +354,13 @@ struct WorkspaceSplit<Sidebar: View, Actions: View, Detail: View>: View {
     }
 }
 
+extension WorkspaceSplit where Status == EmptyView {
+    init(query: Binding<String>, @ViewBuilder sidebar: @escaping () -> Sidebar, @ViewBuilder actions: @escaping () -> Actions,
+         @ViewBuilder detail: @escaping () -> Detail) {
+        self.init(query: query, sidebar: sidebar, actions: actions, status: { EmptyView() }, detail: detail)
+    }
+}
+
 struct Workspace: View {
     @State private var selected: Conversation? = Conversation.examples.first
     @State private var query = ""
@@ -307,7 +380,7 @@ struct Workspace: View {
                                         Text(session.title).lineLimit(1)
                                         Spacer(minLength: 4)
                                         Text(Self.shortTurns(session.turns))
-                                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+                                            .font(WorkspaceType.count).foregroundStyle(.secondary).fixedSize()
                                     }
                                 }
                                 .help("\(session.title)\n\(session.turns) turns · sample data")

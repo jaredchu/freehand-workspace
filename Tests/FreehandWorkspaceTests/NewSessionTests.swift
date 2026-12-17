@@ -88,6 +88,51 @@ final class NewSessionTests: XCTestCase {
         return window
     }
 
+    /// A hidden project's live new session, reached from Activity: the Stop and Quit confirmations name it by project,
+    /// title and the distinction Activity shows, never by folder, and two such sessions are still told apart.
+    @MainActor func testStopAndQuitConfirmationsNameNewSessionsWithoutPaths() async throws {
+        let box = try ProjectBox(script: interactiveCLI)
+        defer { box.remove() }
+        _ = NSApplication.shared
+        let config = URL(fileURLWithPath: box.home.path + "/config.json")
+        try JSONSerialization.data(withJSONObject: ["web_projects": ["hidden": [box.project]]]).write(to: config)
+        let store = SessionStore(environment: ["FREEHAND_HOME": box.home.path], storage: MemoryPinStorage())
+        store.refresh()
+        await waitFor("catalog") { store.phase == .ready }
+        let controller = ResumeController()
+        controller.environment = { ["PATH": "/usr/bin:/bin", "OUT_DIR": box.root.path] }
+        controller.startNew(.init(folder: box.project, name: "Same", home: box.home), try box.newPlan(box.project))
+        controller.startNew(.init(folder: box.other, name: "Same", home: box.home), try box.newPlan(box.other))
+        await waitFor("both started") { controller.terminals.allSatisfy { $0.view.process.shellPid > 0 } }
+        let hidden = try XCTUnwrap(controller.entry("new-1"))
+        XCTAssertFalse(store.permitsShell(hidden), "its project is hidden")
+        XCTAssertTrue(controller.choose(.conversation("new-1")))
+
+        let names = controller.terminals.map(controller.confirmationName)
+        XCTAssertEqual(names, ["the new session Same / New session (#1)", "the new session Same / New session (#2)"])
+        controller.requestStop("new-1")
+        let stop = controller.stopMessage(try XCTUnwrap(controller.stopConfirmation))
+        XCTAssertTrue(stop.contains(names[0]), stop)
+        controller.cancelStop()
+        var quit = ""
+        XCTAssertEqual(controller.prepareToQuit { entries in
+            quit = controller.quitMessage(entries).title + "\n" + controller.quitMessage(entries).message
+            return false
+        }, .terminateCancel)
+        XCTAssertTrue(quit.contains(names[0]) && quit.contains(names[1]), quit)
+        XCTAssertFalse(quit.contains("tabs"), quit)
+        for text in [stop, quit] {
+            for path in [box.root.path, box.project, box.other, "Client's Project", "Other Project"] {
+                XCTAssertFalse(text.contains(path), "\(path) in \(text)")
+            }
+        }
+
+        var replies: [Bool] = []
+        controller.replyToQuit = { replies.append($0) }
+        XCTAssertEqual(controller.prepareToQuit { _ in true }, .terminateLater)
+        await waitFor("both reaped") { replies == [true] }
+    }
+
     /// Real PTY, real `/usr/bin/env -C`: bare `freehand` with no arguments in the confirmed folder, fresh environment,
     /// no input, a local tab ID that is not a session ID, and a refresh signal when it exits.
     @MainActor func testNewSessionRunsBareFreehandInTheConfirmedFolder() async throws {
@@ -144,10 +189,11 @@ final class NewSessionTests: XCTestCase {
         XCTAssertNil(entry.sessionID)
         XCTAssertTrue(entry.isNew)
         XCTAssertEqual(entry.cwd, box.project)
-        XCTAssertTrue(entry.summary.contains("a new session in"))
+        XCTAssertEqual(controller.confirmationName(entry), "the new session Client's Project / New session")
 
-        await waitFor("exit") { controller.entry("new-1")?.ended != nil }
-        XCTAssertEqual(controller.entry("new-1")?.ended, "Freehand exited.")
+        await waitFor("exit") { controller.terminals.isEmpty }
+        XCTAssertNil(controller.exitFailure, "a clean exit is not an error")
+        XCTAssertEqual(controller.exits, 1)
         XCTAssertEqual(controller.newSessionsEnded, 1, "the session list is refreshed when a new session ends")
         XCTAssertTrue(window.styleMask.contains(.closable))
         let lines = box.contents("out.txt").split(separator: "\n").map(String.init)
@@ -160,8 +206,8 @@ final class NewSessionTests: XCTestCase {
         await controller.work?.value
         controller.confirm()
         await controller.work?.value
-        XCTAssertEqual(controller.terminals.map(\.id), ["new-1", "new-2"])
-        await waitFor("second exit") { controller.entry("new-2")?.ended != nil }
+        XCTAssertEqual(controller.terminals.map(\.id), ["new-2"], "no ended tab is kept beside it")
+        await waitFor("second exit") { controller.terminals.isEmpty }
     }
 
     /// A live new session reserves its folder (and aliases): no second new session and no embedded resume there,
@@ -276,34 +322,32 @@ final class NewSessionTests: XCTestCase {
         controller.requestStop("new-1")
         XCTAssertEqual(controller.stopConfirmation, "new-1")
         controller.confirmStop("new-1")
-        await waitFor("new session stopped") { controller.entry("new-1")?.ended != nil }
-        XCTAssertEqual(controller.entry("new-1")?.ended, "Stopped from the app.")
+        await waitFor("new session stopped") { controller.entry("new-1") == nil }
+        XCTAssertNil(controller.exitFailure, "a confirmed stop is not an error")
         XCTAssertEqual(kill(freshPID, 0), -1, "the stopped child was reaped")
         XCTAssertEqual(controller.newSessionsEnded, 1)
         XCTAssertEqual(controller.entry(retained.id)?.state, .running)
-        XCTAssertEqual(controller.terminals.map(\.id), [retained.id, "new-1"], "the ended tab stays, with its local ID")
+        XCTAssertEqual(controller.terminals.map(\.id), [retained.id], "the ended tab is removed at once")
+        XCTAssertNil(controller.selectedID, "the shown tab returns to History")
+        XCTAssertEqual(controller.exitReturn?.tab, "new-1")
 
-        // The reservation ends with the child: the other sessions can be resumed now.
-        XCTAssertNil(controller.reservation(matching: .capture(box.project)))
-        controller.noteOutput(freshView, generation: freshView.activity.generation)
-        XCTAssertFalse(controller.entry("new-1")!.unseenOutput, "an ended tab is never marked")
-        XCTAssertTrue(controller.select(retained.id))
-        controller.request(viaAlias, home: box.home, destination: .embedded)
-        await controller.work?.value
-        XCTAssertNotNil(controller.confirmation, controller.error ?? "")
-        controller.cancelConfirmation()
-
-        // Closing drops the view's callbacks; late ones change nothing.
-        controller.close("new-1")
-        XCTAssertNil(controller.entry("new-1"))
+        // Its callbacks were dropped with it; late ones change nothing.
         freshView.onExit?(0)
         controller.noteOutput(freshView, generation: freshView.activity.generation)
         XCTAssertFalse(freshView.activity.isArmed)
         XCTAssertEqual(controller.terminals.map(\.id), [retained.id])
         XCTAssertEqual(controller.newSessionsEnded, 1)
 
+        // The reservation ends with the child: the other sessions can be resumed now.
+        XCTAssertNil(controller.reservation(matching: .capture(box.project)))
+        XCTAssertTrue(controller.select(retained.id))
+        controller.request(viaAlias, home: box.home, destination: .embedded)
+        await controller.work?.value
+        XCTAssertNotNil(controller.confirmation, controller.error ?? "")
+        controller.cancelConfirmation()
+
         retainedView.send(txt: "quit\r")
-        await waitFor("resumed exit") { controller.entry(retained.id)?.ended != nil }
+        await waitFor("resumed exit") { controller.terminals.isEmpty }
         XCTAssertTrue(window.styleMask.contains(.closable))
     }
 
@@ -596,7 +640,7 @@ final class NewSessionTests: XCTestCase {
         XCTAssertEqual(controller.terminals.map(\.id), ["new-1"])
 
         fresh.view.send(txt: "quit\r")
-        await waitFor("exit") { controller.entry("new-1")?.ended != nil }
+        await waitFor("exit") { controller.terminals.isEmpty }
     }
 
     /// Background output from tab A whose notification is still queued when A is shown and hidden again (without
@@ -628,7 +672,7 @@ final class NewSessionTests: XCTestCase {
         controller.requestStop("new-2")
         controller.confirmStop("new-2")
         XCTAssertEqual(controller.entry("new-2")?.state, .stopping)
-        await waitFor("B ended") { controller.entry("new-2")?.ended != nil }
+        await waitFor("B ended") { controller.entry("new-2") == nil }
         controller.noteOutput(viewA, generation: pending)
         XCTAssertTrue(markedA(), "an unrelated tab update does not discard A's notification")
 
@@ -638,9 +682,10 @@ final class NewSessionTests: XCTestCase {
         XCTAssertTrue(controller.select(nil))
         let late = try XCTUnwrap(viewA.activity.fire())
         viewA.send(txt: "quit\r")
-        await waitFor("A ended") { controller.entry("new-1")?.ended != nil }
+        await waitFor("A ended") { controller.entry("new-1") == nil }
         controller.noteOutput(viewA, generation: late)
         XCTAssertFalse(markedA())
+        XCTAssertTrue(controller.terminals.isEmpty, "a late notification never brings an ended tab back")
     }
 
     /// The folder is checked again after confirmation: a replaced folder or one turned into a link launches nothing.
@@ -724,10 +769,12 @@ final class NewSessionTests: XCTestCase {
         await waitFor("check") { checks.values.count == 1 }  // held in the check, after the folder capture
         let asked = Log<[String]>()
         XCTAssertEqual(controller.prepareToQuit { entries in
-            asked.append(entries.map(\.summary))
+            asked.append(entries.map(controller.confirmationName))
+            asked.append([controller.quitMessage(entries).message])
             return entries.map(\.id) == [resumed.id, "new-1"]
         }, .terminateLater)
-        XCTAssertEqual(asked.values.first?.last, "a new session in \(box.project)")
+        XCTAssertEqual(asked.values.first, ["session \(resumed.id)", "the new session Client's Project / New session"])
+        XCTAssertFalse(asked.values.joined().contains { $0.contains(box.root.path) }, "no folder in the Quit confirmation")
         XCTAssertEqual(controller.phase, .idle, "the pending new-session check was dropped")
         XCTAssertEqual(controller.terminals.map(\.state), [.stopping, .stopping])
 

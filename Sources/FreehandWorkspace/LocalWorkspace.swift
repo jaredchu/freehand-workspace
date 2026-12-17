@@ -140,9 +140,17 @@ final class SessionStore: ObservableObject {
     private var stamp: UInt64 = 0
     private var work: Task<Snapshot, Never>?
     /// A Refresh has started and not committed yet (a newer one may have superseded it).
-    private(set) var refreshing = false
+    @Published private(set) var refreshing = false
+    /// Counts committed refreshes, so a caller can wait for a catalog read after a given moment.
+    @Published private(set) var commits = 0
     /// New-session sync changed while a Refresh was running: refresh once more after it commits, never cancelling it.
     private var refreshQueued = false
+    /// The user asked for a Refresh (or the first one) that has not committed yet; a newer Refresh carries it over.
+    private var explicitPending = false
+    /// Journal modification times as of the last Refresh the user asked for (and the first one). An open History reloads
+    /// when its session's entry changes here (`historyIdentity`), never because an automatic reload (an exit, sync or
+    /// save) saw newer activity, so another terminal's exit cannot reset its page or Find.
+    @Published private(set) var reviewedActivity: [String: Date] = [:]
     /// Sessions new-session tabs confirmed (`ResumeController.syncedSessions`), reconciled after each commit.
     private var expected: [LocalSession] = []
     /// Recovery refreshes already scheduled for the current `expected` without the catalog catching up.
@@ -283,11 +291,28 @@ final class SessionStore: ObservableObject {
     /// Where the sidebar lists each visible session, for launch-folder membership of new-session tabs.
     var listing: SessionListing { SessionListing(visible: visibleSessions, folders: folders) }
 
-    func refresh() {
+    /// What an open History is keyed by: every catalog field except the title (a rename keeps the page) and the journal
+    /// time, which counts only as of the last explicit Refresh. A changed ID, folder, project, flag or directory, or a
+    /// Refresh the user asked for after the journal changed, loads it again.
+    struct HistoryIdentity: Hashable {
+        let session: LocalSession
+        let reviewed: Date?
+    }
+
+    func historyIdentity(_ session: LocalSession) -> HistoryIdentity {
+        HistoryIdentity(session: LocalSession(id: session.id, cwd: session.cwd, project: session.project, title: nil,
+                                              interactive: session.interactive, lastActivity: nil,
+                                              directory: session.directory),
+                        reviewed: reviewedActivity[session.id])
+    }
+
+    /// `explicit`: the user asked for it (Refresh, Retry) or it is the first one, so open History may reload.
+    func refresh(explicit: Bool = false) {
         guard let home else {
             phase = .failed(homeError ?? "FREEHAND_HOME is invalid.")
             return
         }
+        if explicit || !configured { explicitPending = true }
         work?.cancel()
         generation += 1
         stamp += 1
@@ -343,12 +368,19 @@ final class SessionStore: ObservableObject {
                 skipped = found.skipped
                 folderMissing = found.sessionsFolderMissing
                 phase = .ready
+                if explicitPending {
+                    explicitPending = false
+                    let times = found.sessions.compactMap { session in session.lastActivity.map { (session.id, $0) } }
+                    let reviewed = Dictionary(times, uniquingKeysWith: max)
+                    if reviewed != reviewedActivity { reviewedActivity = reviewed }
+                }
             case .failure(let error):
                 sessions = []
                 skipped = []
                 phase = .failed(describe(error))
             }
             refreshing = false
+            commits &+= 1
             reconcile()
         }
     }
@@ -697,18 +729,49 @@ struct LocalHistory: View {
 
     /// A live new session in this session's folder: resuming here is refused until it exits.
     private let reserved: Bool
+    /// The running Freehand of this conversation (its resume, or the new session found to have created it).
+    private let live: EmbeddedTerminal?
+    private let showLive: () -> Void
 
-    init(session: LocalSession, home: FreehandHome, resume: ResumeController, reserved: Bool, pin: Binding<PinnedHistory?>) {
+    init(session: LocalSession, home: FreehandHome, resume: ResumeController, reserved: Bool, live: EmbeddedTerminal?,
+         showLive: @escaping () -> Void, pin: Binding<PinnedHistory?>) {
         _pin = pin
         self.session = session
         _model = StateObject(wrappedValue: PreviewModel(session: session, home: home))
         self.resume = resume
         self.reserved = reserved
+        self.live = live
+        self.showLive = showLive
     }
 
     private let session: LocalSession
 
     private var pinnedHere: Bool { pin?.session.ref == session.ref && pin?.range == model.range }
+
+    @ViewBuilder private var resumeAction: some View {
+        if reserved {
+            Button("Resume Here (folder reserved)") {}
+                .disabled(true)
+                .help("A new Freehand session is open in this folder. Its ID is not known yet and could be this session, so resuming here waits until it exits.")
+        } else {
+            if resume.isBusy { ProgressView().controlSize(.small).accessibilityLabel("Checking") }
+            Menu {
+                Button(resume.hasChild ? "Resume in Terminal (unavailable while Freehand runs here)" : "Resume in Terminal") {
+                    resume.launch(session, home: model.home, destination: .terminalApp)
+                }
+                .disabled(resume.hasChild)
+                .help("Check the session, then open a new Terminal window running freehand --resume in its folder")
+            } label: {
+                Text("Resume Here")
+            } primaryAction: {
+                resume.launch(session, home: model.home, destination: .embedded)
+            }
+            .buttonStyle(.borderedProminent)
+            .fixedSize()
+            .disabled(resume.isBusy || !resume.canSwitch)
+            .help("Check the session, then run freehand --resume here, in this window. No prompt is sent. The menu opens Terminal instead.")
+        }
+    }
 
     private var pinButton: some View {
         let label = pinnedHere ? "Unpin history" : "Pin this page beside a terminal"
@@ -717,7 +780,7 @@ struct LocalHistory: View {
         } label: {
             Label(label, systemImage: pinnedHere ? "pin.fill" : "pin")
         }
-        .labelStyle(.iconOnly)
+        .tint(pinnedHere ? Color.accentColor : nil)
         .help(label)
         .disabled(!pinnedHere && !model.canPin)
     }
@@ -725,48 +788,29 @@ struct LocalHistory: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label(session.projectName, systemImage: "folder")
-                Text("/").foregroundStyle(.tertiary)
-                Text(session.displayTitle).fontWeight(.semibold).lineLimit(1)
-                Spacer()
-                Button {
-                    showingFind = true
-                    findFocused = true
-                } label: { Label("Find in conversation", systemImage: "text.magnifyingglass") }
-                    .labelStyle(.iconOnly)
-                    .keyboardShortcut("f", modifiers: [.option, .command])
-                    .help("Find in conversation (⌥⌘F)")
-                pinButton
-                Text("LOCAL · READ-ONLY").font(.caption2.bold()).foregroundStyle(.green)
-                if resume.entry(session.id) != nil {
-                    // One terminal per session ID: show it instead of starting another.
-                    Button("Show Terminal") { resume.select(session.id) }
-                        .disabled(!resume.canSwitch)
-                        .help("This session already has a terminal tab here")
-                } else if reserved {
-                    Button("Resume Here (folder reserved)") {}
-                        .disabled(true)
-                        .help("A new Freehand session is open in this folder. Its ID is not known yet and could be this session, so resuming here waits until it exits.")
-                } else {
-                    if resume.isBusy { ProgressView().controlSize(.small).accessibilityLabel("Checking") }
-                    Menu {
-                        Button(resume.hasChild ? "Resume in Terminal (unavailable while Freehand runs here)" : "Resume in Terminal") {
-                            resume.launch(session, home: model.home, destination: .terminalApp)
-                        }
-                        .disabled(resume.hasChild)
-                        .help("Check the session, then open a new Terminal window running freehand --resume in its folder")
-                    } label: {
-                        Text("Resume Here")
-                    } primaryAction: {
-                        resume.launch(session, home: model.home, destination: .embedded)
-                    }
-                    .fixedSize()
-                    .disabled(resume.isBusy || !resume.canSwitch)
-                    .help("Check the session, then run freehand --resume in a new tab in this window. No prompt is sent. The menu opens Terminal instead.")
+                if live != nil {
+                    HistoryLiveSwitch(live: false, canShowHistory: true, canShowLive: resume.canSwitch,
+                                      showHistory: {}, showLive: showLive)
                 }
+                ConversationHeading(project: session.projectName, title: session.displayTitle)
+                Spacer()
+                HStack(spacing: 2) {
+                    Button {
+                        showingFind = true
+                        findFocused = true
+                    } label: { Label("Find in conversation", systemImage: "magnifyingglass") }
+                        .keyboardShortcut("f", modifiers: [.option, .command])
+                        .help("Find in conversation (⌥⌘F)")
+                    pinButton
+                }
+                .labelStyle(HeaderToolIcon())
+                .buttonStyle(.accessoryBar)
+                .fixedSize()
+                // A live session is reached through the switch, never a second Resume.
+                if live == nil { resumeAction }
             }.padding([.horizontal, .top])
             Text("\(session.id)  ·  \(TextSafety.singleLine(session.cwd))")
-                .font(.caption.monospaced()).foregroundStyle(.secondary)
+                .font(WorkspaceType.path).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding([.horizontal, .bottom])
@@ -793,7 +837,7 @@ struct LocalHistory: View {
                             Image(systemName: "list.number")
                         }
                     }
-                    .monospacedDigit().buttonStyle(.borderless)
+                    .font(WorkspaceType.count).buttonStyle(.borderless)
                     .accessibilityLabel("Prompt outline, \(status)")
                     .keyboardShortcut("g").help("Prompt outline (⌘G) · \(status)")
                     .disabled(model.findBusy)
@@ -801,7 +845,7 @@ struct LocalHistory: View {
                         PromptOutline(model: model, presented: $showingOutline)
                     }
                 } else {
-                    Text(status).monospacedDigit()
+                    Text(status).font(WorkspaceType.count)
                 }
                 Button("Latest") { model.show(page: 0) }.disabled(model.page == 0).keyboardShortcut("l")
             }.padding()
@@ -825,7 +869,7 @@ struct LocalHistory: View {
                             })
                     }
                 }
-                .font(.system(.body, design: .monospaced))
+                .font(ConversationTypography.historyFont)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
@@ -896,6 +940,11 @@ struct LocalWorkspace: View {
     @State private var query = ""
     @State private var editing: LocalSession?
     @State private var pin: PinnedHistory?
+    /// A new session's return waits for a catalog committed after its final looks: the exit's serial and the commit count
+    /// when the reload was asked for.
+    @State private var returnCommit: (serial: UInt64, commits: Int)?
+    /// The shown Freehand exited and its saved conversation could not be identified for certain.
+    @State private var unmatchedExit = false
 
     /// How long an informational notice (not an error) stays before it clears itself.
     private static let noticeLifetime: Duration = .seconds(10)
@@ -907,11 +956,12 @@ struct LocalWorkspace: View {
         Binding(get: {
             // Preserve History behind a fresh tab, but do not leave its old row
             // selected in AppKit: clicking an already-selected row emits no change.
+            if resume.shownShell != nil || resume.exitReturn != nil { return nil }
             let shown = shownNewSession
             return shown.tab == nil ? selection : shown.found
         }, set: { ref in
             guard resume.canSwitch else { return }
-            if ref == nil, resume.selected?.isNew == true { return }
+            if ref == nil, resume.selected?.isNew == true || resume.shownShell != nil || resume.exitReturn != nil { return }
             selection = ref
             followed = nil  // the user's own choice
             // The same launch-folder membership as the row's status: a found session listed under an unrelated folder
@@ -922,14 +972,76 @@ struct LocalWorkspace: View {
 
     /// Tabs are switched by tab ID, so a tab whose session was filtered out or vanished after Refresh is still
     /// reachable. A resumed tab also selects its session in the sidebar; a new session selects the session found for it.
-    private func selectTab(_ entry: EmbeddedTerminal?) {
-        guard resume.select(entry?.id) else { return }
+    /// `focus`: an explicit jump (unread) that also takes the keyboard from sidebar search, keeping its text.
+    private func selectTab(_ entry: EmbeddedTerminal?, focus: Bool = false) {
+        guard resume.select(entry?.id, focus: focus) else { return }
+        followSidebar(entry)
+    }
+
+    /// After a tab was shown: a resumed tab selects its session in the sidebar; a new session the session found for it.
+    private func followSidebar(_ entry: EmbeddedTerminal?) {
         if case .resume(let target, _)? = entry?.launch {
             selection = target.session.ref
             followed = nil
         } else {
             followShownNewSession()
         }
+    }
+
+    /// Activity (toolbar or Workspace menu): shows the conversation or shell without touching the search or launching.
+    /// The controller validates the entry before navigating; the sidebar follows only a successful choice.
+    private func chooseActivity(_ target: ActivityItem.Target) {
+        guard resume.choose(target), let entry = resume.selected else { return }  // a lone shell keeps History behind it
+        followSidebar(entry)
+    }
+
+    /// The header's History side for a running tab: its saved conversation, while the sidebar lists it (a resumed
+    /// session, or the session a new one was found to have created, under its launch folder). Freehand keeps running.
+    private func historyAction(_ entry: EmbeddedTerminal) -> (() -> Void)? {
+        let ref: LocalSession.Ref?
+        switch entry.launch {
+        case .resume(let target, _):
+            ref = store.visibleSessions.contains { $0.ref == target.session.ref } ? target.session.ref : nil
+        case .fresh:
+            ref = NewSessionSelection.shown(entry, in: store.listing).found
+        }
+        guard let ref else { return nil }
+        return {
+            guard resume.select(nil) else { return }
+            selection = ref
+            followed = nil
+        }
+    }
+
+    /// Applies `ResumeController.exitReturn`: the ended conversation's History, or no selection when it could not be
+    /// identified. A new session's waits for its final looks and for a catalog committed afterwards, so its final title
+    /// is listed; nothing is guessed. A resumed one not listed now (a Refresh skipped it during a metadata rewrite) waits
+    /// for that post-exit catalog too before giving up (`ExitReturn.step`). Called on changes of the return and of the
+    /// committed catalog.
+    private func applyExitReturn() {
+        guard let target = resume.exitReturn else {
+            returnCommit = nil
+            return
+        }
+        let asked = returnCommit?.serial == target.serial ? returnCommit?.commits : nil
+        let next: LocalSession.Ref?
+        switch target.step(in: store.listing, asked: asked, commits: store.commits, refreshing: store.refreshing) {
+        case .wait:
+            return
+        case .reload:
+            returnCommit = (target.serial, store.commits)
+            // A new session's confirmed match is reconciled like other synced sessions; a resumed one needs one reload.
+            let confirmed = target.fresh == nil ? [] : [target.session].compactMap { $0 }
+            store.syncChanged(resume.syncedSessions + confirmed)
+            return
+        case .apply(let ref):
+            next = ref
+        }
+        selection = next
+        followed = nil
+        unmatchedExit = next == nil && target.fresh != nil
+        returnCommit = nil
+        resume.finishReturn(target.serial)
     }
 
     /// While a new-session tab is shown (whether it was launched, chosen or is running in front), the sidebar selection
@@ -988,34 +1100,50 @@ struct LocalWorkspace: View {
                 // Held until config.json has been read, and while another hide or add is being saved.
                 .disabled(!store.canChangeSettings || !resume.canSwitch)
                 .help("Add an existing folder to Freehand's project list (config.json web_projects.added), or show a hidden one again. It is not pinned, and nothing in the folder changes.")
-            Button { store.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+            Button { store.refresh(explicit: true) } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                 .keyboardShortcut("r").disabled(store.phase == .loading || resume.isBusy || store.settingsBusy)
                 .help("Reload the session list (⌘R)")
+        } status: {
+            // In the toolbar row, so it stays available with the sidebar collapsed, filtered or a project hidden.
+            ActivityControl(controller: resume, choose: chooseActivity)
         } detail: {
             VStack(spacing: 0) {
                 // In the detail column, so they stay visible with the sidebar collapsed; never alerts.
                 notices
-                if let entry = resume.selected {
+                if let shell = resume.shownLoneShell {
+                    LoneShellPane(shell: shell, controller: resume)
+                } else if let entry = resume.selected {
                     terminalDetail(entry)
+                } else if resume.exitReturn != nil {
+                    // Briefly, while a new session's saved conversation is confirmed; never another conversation.
+                    ProgressView("Finding the saved conversation…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let selection, let home = store.home,
                           let session = store.visibleSessions.first(where: { $0.ref == selection }) {
-                    // Keep the page on rename, but reload if the journal mtime or other metadata changes.
+                    let live = resume.tab(forSession: session.id, in: store.projectInfo(session.cwd))
+                    // Keep the page on rename and on automatic reloads (another terminal's exit, sync). Reload when other
+                    // metadata changes, or when a Refresh the user asked for finds a newer journal.
                     LocalHistory(session: session, home: home, resume: resume,
-                                 reserved: resume.reservation(matching: store.info(session.cwd)) != nil, pin: $pin)
-                        .id(session.withTitle(nil))
+                                 reserved: resume.reservation(matching: store.info(session.cwd)) != nil,
+                                 live: live, showLive: { if let live { selectTab(live) } }, pin: $pin)
+                        .id(store.historyIdentity(session))
                 } else {
-                    ContentUnavailableView("Select a conversation", systemImage: "terminal")
+                    ContentUnavailableView("Select a conversation", systemImage: "terminal",
+                                           description: unmatchedExit ? Text("Freehand has exited. Its saved conversation could not be identified for certain, so choose it in the sidebar.") : nil)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                if !resume.terminals.isEmpty {
-                    Divider()
-                    TerminalTabs(controller: resume, onSelect: selectTab)
-                        .modifier(ShellStopPrompt(resume: resume))
-                }
             }
+            // Mounted with the detail column, so End Terminal… works for any shell, shown or not.
+            .modifier(ShellStopPrompt(resume: resume))
         }
         .frame(minWidth: 760, minHeight: 440)
         .background(WindowReader { resume.window = $0 })
+        .onReceive(resume.activate) { chooseActivity($0) }
+        // A foreground exit returns to that conversation's History; any navigation meanwhile cancels it.
+        .onChange(of: resume.exitReturn) { applyExitReturn() }
+        .onChange(of: store.commits) { applyExitReturn() }
+        .onChange(of: selection) { if selection != nil { unmatchedExit = false } }
+        .onChange(of: resume.selectedID) { if resume.selectedID != nil { unmatchedExit = false } }
         // A previous-session action starts from the footer, not a selected history row.
         // Follow only a committed launch, never a failed preflight or menu preview.
         .onChange(of: resume.selectedID) {
@@ -1025,9 +1153,9 @@ struct LocalWorkspace: View {
             }
         }
         .onReceive(resume.jumpToUnread) {
-            if let tab = resume.oldestUnread { selectTab(tab) }
+            if let tab = resume.oldestUnread { selectTab(tab, focus: true) }
         }
-        .task { store.refresh() }
+        .task { store.refresh(explicit: true) }
         .onChange(of: pinnedSession?.ref) {
             if pinnedSession == nil { pin = nil }
         }
@@ -1048,12 +1176,12 @@ struct LocalWorkspace: View {
             resume.setAppActive(false)
         }
         // A new session is listed as soon as Freehand writes it, and again when its metadata (title) changes, and the
-        // list is reloaded once more when the child exits. Each reload applies the hidden settings and search as usual. A
-        // reload never cancels one still running, and a confirmed session the committed list lacks (or lists with older
-        // metadata) is retried a few times by the store (`SessionStore.syncChanged`).
+        // list is reloaded once more when any Freehand exits (its title and last activity). Each reload applies the hidden
+        // settings and search as usual. A reload never cancels one still running, and a confirmed session the committed
+        // list lacks (or lists with older metadata) is retried a few times by the store (`SessionStore.syncChanged`).
         .onChange(of: store.sessions) { resume.refreshResumedTitles(store.sessions) }
         .onChange(of: resume.newSessionsChanged) { store.syncChanged(resume.syncedSessions) }
-        .onChange(of: resume.newSessionsEnded) { store.syncChanged(resume.syncedSessions) }
+        .onChange(of: resume.exits) { store.syncChanged(resume.syncedSessions) }
         // The folders of each tab's found session are captured off the main thread as soon as it is found, and at every
         // Refresh, so one whose project is an alias of a hidden folder stays hidden, also while its metadata is unreadable.
         .onChange(of: resume.terminals.compactMap(\.discovered), initial: true) { _, found in _ = store.track(found) }
@@ -1074,7 +1202,7 @@ struct LocalWorkspace: View {
             Button("Stop", role: .destructive) { resume.confirmStop(id) }
             Button("Cancel", role: .cancel) { resume.cancelStop() }
         } message: { id in
-            Text("Stopping sends SIGTERM to Freehand in \(resume.entry(id)?.summary ?? "session \(id)") only and can interrupt a turn in progress. To exit cleanly, cancel and press Ctrl+D in its terminal.")
+            Text(resume.stopMessage(id))
         }
     }
 
@@ -1094,11 +1222,12 @@ struct LocalWorkspace: View {
 
     private func terminalDetail(_ entry: EmbeddedTerminal) -> some View {
         SessionTerminalDetail(entry: entry, controller: resume, store: store,
-                              pin: pin, pinnedSession: pinnedSession, unpin: unpin)
+                              pin: pin, pinnedSession: pinnedSession, unpin: unpin, showHistory: historyAction(entry))
     }
 
     /// Errors first (each until dismissed), then why a Quit was refused, then a short self-clearing notice. ⇧⌘D dismisses
-    /// only the highest-priority dismissible one shown (settings error, then launch error, then notice); the quit refusal
+    /// only the highest-priority dismissible one shown (settings error, then launch error, then why Freehand ended, then
+    /// notice); the quit refusal
     /// is not dismissible and never takes it.
     @ViewBuilder private var notices: some View {
         if let message = store.settingsError {
@@ -1116,13 +1245,22 @@ struct LocalWorkspace: View {
             }
             Divider()
         }
+        if let failure = resume.exitFailure {
+            // Does not block Resume Here, which the conversation's History offers meanwhile.
+            InlineNotice(style: .error, title: "Freehand ended in \(TextSafety.singleLine(failure.project)) / \(TextSafety.singleLine(failure.title))",
+                         message: failure.message, shortcut: store.settingsError == nil && resume.error == nil) {
+                resume.exitFailure = nil
+                keepTerminalFocus()
+            }
+            Divider()
+        }
         if let refusal = saves.quitRefusal {
             InlineNotice(style: .warning, title: nil, message: refusal, onDismiss: nil)
             Divider()
         }
         if let message = store.notice {
             InlineNotice(style: .info, title: nil, message: message,
-                         shortcut: store.settingsError == nil && resume.error == nil) {
+                         shortcut: store.settingsError == nil && resume.error == nil && resume.exitFailure == nil) {
                 store.notice = nil
                 keepTerminalFocus()
             }
@@ -1177,7 +1315,6 @@ struct LocalWorkspace: View {
     private func liveTabs(in project: ProjectEntry) -> [EmbeddedTerminal] {
         let fresh = Set(newTabs(in: project).map(\.id))
         return resume.terminals.filter { entry in
-            guard entry.isAlive else { return false }
             if entry.isNew { return fresh.contains(entry.id) }
             if case .resume(let target, _) = entry.launch, store.isHidden(target.session) { return false }
             return store.folder(entry.cwd) == project.folder
@@ -1226,7 +1363,7 @@ struct LocalWorkspace: View {
             HStack(spacing: 4) {
                 let name = Text(project.name).lineLimit(1).truncationMode(.middle)
                 if let detail = project.disambiguation {
-                    let parent = Text(detail).font(.caption).foregroundStyle(.secondary)
+                    let parent = Text(detail).font(WorkspaceType.detail).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 4) { name; parent }.fixedSize(horizontal: true, vertical: false)
@@ -1246,9 +1383,8 @@ struct LocalWorkspace: View {
             if !live.isEmpty {
                 // One glyph for the most urgent tab (unread, running, open) and the open count; shown collapsed too.
                 HStack(spacing: 3) {
-                    if summary.newOutput > 0 && summary.unread == 0 { NewOutputBadge() }
                     TerminalStatusGlyph(status: summary.top)
-                    Text("\(summary.open)").font(.caption2.bold().monospacedDigit()).foregroundStyle(summary.top.color)
+                    Text("\(summary.open)").font(WorkspaceType.badge).foregroundStyle(summary.top.color)
                 }
                 .help("Freehand in this folder: \(summary.label). \(summary.top.help)")
                 .accessibilityElement(children: .ignore)
@@ -1263,7 +1399,7 @@ struct LocalWorkspace: View {
             .buttonStyle(.borderless)
             .disabled(!canStartNew(project))
             .help(reserved ? "Show the new session that is open in this folder"
-                           : "New Session — check this folder, then start a fresh Freehand in a new tab")
+                           : "New Session — check this folder, then start a fresh Freehand here, in a live terminal")
             .accessibilityLabel(reserved ? "Show new session in \(project.name)" : "New session in \(project.name)")
             pinButton(project)
         }
@@ -1317,7 +1453,7 @@ struct LocalWorkspace: View {
         if session.interactive == false { spoken.append("non-interactive") }
         if let entry { spoken.append(statusSpoken(entry)) }
         spoken.append("session \(session.id)")
-        let selected = resume.selectedID.map { $0 == entry?.id } ?? (selection == session.ref)
+        let selected = resume.selectedID.map { $0 == entry?.id } ?? (guardedSelection.wrappedValue == session.ref)
         return Group {
             if let editing, editing.ref == session.ref {
                 TreeRow(selected: selected) {
@@ -1337,7 +1473,7 @@ struct LocalWorkspace: View {
                         if let entry {
                             tabStatus(entry)
                         } else if let date = session.lastActivity {
-                            Text(Self.shortAge(date)).font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+                            Text(Self.shortAge(date)).font(WorkspaceType.count).foregroundStyle(.secondary).fixedSize()
                         }
                     }
                 }
@@ -1353,7 +1489,7 @@ struct LocalWorkspace: View {
     }
 
     private func newSessionRow(_ entry: EmbeddedTerminal) -> some View {
-        let detail = entry.isAlive ? "Session not listed yet · folder reserved until it exits" : "Ended"
+        let detail = "Session not listed yet · folder reserved until it exits"
         return Button { selectTab(entry) } label: {
             TreeRow(selected: resume.selectedID == entry.id) {
                 HStack(spacing: 6) {
@@ -1365,7 +1501,7 @@ struct LocalWorkspace: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Show this new session's terminal tab\n\(detail)")
+        .help("Show this new session's terminal\n\(detail)")
         .accessibilityLabel("New session, \(detail), \(statusSpoken(entry))")
     }
 
@@ -1377,24 +1513,19 @@ struct LocalWorkspace: View {
         return "Terminal \(entry.status.spoken)\(shown ? ", shown" : "")\(showsOutput(entry) ? ", new output" : "")"
     }
 
-    /// Status of a row's terminal tab: its status, whether it is the shown tab, and new background output.
+    /// New output belongs in the tooltip and spoken label, not a second status glyph.
     private func tabStatus(_ entry: EmbeddedTerminal) -> some View {
         let shown = resume.selectedID == entry.id
-        return HStack(spacing: 4) {
-            if showsOutput(entry) { NewOutputBadge() }
-            TerminalStatusBadge(status: entry.status)
-        }
-        .fixedSize()
-        .help("Terminal tab\(shown ? " (shown)" : "")\(showsOutput(entry) ? ", new output since last shown" : ""). \(entry.status.help)")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(statusSpoken(entry))
+        return TerminalStatusBadge(status: entry.status)
+            .help("Live terminal\(shown ? " (shown)" : "")\(showsOutput(entry) ? ", new output since last shown" : ""). \(entry.status.help)")
+            .accessibilityLabel(statusSpoken(entry))
     }
 
     @ViewBuilder private func emptyProjectRow(_ project: ProjectEntry) -> some View {
         if project.missing {
             TreeRow {
                 HStack(spacing: 6) {
-                    Label("Folder not found", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary)
+                    Label("Folder not found", systemImage: "exclamationmark.triangle").font(WorkspaceType.detail).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     if let path = project.pinnedPath { Button("Unpin") { store.unpin(path) }.controlSize(.small) }
                 }
@@ -1402,10 +1533,10 @@ struct LocalWorkspace: View {
         } else {
             TreeRow {
                 HStack(spacing: 6) {
-                    Text(query.isEmpty ? "No sessions yet" : "No matching sessions").font(.caption).foregroundStyle(.secondary)
+                    Text(query.isEmpty ? "No sessions yet" : "No matching sessions").font(WorkspaceType.detail).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     Button("New Session") { startNew(project) }.controlSize(.small).disabled(!canStartNew(project))
-                        .help("Check this folder, then start a fresh Freehand in a new tab")
+                        .help("Check this folder, then start a fresh Freehand here, in a live terminal")
                 }
             }
         }
@@ -1418,7 +1549,7 @@ struct LocalWorkspace: View {
         case .failed(let message):
             ContentUnavailableView {
                 Label("Can't list sessions", systemImage: "exclamationmark.triangle")
-            } description: { Text(message) } actions: { Button("Retry") { store.refresh() } }
+            } description: { Text(message) } actions: { Button("Retry") { store.refresh(explicit: true) } }
         case .ready:
             // Any listed project (pinned, discovered or added by config.json) means the sidebar is not empty.
             if store.projects(matching: "").isEmpty {
@@ -1442,23 +1573,20 @@ struct LocalWorkspace: View {
             if case .ready = store.phase { return visible > 0 || !store.skipped.isEmpty }
             return false
         }()
-        if counted || !resume.terminals.isEmpty || store.configWarning != nil {
+        // Running work is reached from the toolbar's Activity control, not from here.
+        if counted || store.configWarning != nil {
             VStack(alignment: .leading, spacing: 4) {
                 let previous = resume.reopenOffers(in: store)
                 if !previous.isEmpty { reopenMenu(previous) }
                 if let warning = store.configWarning {
                     Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).lineLimit(4)
                 }
-                HStack {
-                    if counted {
-                        Text("\(visible) sessions" + (store.skipped.isEmpty ? "" : " · \(store.skipped.count) skipped"))
-                            .help(store.skipped.prefix(10).joined(separator: "\n"))
-                    }
-                    Spacer(minLength: 0)
-                    if !resume.terminals.isEmpty { terminalsMenu }
+                if counted {
+                    Text("\(visible) sessions" + (store.skipped.isEmpty ? "" : " · \(store.skipped.count) skipped"))
+                        .help(store.skipped.prefix(10).joined(separator: "\n"))
                 }
             }
-            .font(.caption).foregroundStyle(.secondary)
+            .font(WorkspaceType.detail).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading).padding(8)
         }
     }
@@ -1487,41 +1615,6 @@ struct LocalWorkspace: View {
         .disabled(!resume.canSwitch)
     }
 
-    /// Every terminal tab, whatever the search shows: a way back to an open session.
-    private var terminalsMenu: some View {
-        let summary = TerminalSummary(resume.terminals)
-        return Menu {
-            ForEach(resume.terminals) { entry in
-                Button("\(entry.projectName) / \(entry.title) — \(entry.status.label)"
-                       + (showsOutput(entry) ? " · new output" : "") + (resume.selectedID == entry.id ? " · shown" : "")) {
-                    selectTab(entry)
-                }
-            }
-            Divider()
-            Button("History") { selectTab(nil) }
-        } label: {
-            ViewThatFits(in: .horizontal) {
-                Label(summary.label, systemImage: "terminal").fixedSize()
-                HStack(spacing: 5) {
-                    Label("\(summary.open)", systemImage: "terminal")
-                    if summary.running > 0 {
-                        TerminalStatusGlyph(status: .running)
-                        Text("\(summary.running)")
-                    }
-                    if summary.unread > 0 {
-                        TerminalStatusGlyph(status: .unread)
-                        Text("\(summary.unread)")
-                    }
-                }.fixedSize()
-                Image(systemName: "terminal")
-            }
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize(horizontal: false, vertical: true)
-        .disabled(!resume.canSwitch)
-        .help("\(summary.label). Terminal tabs in this window. Open: Freehand's process is running. Running: it is working on a turn (best effort). Unread: a turn finished while its tab was not shown.")
-        .accessibilityLabel("Terminals: \(summary.label)")
-    }
 }
 
 /// A compact, dismissible message above the detail pane, used instead of an alert. It never takes keyboard focus, so a
@@ -1566,7 +1659,7 @@ struct InlineNotice: View {
                 Button(action: onDismiss) {
                     HStack(spacing: 4) {
                         if shortcut {
-                            Text(Self.shortcutHint).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            Text(Self.shortcutHint).font(WorkspaceType.detail).foregroundStyle(.secondary)
                         }
                         Image(systemName: "xmark")
                     }
