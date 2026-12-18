@@ -1,7 +1,6 @@
 # FW-009 · Replace terminal tabs with an Activity switcher
 
-**Status:** Implemented in current source (not v0.2.0), together with
-[FW-008](008-resume-after-exit.md). Independent source review passed.
+**Status:** Released in the [v0.3.0 source prerelease](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.3.0). See [FW-008](008-resume-after-exit.md). Independent source review passed.
 
 The sidebar already selects conversations. The v0.2.0 bottom tab strip repeats that
 navigation and leaves ended terminals for the user to close. Keep concurrent

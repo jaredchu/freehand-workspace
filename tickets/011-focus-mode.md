@@ -1,6 +1,6 @@
 # FW-011 · Focus Mode
 
-**Status:** Implemented in current source (not v0.2.0, not in installed Build 8).
+**Status:** Released in the [v0.3.0 source prerelease](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.3.0).
 Full keyboard-only navigation and VoiceOver checks are pending.
 
 With many saved conversations, live work is hard to find in the sidebar. Let

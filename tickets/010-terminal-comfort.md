@@ -1,7 +1,7 @@
 # FW-010 · Terminal comfort and typography
 
-**Status:** Implemented in current source, not released. The terminal controls
-below follow Build 9. A visual check of Nerd Font icons is still pending.
+**Status:** Released in the [v0.3.0 source prerelease](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.3.0).
+A visual check of Nerd Font icons is still pending.
 
 ## Font default
 

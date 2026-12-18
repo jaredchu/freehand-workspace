@@ -47,10 +47,11 @@ All 206 tests passed on the commit. The signed arm64 bundle passed strict
 signature and isolated demo checks. The installer passed replacement, changed
 bundle and relaunch checks. This local build is not a public binary.
 
-[v0.3.0 — Focus, Flow & Terminal Comfort](release-0.3.0.md) is approved for
-publication as a source-only prerelease. Its [README screenshot](images/freehand-workspace-macos.png)
-shows the native window at 16 pt with fictional sessions and simulated terminal
-activity. The owner approved release with manual accessibility checks outstanding.
+[v0.3.0 — Focus, Flow & Terminal Comfort](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.3.0)
+was published December 18, 2026 as a source-only prerelease at `b793d6b`.
+All 206 tests and the optimized build passed from the extracted source ZIP.
+Both public downloads were verified, including all 74 files against the tag.
+See the [release notes](release-0.3.0.md) and [release record](first-release.md#v030-source-prerelease).
 
 **Next:** manually test [Activity](guide.md#activity) and [Focus Mode](guide.md#focus-mode)
 with VoiceOver and keyboard-only navigation. An isolated native fixture verified
@@ -99,7 +100,7 @@ AppKit verified the Mono face (`FiraCodeNFM-Reg`) and earlier
 checks verified the Menlo fallback. Icon rendering still needs a visual check. See the
 [guide](guide.md#embedded-terminal) for the fallback order.
 
-**Implemented in current source, not in v0.2.0:**
+**Released in v0.3.0:**
 [FW-008](../tickets/008-resume-after-exit.md) and [FW-009](../tickets/009-activity-switcher.md),
 built together on the approved design.
 
