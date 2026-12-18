@@ -10,10 +10,12 @@ several Freehand terminals at once.
 *Native macOS window from v0.3.0, with fictional projects, conversations and activity.
 The blue arrow marks the selected session. Conversation text is shown at 16 pt.*
 
-**Status:** Independent SwiftUI prototype. [v0.3.0](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.3.0)
+**Status:** Independent SwiftUI prototype. [v0.4.0](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.4.0)
 is a source-only prerelease. Build it on your Mac using the instructions below.
+It adds [scheduled session badges](docs/guide.md#scheduled-sessions) and prevents
+stale Activity menu choices from selecting a relaunched conversation.
 
-[v0.3.0 release notes](docs/release-0.3.0.md) · [Release history](docs/first-release.md#v030-source-prerelease) ·
+[v0.4.0 release notes](docs/release-0.4.0.md) · [Release history](docs/first-release.md#v040-source-prerelease) ·
 [User guide](docs/guide.md) · [Report an issue](https://github.com/jaredchu/freehand-workspace/issues)
 
 ## Run

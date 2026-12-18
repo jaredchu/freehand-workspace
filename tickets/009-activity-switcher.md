@@ -126,4 +126,5 @@ sessions, but give the space back to the conversation.
   The [same-ID regression](../Tests/FreehandWorkspaceTests/ActivityTests.swift)
   exercises a saved menu entry after another run starts, rejects that choice
   and accepts the fresh entry. All 218 Swift tests passed. Native menu tracking
-  remains a manual check. This is not part of the v0.3.0 release.
+  remains a manual check. This repair shipped in the
+  [v0.4.0 source prerelease](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.4.0).

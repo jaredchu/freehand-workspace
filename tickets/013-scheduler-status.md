@@ -1,6 +1,6 @@
 # FW-013 · Scheduler session status
 
-**Status:** Implemented in source, not shipped.
+**Status:** Released in the [v0.4.0 source prerelease](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.4.0).
 
 Freehand Scheduler starts Freehand sessions on a schedule. Those sessions are
 listed with every other saved conversation, but nothing showed which ones a
@@ -45,8 +45,10 @@ states and malformed records have no badge.
 
 [LocalWorkspace.swift](../Sources/FreehandWorkspace/LocalWorkspace.swift)
 polls off the main thread every ten seconds while open. An unlisted session
-folder triggers up to three catalog retries. A transition from running to
-finished requests a refresh without reloading open History. Badges do not
+folder triggers up to three catalog retries per uninterrupted appearance.
+A missed ledger read can reset the counter; these retries never start jobs.
+A transition from running to finished requests a refresh without reloading
+open History. Badges do not
 change Activity, Focus Mode, unread state, project counts or resume behavior.
 
 ## Verification

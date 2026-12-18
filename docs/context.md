@@ -59,6 +59,13 @@ All 206 tests and the optimized build passed from the extracted source ZIP.
 Both public downloads were verified, including all 74 files against the tag.
 See the [release notes](release-0.3.0.md) and [release record](first-release.md#v030-source-prerelease).
 
+[v0.4.0 — Scheduled sessions and Activity](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.4.0)
+was published December 18, 2026 as a source-only prerelease at `526e75f`.
+Independent review passed. The extracted ZIP passed all 218 tests and the
+optimized build. Both public downloads matched; all 77 ZIP entries matched
+the tag. See the [release record](first-release.md#v040-source-prerelease).
+Build 12 has the badges but predates the Activity menu fix. No app was replaced.
+
 **Next:** The [Activity follow-ups](#feature-backlog) remain open. Binary
 distribution is a separate [decision](#next-decision).
 
@@ -87,9 +94,10 @@ project shell shutdown and new-session discovery. Keep automated tests in place.
 
 ## Feature backlog
 
-[FW-013 · Scheduler session status](../tickets/013-scheduler-status.md) is in
-local Build 12, not v0.3.0 or Build 11. The installed Scheduler already records
-session IDs and outcomes, so no Scheduler change or migration was needed.
+[FW-013 · Scheduler session status](../tickets/013-scheduler-status.md) shipped in
+v0.4.0 and was included in local Build 12, not v0.3.0 or Build 11. The installed
+Scheduler already records session IDs and outcomes, so no Scheduler change
+or migration was needed.
 See [Scheduled sessions](guide.md#scheduled-sessions) for badge meanings.
 
 - December 18: an isolated Scheduler 0.5.0 and Freehand 0.1.5 check used a
@@ -151,7 +159,7 @@ built together on the approved design.
   All 206 Swift tests passed (160 Workspace, 46 Core), along with native checks
   for handoff, cancellation and superseding navigation. Independent source
   review passed. Build 11 includes these repairs.
-- **Activity menu identity (source after Build 12):** menu entries identify
+- **Activity menu identity (v0.4.0, after Build 12):** menu entries identify
   a conversation run by its tab ID and serial. An old action cannot choose a
   new run of the same conversation. The [relaunch test](../Tests/FreehandWorkspaceTests/ActivityTests.swift)
   covers the shared menu action with a real PTY, not macOS menu tracking.
