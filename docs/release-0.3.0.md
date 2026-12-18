@@ -1,7 +1,8 @@
 # Freehand Workspace v0.3.0 — Focus, Flow & Terminal Comfort
 
-**Draft · Source-only prerelease.** Not yet published. The changes below are
-in the local working tree, not the current public download.
+**Source-only prerelease for macOS.** Download `Freehand-Workspace-0.3.0-source.zip`
+and `SHA256SUMS` from the release assets. To verify the ZIP, run
+`shasum -a 256 -c SHA256SUMS` in the folder containing both files.
 
 ## What’s new since v0.2.0
 
@@ -61,3 +62,13 @@ The demo is for browsing; Activity and Focus Mode are local-session features.
 - When another session exits during a metadata update, Workspace can recover
   an open History page, scroll position and Find query if the saved session
   briefly disappears and returns.
+
+## Before using local sessions
+
+Check the folder and session ID before resuming. Workspace may not detect an
+idle session in another window. Project Terminal runs your login shell’s
+startup files. Finish important jobs before ending a terminal or quitting.
+
+Full keyboard-only navigation and VoiceOver testing remain pending.
+
+[User guide](https://github.com/jaredchu/freehand-workspace/blob/v0.3.0/docs/guide.md) · [MIT license](https://github.com/jaredchu/freehand-workspace/blob/v0.3.0/LICENSE) · [Report an issue](https://github.com/jaredchu/freehand-workspace/issues)
