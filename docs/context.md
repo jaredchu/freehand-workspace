@@ -22,15 +22,10 @@ repaired code and new terminal artwork; it is not a public binary. The owner
 confirmed manual clipboard testing and approved source and artwork distribution.
 Both public attachments matched the verified files. See the [release checks](first-release.md#v020-source-prerelease).
 
-[v0.3.0 — Focus, Flow & Terminal Comfort](release-0.3.0.md) is a GitHub draft for a
-source-only prerelease, not a tag or released build. The updated
-[README screenshot](images/freehand-workspace-macos.png) shows the native
-window at 16 pt with fictional sessions and simulated terminal activity.
-On December 18 the GitHub draft still targeted `main` at `31bf62f` (v0.2.0),
-with no attachments or v0.3.0 tag. The local release notes reflect the fixes;
-the GitHub draft still needs updating. Before publication, review the final
-source and artwork and verify the intended commit and source archive. Do not
-release from the old target.
+[v0.3.0 — Focus, Flow & Terminal Comfort](release-0.3.0.md) is approved for
+publication as a source-only prerelease. Its [README screenshot](images/freehand-workspace-macos.png)
+shows the native window at 16 pt with fictional sessions and simulated terminal
+activity. The owner approved release with manual accessibility checks outstanding.
 
 **Next:** manually test [Activity](guide.md#activity) and [Focus Mode](guide.md#focus-mode)
 with VoiceOver and keyboard-only navigation. An isolated native fixture verified

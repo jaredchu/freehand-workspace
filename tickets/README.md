@@ -7,7 +7,7 @@ See the [project context](../docs/context.md) for existing constraints and
 `FREEHAND_HOME`, disposable projects and synthetic sessions. Record the outcome
 and verification in each ticket before closing it.
 
-## Implemented in current source (not v0.2.0)
+## Included in v0.3.0
 
 - [FW-010 · Terminal comfort and typography](010-terminal-comfort.md) — shared
   text size, steady cursor, silent bell and longer Project Terminal scrollback.
