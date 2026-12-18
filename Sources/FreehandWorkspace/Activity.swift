@@ -39,7 +39,21 @@ struct ActivityItem: Identifiable, Equatable {
     /// A shell whose Freehand has exited.
     let alone: Bool
 
-    var id: Target { target }
+    // A saved conversation can be resumed under the same tab ID while a menu is open.
+    // Shell targets already contain a unique run ID.
+    let runSerial: UInt64?
+    struct ID: Hashable {
+        let target: Target
+        let runSerial: UInt64?
+    }
+    var id: ID { ID(target: target, runSerial: runSerial) }
+
+    @MainActor func perform(in controller: ResumeController, choose: (Target) -> Void) {
+        if case .conversation(let id) = target {
+            guard let current = controller.entry(id), current.serial == runSerial else { return }
+        }
+        choose(target)
+    }
 
     /// A stopping shell stays listed (it still holds a PTY) but cannot be chosen: it refuses keyboard input.
     var selectable: Bool {
@@ -104,7 +118,7 @@ enum Activity {
             ActivityItem(target: .conversation(entry.id), category: category(entry), project: entry.projectName,
                          title: entry.title, distinction: distinctions[terminals.firstIndex { $0.id == entry.id }!],
                          status: entry.status, newOutput: entry.unseenOutput && entry.status != .unread,
-                         shown: shown(.conversation(entry.id)), alone: false)
+                         shown: shown(.conversation(entry.id)), alone: false, runSerial: entry.serial)
         }
         let live = shells.filter(\.live).sorted { $0.id < $1.id }
         var shellSeen: [String: Int] = [:]
@@ -115,7 +129,7 @@ enum Activity {
             return ActivityItem(target: .shell(shell.id), category: .shells, project: shell.projectName,
                                 title: "Terminal · \(shell.title)", distinction: duplicated ? "#\(shellSeen[key]!)" : nil,
                                 status: shell.state == .stopping ? .stopping : .live, newOutput: false,
-                                shown: shown(.shell(shell.id)), alone: shell.owner == nil)
+                                shown: shown(.shell(shell.id)), alone: shell.owner == nil, runSerial: nil)
         }
         return conversations + lone
     }
@@ -183,7 +197,7 @@ struct ActivityMenuContent: View {
             if !members.isEmpty {
                 Section(category.title) {
                     ForEach(members) { item in
-                        Button(item.label) { choose(item.target) }
+                        Button(item.label) { item.perform(in: controller, choose: choose) }
                             .disabled(!item.selectable)
                             .accessibilityLabel(item.label)
                     }

@@ -448,6 +448,11 @@ final class SessionStore: ObservableObject {
     func syncChanged(_ matches: [LocalSession]) {
         expected = matches
         recoveryAttempts = 0
+        externalChanged()
+    }
+
+    /// Refresh after a sync or Scheduler change. Coalesce requests without resetting open History.
+    func externalChanged() {
         if refreshing {
             refreshQueued = true
         } else {
@@ -1037,9 +1042,33 @@ struct LocalWorkspace: View {
     @State private var returnCommit: (serial: UInt64, commits: Int)?
     /// The shown Freehand exited and its saved conversation could not be identified for certain.
     @State private var unmatchedExit = false
+    /// FW-013: Freehand Scheduler's last recorded scheduled run per exact session ID, for this FREEHAND_HOME.
+    @State private var scheduled: [String: ScheduledRun] = [:]
 
     /// How long an informational notice (not an error) stays before it clears itself.
     private static let noticeLifetime: Duration = .seconds(10)
+    /// Pause between reads of Freehand Scheduler's ledgers while the window is open.
+    private static let schedulerInterval: Duration = .seconds(10)
+
+    /// Reads Scheduler status off the main thread, one read at a time, for the window's lifetime. Rows update only when
+    /// the result changes; the list reloads (never explicitly, coalesced with a running Refresh) only when the policy
+    /// sees a scheduled session appear unlisted (only against a committed catalog) or a recorded run end (on any poll).
+    private func pollScheduler() async {
+        guard let home = store.home else { return }
+        let agents = SchedulerStatus.launchAgentsPath(userHome: NSHomeDirectory())
+        var policy = SchedulerRefreshPolicy()
+        while !Task.isCancelled {
+            let snapshot = await Task.detached(priority: .utility) {
+                SchedulerStatus.read(home: home, launchAgents: agents)
+            }.value
+            guard !Task.isCancelled else { return }
+            if snapshot.runs != scheduled { scheduled = snapshot.runs }
+            let committed = store.phase == .ready && !store.refreshing
+            let listed: Set<String>? = committed ? (snapshot.onDisk.isEmpty ? [] : Set(store.sessions.map(\.id))) : nil
+            if policy.shouldRefresh(snapshot, listed: listed) { store.externalChanged() }
+            try? await Task.sleep(for: Self.schedulerInterval)
+        }
+    }
 
     /// Preserve History behind a fresh launch without keeping its old row selected in AppKit.
     private var sidebarSelection: LocalSession.Ref? {
@@ -1276,6 +1305,7 @@ struct LocalWorkspace: View {
             if let tab = resume.oldestUnread { selectTab(tab, focus: true) }
         }
         .task { store.refresh(explicit: true) }
+        .task { await pollScheduler() }
         .onChange(of: pinnedSession?.ref) {
             if pinnedSession == nil { pin = nil }
         }
@@ -1622,10 +1652,13 @@ struct LocalWorkspace: View {
     /// of the project the row is listed under; a new-session tab's status is shown only where it was launched.
     private func sessionRow(_ session: LocalSession, in project: FolderInfo) -> some View {
         let entry = resume.tab(forSession: session.id, in: project)
+        // A live terminal here wins over the Scheduler's recorded run (FW-013).
+        let run = entry == nil ? scheduled[session.id] : nil
         var spoken = [session.displayTitle]
         if let date = session.lastActivity { spoken.append(date.formatted(.relative(presentation: .named))) }
         if session.interactive == false { spoken.append("non-interactive") }
         if let entry { spoken.append(statusSpoken(entry)) }
+        if let run { spoken.append(run.spoken) }
         spoken.append("session \(session.id)")
         let selected = resume.selectedID.map { $0 == entry?.id } ?? (guardedSelection.wrappedValue == session.ref)
         return TreeRow(selected: selected) {
@@ -1634,12 +1667,18 @@ struct LocalWorkspace: View {
                 Spacer(minLength: 4)
                 if let entry {
                     tabStatus(entry)
-                } else if let date = session.lastActivity {
-                    Text(Self.shortAge(date)).font(WorkspaceType.count).foregroundStyle(.secondary).fixedSize()
+                } else {
+                    if let run {
+                        Image(systemName: run.outcome.symbol).font(.system(size: 11))
+                            .foregroundStyle(Self.color(run.outcome)).fixedSize().accessibilityHidden(true)
+                    }
+                    if let date = session.lastActivity {
+                        Text(Self.shortAge(date)).font(WorkspaceType.count).foregroundStyle(.secondary).fixedSize()
+                    }
                 }
             }
         }
-        .help(details(session))
+        .help(([details(session)] + (run?.details ?? [])).joined(separator: "\n"))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken.joined(separator: ", "))
         .contextMenu {
@@ -1694,6 +1733,15 @@ struct LocalWorkspace: View {
         .buttonStyle(.plain)
         .help("Show this new session's terminal\n\(detail)")
         .accessibilityLabel("New session, \(detail), \(statusSpoken(entry))")
+    }
+
+    private static func color(_ outcome: ScheduledRun.Outcome) -> Color {
+        switch outcome {
+        case .running: return .blue
+        case .completed: return .secondary
+        case .failed: return .red
+        case .interrupted: return .orange
+        }
     }
 
     /// New output is not mentioned for an unread tab: the finished turn already says there is something to see.

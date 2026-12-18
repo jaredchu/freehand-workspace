@@ -778,14 +778,19 @@ final class NewSessionTests: XCTestCase {
         XCTAssertEqual(controller.phase, .idle, "the pending new-session check was dropped")
         XCTAssertEqual(controller.terminals.map(\.state), [.stopping, .stopping])
 
-        await waitFor("check") { checks.values.count == 1 }
-        gate.signal()
-        await controller.work?.value
+        // Check refusal before yielding: either child can be reaped as soon as the main actor runs again.
+        let pendingCheck = controller.work
+        XCTAssertTrue(controller.quitPending)
         controller.requestNew(folder: box.other, name: "Other", home: box.home)
+        XCTAssertEqual(controller.phase, .idle)
         controller.startNew(.init(folder: box.other, name: "Other", home: box.home), plan)
         controller.confirm()
+        XCTAssertEqual(controller.terminals.map(\.id), [resumed.id, "new-1"], "nothing starts while a quit drains")
+
+        gate.signal()
+        await pendingCheck?.value
+        XCTAssertEqual(controller.phase, .idle, "the late check must not reopen the request")
         XCTAssertNil(controller.newConfirmation)
-        XCTAssertEqual(controller.terminals.count, 2, "nothing starts while a quit drains")
 
         await waitFor("both reaped") { !controller.hasChild }
         XCTAssertEqual(replies.values, [true])
