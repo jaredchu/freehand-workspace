@@ -38,23 +38,32 @@ Local Build 10 was staged December 18 for installation after quit. It adds
 [FW-010’s terminal controls](../tickets/010-terminal-comfort.md) to Build 9.
 All 202 tests passed (156 Workspace, 46 Core), along with signature and
 isolated demo checks. The installer test covered normal replacement and
-refusal after a change or relaunch. Check the installed bundle version to
-confirm the swap; staging does not mean installation has finished.
+refusal after a change or relaunch. Build 11 superseded this queued update
+while Build 9 was still running.
+
+Local Build 11 (`df18d9f`) was staged December 18 for installation after quit.
+It includes Build 10’s changes and the [Activity and History repairs](#feature-backlog).
+All 206 tests passed on the commit. The signed arm64 bundle passed strict
+signature and isolated demo checks. The installer passed replacement, changed
+bundle and relaunch checks. Verify the installed bundle version after quit;
+staging does not confirm installation.
 
 [v0.3.0 — Focus, Flow & Terminal Comfort](release-0.3.0.md) is a GitHub draft for a
 source-only prerelease, not a tag or released build. The updated
 [README screenshot](images/freehand-workspace-macos.png) shows the native
 window at 16 pt with fictional sessions and simulated terminal activity.
-The draft was created while remote `main` still pointed to v0.2.0. Before publishing,
-reconcile the draft’s known issues with the [review follow-up](#feature-backlog),
-review the final source and artwork, and verify the intended commit and source
-archive. Do not release from the old target.
+On December 18 the GitHub draft still targeted `main` at `31bf62f` (v0.2.0),
+with no attachments or v0.3.0 tag. The local release notes reflect the fixes;
+the GitHub draft still needs updating. Before publication, review the final
+source and artwork and verify the intended commit and source archive. Do not
+release from the old target.
 
-**Next:** test
-[Activity](guide.md#activity) and [Focus Mode](guide.md#focus-mode) with
-VoiceOver and keyboard-only navigation before release. Monitor rapid relaunch
-and project shell shutdown. Treat binary
-distribution as a separate [decision](#next-decision).
+**Next:** manually test [Activity](guide.md#activity) and [Focus Mode](guide.md#focus-mode)
+with VoiceOver and keyboard-only navigation. An isolated native fixture verified
+⇧⌘F in both directions with terminal focus, ⌘F to focus search and an Activity
+menu action returning focus to the terminal. It did not track menu traversal
+or verify spoken labels. Monitor rapid relaunch and project shell shutdown.
+Treat binary distribution as a separate [decision](#next-decision).
 
 - Run `swift test` using the [build instructions](../README.md#run). After the
   search repair, 124 tests passed (86 Workspace, 38 Core), along with 18
@@ -118,8 +127,7 @@ built together on the approved design.
   takes focus once. Hiding it or choosing something else cancels the request.
   All 206 Swift tests passed (160 Workspace, 46 Core), along with native checks
   for handoff, cancellation and superseding navigation. Independent source
-  review passed. Build 10 predates these repairs. Update both local and GitHub
-  draft notes before publication.
+  review passed. Build 11 includes these repairs.
 - **Other checks:** compact shell-only output indicators, stale conversation
   actions after same-ID relaunch and external Terminal handoff wording with
   a lone shell remain separate follow-ups. Also decide [compact shell vs.
