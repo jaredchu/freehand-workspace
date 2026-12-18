@@ -26,16 +26,18 @@ Both public attachments matched the verified files. See the [release checks](fir
 source-only prerelease, not a tag or released build. The updated
 [README screenshot](images/freehand-workspace-macos.png) shows the native
 window at 16 pt with fictional sessions and simulated terminal activity.
-The draft was created while remote `main` still pointed to v0.2.0. Before publishing,
-reconcile the draft’s known issues with the [review follow-up](#feature-backlog),
-review the final source and artwork, and verify the intended commit and source
-archive. Do not release from the old target.
+On December 18 the GitHub draft still targeted `main` at `31bf62f` (v0.2.0),
+with no attachments or v0.3.0 tag. The local release notes reflect the fixes;
+the GitHub draft still needs updating. Before publication, review the final
+source and artwork and verify the intended commit and source archive. Do not
+release from the old target.
 
-**Next:** test
-[Activity](guide.md#activity) and [Focus Mode](guide.md#focus-mode) with
-VoiceOver and keyboard-only navigation before release. Monitor rapid relaunch
-and project shell shutdown. Treat binary
-distribution as a separate [decision](#next-decision).
+**Next:** manually test [Activity](guide.md#activity) and [Focus Mode](guide.md#focus-mode)
+with VoiceOver and keyboard-only navigation. An isolated native fixture verified
+⇧⌘F in both directions with terminal focus, ⌘F to focus search and an Activity
+menu action returning focus to the terminal. It did not track menu traversal
+or verify spoken labels. Monitor rapid relaunch and project shell shutdown.
+Treat binary distribution as a separate [decision](#next-decision).
 
 - Run `swift test` using the [build instructions](../README.md#run). After the
   search repair, 124 tests passed (86 Workspace, 38 Core), along with 18
@@ -99,8 +101,7 @@ built together on the approved design.
   takes focus once. Hiding it or choosing something else cancels the request.
   All 206 Swift tests passed (160 Workspace, 46 Core), along with native checks
   for handoff, cancellation and superseding navigation. Independent source
-  review passed. Build 10 predates these repairs. Update both local and GitHub
-  draft notes before publication.
+  review passed. Build 11 includes these repairs.
 - **Other checks:** compact shell-only output indicators, stale conversation
   actions after same-ID relaunch and external Terminal handoff wording with
   a lone shell remain separate follow-ups. Also decide [compact shell vs.

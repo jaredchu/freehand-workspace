@@ -54,8 +54,10 @@ swift run freehand-workspace --demo
 Quit the demo, then run `swift run freehand-workspace` for local sessions.
 The demo is for browsing; Activity and Focus Mode are local-session features.
 
-## Known issues under review
+## Activity and History fixes
 
-- Choosing a stopping project shell in Activity can focus Freehand instead.
-- If a session temporarily disappears during a metadata update while another
-  session exits, an older History page and its Find results can reset.
+- Activity lists stopping shells but disables selection. If Freehand exits
+  while a shell you chose is opening, that shell still opens on its own.
+- When another session exits during a metadata update, Workspace can recover
+  an open History page, scroll position and Find query if the saved session
+  briefly disappears and returns.
