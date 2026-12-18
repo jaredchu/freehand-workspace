@@ -777,16 +777,18 @@ final class ResumeController: ObservableObject {
     /// Explicitly choosing the tab already shown gives its attached terminal keyboard focus again, since the
     /// container does not re-attach (or refocus) an unchanged view. With `focus` (Activity, Jump to Oldest Unread) the
     /// newly attached terminal also takes the keyboard from a text field such as sidebar search, whose text is kept.
+    /// Without `refocus` (choosing the tab's own shell) reselecting never hands the keyboard to Freehand.
     @discardableResult
-    func select(_ id: String?, focus: Bool = false) -> Bool {
+    func select(_ id: String?, focus: Bool = false, refocus: Bool = true) -> Bool {
         guard canSwitch, id.map({ entry($0) != nil }) ?? true else { return false }
         let reselected = id != nil && id == selectedID
         exitReturn = nil  // the user's own navigation wins over a pending return
         selectedID = id
         if focus, let entry = selected { focusRequest = entry.serial }
-        if reselected, let view = terminal, let window = view.window {
-            window.makeFirstResponder(view)
-            if focus { focusRequest = nil }
+        // A second Activity choice can cancel a pending shell switch while this conversation is still mounted.
+        // SwiftUI won't attach it again, even though the controller's selection changed in between.
+        if refocus, reselected || focus, let view = terminal, let window = view.window {
+            if window.makeFirstResponder(view) { focusRequest = nil }
         }
         return true
     }
@@ -1471,14 +1473,18 @@ final class ResumeController: ObservableObject {
         let entry = terminals[index]
         let stopped = entry.state == .stopping
         let foreground = selectedID == entry.id
-        // The user is in this run's shell: a compact window displays only it, or it has the keyboard. It stays in front
-        // on its own, with its draft, instead of being replaced by History.
+        // The user is in this run's shell: a compact window displays only it, or it has the keyboard, or Activity chose
+        // it and its view has not attached yet (the explicit request for this exact shell is still outstanding). It stays
+        // in front on its own, with its draft, instead of being replaced by History.
         let kept: UInt64? = {
-            guard foreground, let shell = shell(for: entry), shell.state == .running else { return nil }
+            guard foreground, let shell = shell(for: entry), shell.visible, shell.state == .running else { return nil }
             let alone = displayed?.owner == entry.serial && displayed?.freehand == false && displayed?.shell == shell.id
             let focused = shell.view.window.map { $0.firstResponder === shell.view } ?? false
-            return alone || focused ? shell.id : nil
+            let chosen = shellInput == shell.id && focusRequest == shell.id
+            return alone || focused || chosen ? shell.id : nil
         }()
+        // Clearing the selection drops the request; the standalone shell takes it over when it attaches.
+        let pendingFocus = kept != nil && focusRequest == kept
         if displayed?.owner == entry.serial { displayed = nil }
         view.stopWatchingOutput()  // lifetime change: pending output notifications are stale
         if stopConfirmation == entry.id { stopConfirmation = nil }
@@ -1492,6 +1498,7 @@ final class ResumeController: ObservableObject {
             selectedID = nil
             shownShell = kept
             shellInput = kept
+            if pendingFocus { focusRequest = kept }
         } else if foreground {
             selectedID = nil
             switch entry.launch {
@@ -1675,6 +1682,8 @@ extension ResumeController {
     func showShell(_ entry: EmbeddedTerminal, visible: Bool) {
         guard canSwitch, selected?.serial == entry.serial, let shell = shell(for: entry) else { return }
         shellInput = visible ? shell.id : nil
+        // Hiding withdraws an Activity choice not yet granted, so a later ordinary show never takes it from a text field.
+        if !visible, focusRequest == shell.id { focusRequest = nil }
         shells[shell.id]?.visible = visible
     }
 
@@ -1682,10 +1691,14 @@ extension ResumeController {
     /// column (also a hidden one); one whose Freehand has exited is shown on its own. Never starts anything.
     @discardableResult
     func selectShell(_ id: UInt64) -> Bool {
-        // Checked before any navigation: an ended shell (its Freehand may still run) never switches conversations.
-        guard canSwitch, let shell = shells[id], shell.live else { return false }
+        // Checked before any navigation: an ended or stopping shell (its Freehand may still run) never switches
+        // conversations. A stopping shell refuses the keyboard, so choosing it could only hand input to another pane.
+        guard canSwitch, let shell = shells[id], shell.state == .running else { return false }
         if let owner = shell.owner {
-            guard let tab = terminals.first(where: { $0.serial == owner }), select(tab.id) else { return false }
+            // Never refocus Freehand on the way: the keyboard goes only to this shell, once it can take it.
+            guard let tab = terminals.first(where: { $0.serial == owner }), select(tab.id, refocus: false) else {
+                return false
+            }
             shells[id]?.visible = true
         } else {
             exitReturn = nil
@@ -1835,6 +1848,7 @@ extension ResumeController {
         if shell.owner == nil {
             if shellInput == key { shellInput = nil }
             if shownShell == key { shownShell = nil }
+            if focusRequest == key { focusRequest = nil }
             shells[key] = nil
         } else {
             shell.state = .ended(shell.state == .stopping ? "Terminal stopped." : message)

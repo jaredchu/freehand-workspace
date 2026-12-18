@@ -41,6 +41,12 @@ struct ActivityItem: Identifiable, Equatable {
 
     var id: Target { target }
 
+    /// A stopping shell stays listed (it still holds a PTY) but cannot be chosen: it refuses keyboard input.
+    var selectable: Bool {
+        if case .shell = target { return status != .stopping }
+        return true
+    }
+
     var label: String {
         var text = "\(TextSafety.singleLine(project)) / \(TextSafety.singleLine(title))"
         if let distinction { text += " (\(distinction))" }
@@ -178,6 +184,7 @@ struct ActivityMenuContent: View {
                 Section(category.title) {
                     ForEach(members) { item in
                         Button(item.label) { choose(item.target) }
+                            .disabled(!item.selectable)
                             .accessibilityLabel(item.label)
                     }
                 }

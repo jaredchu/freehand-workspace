@@ -394,6 +394,133 @@ final class ActivityTests: XCTestCase {
         XCTAssertEqual(store.historyIdentity(reloaded), current, "an unchanged journal is not reloaded")
     }
 
+    /// Resumed A's older History page is displayed with Find open while A runs. B exits in the background while A's
+    /// session.json is mid-rewrite, so the automatic reload omits A (a resumed session is not among `syncedSessions`).
+    /// The detail keeps A's History mounted but not shown (same identity, so its page and Find survive), retries on its
+    /// own and shows it again once listed. Holding is bounded, never applies to a History not displayed, and ends on
+    /// navigation, an explicit Refresh or hiding.
+    @MainActor func testDisplayedHistorySurvivesATransientOmissionAndIsRetried() async throws {
+        let box = try ActivityBox()
+        defer { box.remove() }
+        let (a, b) = (ActivityBox.ids[0], ActivityBox.ids[1])
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        try box.appendJournal(a, count: 70, at: start)
+        let metadata = URL(fileURLWithPath: box.home.sessionDirectory(a) + "/session.json")
+        let original = try Data(contentsOf: metadata)
+        func rewriting() throws { try Data(#"{"id": "#.utf8).write(to: metadata) }  // a partial write: unreadable
+        let store = SessionStore(environment: ["FREEHAND_HOME": box.home.path], storage: MemoryPinStorage())
+        @MainActor func commit(_ what: String, _ action: () -> Void) async {
+            let commits = store.commits
+            action()
+            await waitFor(what) { store.commits > commits && !store.refreshing }
+        }
+        await commit("catalog") { store.refresh(explicit: true) }
+        let session = try XCTUnwrap(store.sessions.first { $0.id == a })
+        let identity = store.historyIdentity(session)
+
+        let controller = controller(box)
+        try box.start(a, in: controller)
+        try box.start(b, in: controller)
+        await waitFor("both running") { box.runs(a) == 1 && box.runs(b) == 1 }
+        // A's History side while it runs (the window reports the History it displays).
+        XCTAssertTrue(controller.select(nil))
+        store.showPreview(session.ref)
+        XCTAssertEqual(store.preview(for: session.ref)?.held, false)
+        let model = PreviewModel(session: session, home: box.home)
+        model.load()
+        await waitFor("indexed") { if case .ready = model.phase { return !model.messages.isEmpty } else { return false } }
+        model.show(page: 1)
+        await waitFor("older page") { model.messages.first?.text == "message 10" }
+        model.findQuery = "message 12"
+
+        // The first retry also misses A; a later one finds it rewritten.
+        store.recoveryDelays = [0.05, 1, 1]
+        try rewriting()
+        let exits = controller.exits
+        controller.entry(b)?.view.send(txt: "quit\r")
+        await waitFor("B exited") { controller.exits > exits && controller.entry(b) == nil }
+        XCTAssertNil(controller.exitReturn, "a background exit")
+        XCTAssertTrue(controller.syncedSessions.isEmpty, "nothing asks for A specifically")
+        let before = store.commits
+        await commit("automatic reload") { store.syncChanged(controller.syncedSessions) }
+        XCTAssertFalse(store.sessions.contains { $0.id == a }, "the reload omitted A")
+        var shown = try XCTUnwrap(store.preview(for: session.ref), "the History is not removed")
+        XCTAssertTrue(shown.held, "nor shown while unconfirmed")
+        XCTAssertEqual(store.historyIdentity(shown.session), identity, "same identity: page and Find are kept")
+        let listed = store.sessions.first { $0.id == ActivityBox.ids[2] }
+        XCTAssertEqual(store.preview(for: listed?.ref)?.held, false, "other rows are unaffected")
+        await waitFor("first retry") { store.commits > before + 1 && !store.refreshing }
+        XCTAssertEqual(store.preview(for: session.ref)?.held, true, "still omitted: held while retries remain")
+        try original.write(to: metadata)
+        await waitFor("listed again", timeout: 5) { store.preview(for: session.ref)?.held == false }
+        shown = try XCTUnwrap(store.preview(for: session.ref))
+        XCTAssertNil(store.heldPreview)
+        XCTAssertEqual(store.historyIdentity(shown.session), identity, "shown again without reloading")
+        XCTAssertEqual(model.page, 1)
+        XCTAssertEqual(model.findQuery, "message 12")
+        XCTAssertNil(controller.selectedID, "no background selection change")
+
+        // Bounded: A stays unreadable, so the History is dropped after the last retry.
+        store.recoveryDelays = [0.02, 0.02, 0.02]
+        try rewriting()
+        await commit("omitted again") { store.syncChanged([]) }
+        XCTAssertEqual(store.preview(for: session.ref)?.held, true)
+        await waitFor("given up") { store.heldPreview == nil && !store.refreshing }
+        XCTAssertNil(store.preview(for: session.ref))
+        let settled = store.commits
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(store.commits, settled, "no retries after giving up")
+
+        // Navigation away drops it; so does the user's own Refresh.
+        for drop in ["navigation", "explicit Refresh"] {
+            try original.write(to: metadata)
+            await commit("relisted") { store.refresh(explicit: true) }
+            store.showPreview(session.ref)
+            try rewriting()
+            await commit("omitted") { store.syncChanged([]) }
+            XCTAssertEqual(store.preview(for: session.ref)?.held, true, drop)
+            if drop == "navigation" {
+                store.showPreview(nil)  // Live, another conversation or a shell is shown
+            } else {
+                await commit("explicit") { store.refresh(explicit: true) }
+            }
+            XCTAssertNil(store.heldPreview, drop)
+            XCTAssertNil(store.preview(for: session.ref), drop)
+        }
+
+        // A valid entry with the same ID in another folder is a different selection, not a transient omission.
+        try original.write(to: metadata)
+        await commit("original restored") { store.refresh(explicit: true) }
+        store.showPreview(session.ref)
+        try JSONSerialization.data(withJSONObject: ["id": a, "cwd": box.root.path]).write(to: metadata)
+        await commit("moved") { store.syncChanged([]) }
+        XCTAssertNil(store.heldPreview)
+        XCTAssertNil(store.preview(for: session.ref))
+
+        // Never held when it was not displayed, or when the omitting commit hides its project.
+        try original.write(to: metadata)
+        await commit("relisted") { store.refresh(explicit: true) }
+        store.showPreview(nil)
+        try rewriting()
+        await commit("not displayed") { store.syncChanged([]) }
+        store.showPreview(session.ref)
+        XCTAssertNil(store.preview(for: session.ref))
+        try original.write(to: metadata)
+        await commit("relisted") { store.refresh(explicit: true) }
+        store.showPreview(session.ref)
+        try rewriting()
+        try JSONSerialization.data(withJSONObject: ["web_projects": ["hidden": [box.project]]])
+            .write(to: URL(fileURLWithPath: box.home.path + "/config.json"))
+        await commit("hidden") { store.syncChanged([]) }
+        XCTAssertNil(store.heldPreview)
+        XCTAssertNil(store.preview(for: session.ref), "a hidden project's History is never kept")
+
+        var replies: [Bool] = []
+        controller.replyToQuit = { replies.append($0) }
+        XCTAssertEqual(controller.prepareToQuit { _ in true }, .terminateLater)
+        await waitFor("reaped") { replies == [true] }
+    }
+
     /// A resumed conversation that a Refresh skipped (its metadata was being rewritten) is not given up on at once: the
     /// return waits for a catalog committed after the exit, shows it if it is listed then, and otherwise (hidden, still
     /// unreadable) lets the user choose. A new session always waits.

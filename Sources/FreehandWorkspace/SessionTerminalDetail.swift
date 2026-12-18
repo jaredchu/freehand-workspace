@@ -34,6 +34,15 @@ struct SessionTerminalDetail: View {
         let running: Bool
     }
 
+    /// The terminal the deferred focus step may give the keyboard. A pending explicit request for this shell that it can
+    /// no longer take (stopping or ended) moves nothing: a shell choice is never redirected to the Freehand prompt.
+    static func focusTarget(freehand: WorkspaceTerminalView, shell: ProjectShell?, toShell: Bool,
+                            pendingRequest: UInt64?) -> WorkspaceTerminalView? {
+        if toShell, let shell { return shell.view }
+        if let shell, pendingRequest == shell.id { return nil }
+        return freehand
+    }
+
     private var shell: ProjectShell? { controller.shell(for: entry) }
     private var allowed: Bool { store.permitsShell(entry) }
     private var requested: Bool { shell.map { controller.shellInput == $0.id } ?? false }
@@ -138,7 +147,8 @@ struct SessionTerminalDetail: View {
                 guard !Task.isCancelled, controller.selected?.view === entry.view else { return }
                 controller.acknowledgeShownTurn()
                 let toShell = visible && requested && shell?.state == .running
-                let target: WorkspaceTerminalView? = toShell ? shell?.view : entry.view
+                let target = Self.focusTarget(freehand: entry.view, shell: shell, toShell: toShell,
+                                              pendingRequest: controller.focusRequest)
                 if let target, let window = target.window {
                     let current = window.firstResponder
                     // A text field (sidebar search) keeps the keyboard unless Activity or the unread jump asked for this.

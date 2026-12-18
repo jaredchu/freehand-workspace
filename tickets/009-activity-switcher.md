@@ -1,7 +1,7 @@
 # FW-009 · Replace terminal tabs with an Activity switcher
 
 **Status:** Implemented in current source (not v0.2.0), together with
-[FW-008](008-resume-after-exit.md).
+[FW-008](008-resume-after-exit.md). Independent source review passed.
 
 The sidebar already selects conversations. The v0.2.0 bottom tab strip repeats that
 navigation and leaves ended terminals for the user to close. Keep concurrent
@@ -82,3 +82,43 @@ sessions, but give the space back to the conversation.
     from an active search field and kept its text. In a compact shell-only pane,
     only the shell was marked shown. The shell remained attached and focused
     when Freehand exited. All 185 tests passed after the host-transfer fix.
+- December 18 follow-up (after Build 10): a shell stays listed but disabled
+  while stopping. `selectShell` rejects stale menu choices before changing
+  selection or focus. A pending focus request for a stopping shell must not
+  fall through to Freehand. An isolated split-window check dispatched the
+  stale action while a shell job drained. The active conversation kept the
+  keyboard. This exercised the command handler, not menu tracking.
+- December 18: independent review identified a second focus issue. With the
+  current conversation’s shell hidden and search focused, Activity reselected
+  the conversation and briefly focused Freehand. If the shell exited before
+  appearing, Freehand kept the keyboard. Shell selection now skips that
+  refocus. Explicit conversation selection still focuses Freehand.
+  - `testChoosingSelectedOwnersHiddenShellNeverFocusesFreehand` checks a live
+    attachment and a shell that exits while detached. It fails without the fix.
+  - A native split-window check traced one transfer to Freehand on each path
+    before the fix and zero after. With an exit callback delivered before
+    attachment, search kept its text and focus. Otherwise the shell received
+    focus. The check dispatched the Activity action directly.
+  - Independent source review confirmed this repair and identified a different
+    ordering when the shell survives but its Freehand owner exits.
+- December 18: while viewing B with search focused, choosing A’s hidden shell
+  could return to A’s History if A exited before the shell appeared. A native
+  window reproduced this by dispatching the Activity action just before
+  delivering A’s real exit callback. The shell survived but needed a second
+  choice. This controls callback order, not normal menu timing or frequency.
+  - `childEnded` now keeps the exact running shell selected in Activity and
+    carries its one-time focus request to the standalone pane. Hiding it or
+    navigating away cancels the request. An explicit choice of a conversation
+    still on screen takes focus immediately rather than waiting for a new view.
+  - `testOwnerExitBeforeChosenShellAttachesKeepsTheShell` covers handoff,
+    hiding, superseding navigation, shell exit first and an unrelated exit.
+  - Native checks kept the same shell process and PTY, preserved search text
+    and focused the shell on the first choice without a History return. Hiding
+    the shell restored normal History return. Switching back to B just before
+    or just after A’s exit focused B. All 206 Swift tests passed.
+  - The independent source review confirmed the owner-exit fix and found no
+    remaining blocker. Nonblocking follow-up: at compact width, if only the
+    shell is shown and the user chooses its Freehand conversation just before
+    Freehand exits, should the shell stay in front or should History open?
+    The last displayed pane can keep the shell in front. Decide which should
+    win and add a regression for that ordering.
