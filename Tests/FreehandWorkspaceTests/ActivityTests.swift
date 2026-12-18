@@ -187,6 +187,7 @@ final class ActivityTests: XCTestCase {
         XCTAssertNil(controller.exitReturn)
         XCTAssertEqual(controller.selectedID, id)
         await waitFor("second run") { box.runs(id) == 2 }
+        let oldChoice = try XCTUnwrap(controller.activityItems.first)
         let serial = try XCTUnwrap(controller.entry(id)?.serial)
         second.send(txt: "fail\r")
         await waitFor("second exit") { controller.entry(id) == nil }
@@ -195,6 +196,15 @@ final class ActivityTests: XCTestCase {
         XCTAssertNotEqual(third.serial, serial, "a run is never identified by its session ID")
         XCTAssertFalse(third.view === second)
         await waitFor("third run") { box.runs(id) == 3 }
+
+        // A stale menu action must not navigate to or acknowledge the replacement run.
+        let currentChoice = try XCTUnwrap(controller.activityItems.first)
+        XCTAssertNotEqual(oldChoice.id, currentChoice.id)
+        var choices: [ActivityItem.Target] = []
+        oldChoice.perform(in: controller) { choices.append($0) }
+        XCTAssertTrue(choices.isEmpty)
+        currentChoice.perform(in: controller) { choices.append($0) }
+        XCTAssertEqual(choices, [.conversation(id)])
 
         // The second run's callbacks arrive late, after the third has started.
         let exits = controller.exits

@@ -121,3 +121,9 @@ sessions, but give the space back to the conversation.
     Freehand exits, should the shell stay in front or should History open?
     The last displayed pane can keep the shell in front. Decide which should
     win and add a regression for that ordering.
+- December 18, after Build 12: both Activity menus key each conversation
+  by tab and run serial and check the serial before dispatching the action.
+  The [same-ID regression](../Tests/FreehandWorkspaceTests/ActivityTests.swift)
+  exercises a saved menu entry after another run starts, rejects that choice
+  and accepts the fresh entry. All 218 Swift tests passed. Native menu tracking
+  remains a manual check. This is not part of the v0.3.0 release.

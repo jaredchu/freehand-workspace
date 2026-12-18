@@ -255,6 +255,30 @@ count or switch terminals.
   glyph for the most urgent of them (UNREAD, then RUNNING, then LIVE), whatever the search shows;
   hover for the counts.
 
+### Scheduled sessions
+
+In current source (after v0.3.0), a saved session started by Freehand Scheduler
+can show a symbol beside its age. Hover over it for the job ID, start time and,
+when available, finish time and duration. These details also appear in the
+row’s accessibility label.
+
+- **Running** (calendar with clock): Scheduler last recorded the run as active.
+  Workspace does not check whether that process is still alive.
+- **Completed** (checkmark seal): Scheduler recorded success. This does not
+  independently verify what the job did.
+- **Failed** (cross in an octagon) or **Interrupted** (stop circle): Scheduler
+  recorded that outcome.
+
+Workspace checks about every ten seconds. If you resume the session here,
+its live terminal status takes priority. The scheduled outcome describes the
+original run, not your later work.
+
+This requires an installed Scheduler LaunchAgent using the same Freehand home
+and the default run history location. Manual jobs and sessions without a
+unique matching record have no Scheduler badge. Workspace reads the agent
+configuration and run metadata, not job reports or errors. It never starts
+or changes a job. See [supported layouts and limits](../tickets/013-scheduler-status.md#data-and-limits).
+
 ### Focus Mode
 
 Click the filter button at the bottom right of the sidebar. Its icon fills in
@@ -306,7 +330,9 @@ in a narrow window it shortens to status symbols with counts, then to an icon.
   choosing it leaves the current conversation and keyboard focus alone.
   If search has focus and a hidden shell you choose exits before it appears,
   the keyboard stays in search. Entries that have already exited do nothing.
-  **Workspace → Activity** offers the same entries.
+  In source after v0.3.0, a menu item from an ended run also does nothing if
+  you’ve already resumed that same conversation. Reopen Activity to choose
+  its new run. **Workspace → Activity** offers the same entries.
 - It also reaches conversations whose project is hidden or filtered out, without
   showing the hidden row or its path.
 

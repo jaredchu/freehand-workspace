@@ -47,19 +47,29 @@ All 206 tests passed on the commit. The signed arm64 bundle passed strict
 signature and isolated demo checks. The installer passed replacement, changed
 bundle and relaunch checks. This local build is not a public binary.
 
+Local Build 12 was installed after quit on December 18 at 22:04 (+07:00).
+It includes [FW-013](../tickets/013-scheduler-status.md) from the working tree
+on `4b4e1f6`. The signed arm64 bundle passed isolated demo, replacement,
+changed-bundle and relaunch checks. The running app in Applications passed
+strict signature verification and matched the staged bundle digest.
+
 [v0.3.0 — Focus, Flow & Terminal Comfort](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.3.0)
 was published December 18, 2026 as a source-only prerelease at `b793d6b`.
 All 206 tests and the optimized build passed from the extracted source ZIP.
 Both public downloads were verified, including all 74 files against the tag.
 See the [release notes](release-0.3.0.md) and [release record](first-release.md#v030-source-prerelease).
 
-**Next:** manually test [Activity](guide.md#activity) and [Focus Mode](guide.md#focus-mode)
-with VoiceOver and keyboard-only navigation. An isolated native fixture verified
-⇧⌘F in both directions with terminal focus, ⌘F to focus search and an Activity
-menu action returning focus to the terminal. It did not track menu traversal
-or verify spoken labels. Monitor rapid relaunch and project shell shutdown.
-Treat binary distribution as a separate [decision](#next-decision).
+**Next:** The [Activity follow-ups](#feature-backlog) remain open. Binary
+distribution is a separate [decision](#next-decision).
 
+**Daily use:** The owner uses the app every day and opted to skip the v0.3.0
+manual checklist. Investigate issues as reported, including rapid relaunch,
+project shell shutdown and new-session discovery. Keep automated tests in place.
+
+- An isolated native fixture verified ⇧⌘F in both directions with terminal
+  focus in [Focus Mode](guide.md#focus-mode), ⌘F to focus search and an
+  [Activity](guide.md#activity) menu action returning focus to the terminal.
+  Keyboard-only menu traversal and VoiceOver labels remain unverified.
 - Run `swift test` using the [build instructions](../README.md#run). After the
   search repair, 124 tests passed (86 Workspace, 38 Core), along with 18
   native scenarios using isolated fixtures. A SwiftUI check verified that
@@ -69,13 +79,31 @@ Treat binary distribution as a separate [decision](#next-decision).
   native [link checks](#links) passed after reproducing and fixing incorrect
   Markdown copies and failed Unicode opens. They used a private pasteboard and
   intercepted opens before a browser launch.
-- For [new sessions](#new-session-sync), check the first sidebar row in a project
-  with more than five saved sessions. Confirm the live title appears without a
-  manual refresh and only one saved row remains after exit. The
+- Expected [new-session behavior](#new-session-sync) in projects with more
+  than five saved sessions: the new session appears first, its live title
+  updates without a manual refresh and only one saved row remains after exit. The
   [demo](../README.md#try-the-demo) covers paging and same-title navigation,
   not local discovery or resume.
 
 ## Feature backlog
+
+[FW-013 · Scheduler session status](../tickets/013-scheduler-status.md) is in
+local Build 12, not v0.3.0 or Build 11. The installed Scheduler already records
+session IDs and outcomes, so no Scheduler change or migration was needed.
+See [Scheduled sessions](guide.md#scheduled-sessions) for badge meanings.
+
+- December 18: an isolated Scheduler 0.5.0 and Freehand 0.1.5 check used a
+  fictional agent with a loopback provider. The [reader](../Sources/FreehandWorkspace/SchedulerStatus.swift)
+  matched the generated plist and ledger to the on-disk session and completed
+  outcome. It excluded another profile. No LaunchAgent was registered.
+
+- December 18: Neon found two missed catalog refreshes, during startup and
+  after a transient ledger failure. The policy now tracks running IDs during
+  loading and across empty or partial reads without retaining stale badges.
+  Neon passed the follow-up. All 218 tests (172 Workspace, 46 Core), the
+  optimized build and 12 optimized Scheduler tests passed. An earlier run
+  failed `testStubbedSamplesDriveStatusesAndAcknowledgement` once; three
+  isolated repeats and subsequent full runs passed without changing that test.
 
 [FW-012 · Jump to latest](../tickets/012-jump-to-latest.md) was closed without
 shipping on December 18. The owner chose Freehand’s existing newer-lines
@@ -97,7 +125,7 @@ pane-header space. Native checks verified AppKit zoom and exact restoration on
 the sidebar, History and Live without losing the running terminal. Find, Escape,
 Resume and the History switch still worked. All 192 Swift tests passed.
 AppKit verified the Mono face (`FiraCodeNFM-Reg`) and earlier
-checks verified the Menlo fallback. Icon rendering still needs a visual check. See the
+checks verified the Menlo fallback. Icon rendering was not visually verified. See the
 [guide](guide.md#embedded-terminal) for the fallback order.
 
 **Released in v0.3.0:**
@@ -123,11 +151,16 @@ built together on the approved design.
   All 206 Swift tests passed (160 Workspace, 46 Core), along with native checks
   for handoff, cancellation and superseding navigation. Independent source
   review passed. Build 11 includes these repairs.
-- **Other checks:** compact shell-only output indicators, stale conversation
-  actions after same-ID relaunch and external Terminal handoff wording with
-  a lone shell remain separate follow-ups. Also decide [compact shell vs.
-  History precedence](../tickets/009-activity-switcher.md) when the user
-  chooses Freehand and it exits before appearing.
+- **Activity menu identity (source after Build 12):** menu entries identify
+  a conversation run by its tab ID and serial. An old action cannot choose a
+  new run of the same conversation. The [relaunch test](../Tests/FreehandWorkspaceTests/ActivityTests.swift)
+  covers the shared menu action with a real PTY, not macOS menu tracking.
+  All 218 Swift tests passed. The external Terminal refusal already names
+  project terminals and checks for live shells even without a Freehand tab.
+- **Other checks:** compact shell-only output marking still follows the selected
+  tab rather than the displayed pane. Decide [compact shell vs. History
+  precedence](../tickets/009-activity-switcher.md) when the user chooses
+  Freehand and it exits before appearing. Neither behavior changed here.
 - Decision: a Freehand terminal exists only while its child runs. On exit the
   controller removes it and releases the SwiftTerm view, PTY and scrollback; saved
   History is the record. No ENDED tabs, close action or Back to History.
@@ -675,7 +708,12 @@ See [limitations](#limitations) before interpreting results.
   before a new session has an ID. Each session row and project header shows at
   most one status glyph. Background output remains a separate flag, described
   in Activity, the session status tooltip and the spoken label, not a second dot.
-- Each session has one `TerminalStatus`, used by Activity, sidebar rows and
+- Saved rows without a live tab can show one Scheduler outcome instead.
+  Every ten seconds the local view checks installed Scheduler LaunchAgents
+  for the current profile and reads default run ledgers off the main thread.
+  Only a unique scheduled session ID qualifies. No report or error text is
+  selected. Scheduler badges do not affect Activity or process counts.
+- Each live session has one `TerminalStatus`, used by Activity, sidebar rows and
   project headers: STOPPING… from the controller's own process events; otherwise
   RUNNING while a turn is seen, UNREAD when one finished unseen, else LIVE (process open,
   no turn seen). ENDED remains only as the empty summary state; v0.2.0 showed it on
@@ -952,7 +990,16 @@ start) before any check, another folder unaffected, background-output marks set,
 showing and never set while shown, a pinned stop, release and removal on exit, and late
 callbacks after exit; folder replaced, linked or removed after confirmation launching
 nothing; quit listing and stopping a new session with a resumed one while dropping a pending
-new-session check; and `SessionStore` pins with injected storage. Regression tests cover a
+new-session check; and `SessionStore` pins with injected storage.
+
+On December 18 one full run observed only one of two stopping tabs after an
+`await` in [the new-session quit test](../Tests/FreehandWorkspaceTests/NewSessionTests.swift).
+An exit callback can remove a tab during that suspension. Eight isolated repeats
+passed unchanged. The test now checks refusal and both tab IDs before yielding,
+then waits for the dropped check and verifies it cannot reopen the request.
+All 218 tests and ten focused repeats passed. This changed no app code.
+
+Regression tests cover a
 launch folder renamed and its path relinked to an unrelated folder (sidebar membership and
 reservation agree with the controller), pinning a discovered missing folder after Refresh
 (flagged at once, cleared once it exists), stalled folder captures (the main actor stays

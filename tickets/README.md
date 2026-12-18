@@ -7,6 +7,12 @@ See the [project context](../docs/context.md) for existing constraints and
 `FREEHAND_HOME`, disposable projects and synthetic sessions. Record the outcome
 and verification in each ticket before closing it.
 
+## In source
+
+- [FW-013 · Scheduler session status](013-scheduler-status.md) — show
+  the recorded outcome of scheduled Freehand Scheduler runs on saved sessions.
+  Not included in v0.3.0.
+
 ## Released in v0.3.0
 
 - [FW-010 · Terminal comfort and typography](010-terminal-comfort.md) — shared
