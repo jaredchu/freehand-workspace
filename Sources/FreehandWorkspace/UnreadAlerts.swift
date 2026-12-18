@@ -111,11 +111,16 @@ final class UnreadAlerts: NSObject, ObservableObject, UNUserNotificationCenterDe
 
 /// Observe the tab controller directly: keyboard focus may be in a terminal or outside the sidebar.
 struct UnreadCommands: Commands {
+    @AppStorage(FocusMode.preference) private var focusMode = false
     @ObservedObject var controller: ResumeController
     @ObservedObject var alerts: UnreadAlerts
 
     var body: some Commands {
         CommandMenu("Workspace") {
+            // Register here rather than beside Search (⌘F): the two SwiftUI buttons can
+            // otherwise claim one another's shortcuts when the terminal has focus.
+            Toggle("Focus Mode", isOn: $focusMode)
+                .keyboardShortcut(FocusMode.shortcut)
             Button("Toggle Project Terminal") { controller.toggleProjectTerminal.send() }
                 .keyboardShortcut("`", modifiers: .control)
                 .disabled(!controller.canSwitch || controller.selected == nil)

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftTerm
 import XCTest
 @testable import FreehandCore
 @testable import FreehandWorkspace
@@ -1111,5 +1112,66 @@ extension EmbeddedTerminalTests {
         tab.view.send(txt: "quit\r")
         shell.send(txt: "exit\r")
         await waitFor("both exit") { !owner.hasChild }
+    }
+}
+
+// MARK: Terminal comfort (FW-010)
+
+extension EmbeddedTerminalTests {
+    /// Both real PTYs as the controller creates them: a steady beam and no bell; SwiftTerm's default scrollback for
+    /// Freehand and 5,000 lines for the shell; and one text size that resizes both running views in place. A
+    /// throwaway defaults suite receives every size change, leaving app preferences untouched.
+    @MainActor func testBothPTYsShareComfortDefaultsAndResizeInPlace() async throws {
+        let box = try Sandbox(script: echoingCLI)
+        defer { box.remove() }
+        let (controller, store, entry) = try await shellFixture(box)
+        let shell = try await launchShell(entry, controller, store)
+        let name = "FreehandWorkspaceTests.TextSize.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let size = ConversationTextSize(defaults: defaults)
+        let views: [WorkspaceTerminalView] = [entry.view, shell]
+        for view in views {
+            XCTAssertEqual(view.terminalStateSnapshot().cursorStyle, .steadyBar)
+            XCTAssertEqual(view.bellStyle, BellStyle.none)
+            view.follow(size)
+        }
+        let pids = views.map(\.process.shellPid)
+        let columns = views.map { $0.terminalStateSnapshot().dimensions.cols }
+
+        entry.view.send(txt: "draft")
+        for _ in 0..<4 { size.increase() }
+        for (index, view) in views.enumerated() {
+            XCTAssertEqual(view.font.pointSize, 18)
+            XCTAssertTrue(view.process.running)
+            XCTAssertEqual(view.process.shellPid, pids[index], "resizing never restarts the PTY")
+            XCTAssertLessThan(view.terminalStateSnapshot().dimensions.cols, columns[index])
+        }
+        XCTAssertTrue(controller.selected?.view === entry.view)
+        XCTAssertTrue(controller.shell(for: entry)?.view === shell)
+        let grid = shell.terminalStateSnapshot().dimensions
+        shell.send(txt: "stty size > \"$OUT_DIR/\(entry.id).size\"\r")
+        await waitFor("shell size") { !box.contents(entry.id, "size").isEmpty }
+        XCTAssertEqual(box.contents(entry.id, "size"), "\(grid.rows) \(grid.cols)\n", "the child sees the new grid")
+        entry.view.send(txt: " kept\r")
+        await waitFor("prompt draft") { !box.contents(entry.id, "input").isEmpty }
+        XCTAssertEqual(box.contents(entry.id, "input"), "draft kept\n")
+        size.reset()
+        XCTAssertEqual(views.map(\.font.pointSize), [14, 14])
+        XCTAssertEqual(views.map { $0.terminalStateSnapshot().dimensions.cols }, columns)
+
+        // Draw 6,000 lines into each emulator (nothing is sent to the programs) and count what is kept.
+        let lines = (1...6_000).map { "line \($0)" }.joined(separator: "\r\n") + "\r\n"
+        for view in views { view.feed(text: lines) }
+        func scrollback(_ view: WorkspaceTerminalView) -> Int {
+            view.getBufferAsData(kind: .normal).filter { $0 == 10 }.count - view.terminalStateSnapshot().dimensions.rows
+        }
+        await waitFor("scrollback filled") { scrollback(entry.view) >= TerminalOptions.default.scrollback && scrollback(shell) >= 5_000 }
+        XCTAssertEqual(scrollback(entry.view), TerminalOptions.default.scrollback, "Freehand keeps SwiftTerm's default")
+        XCTAssertEqual(scrollback(shell), 5_000)
+
+        entry.view.send(txt: "quit\r")
+        shell.send(txt: "exit\r")
+        await waitFor("both exit") { !controller.hasChild }
     }
 }

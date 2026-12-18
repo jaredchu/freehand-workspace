@@ -65,12 +65,32 @@ final class OutputActivity: @unchecked Sendable {
 class WorkspaceTerminalView: LocalProcessTerminalView {
     var onExit: ((Int32?) -> Void)?
     var onLaunchFailure: ((LocalProcessError) -> Void)?
+    /// Freehand redraws its own interface and keeps SwiftTerm's default; a project shell keeps more of its output.
+    static let shellScrollback = 5_000
+    private var textSizeChanges: AnyCancellable?
 
     /// Set the font before SwiftTerm computes the initial grid for either kind of PTY.
-    convenience init(workspaceFrame frame: CGRect) {
-        self.init(frame: frame, font: ConversationTypography.font, options: .default)
+    /// `textSize` is for tests; the app shares one size.
+    convenience init(workspaceFrame frame: CGRect, scrollback: Int = TerminalOptions.default.scrollback,
+                     textSize: ConversationTextSize? = nil) {
+        let textSize = textSize ?? .shared
+        // Only the startup default: a program's own cursor request (DECSCUSR) still applies, and its reset
+        // (`CSI 0 SP q`) returns to this steady beam.
+        let options = TerminalOptions(cursorStyle: .steadyBar, scrollback: scrollback)
+        self.init(frame: frame, font: textSize.font, options: options)
+        bellStyle = .none
         // Freehand queries the background when choosing its own palette at startup.
         applyAdwaitaDark()
+        follow(textSize)
+    }
+
+    /// Resize in place: the same view, PTY, process, scrollback and keyboard focus stay, and SwiftTerm reports the
+    /// new grid to the child. The subscription holds the view weakly and ends with it.
+    func follow(_ textSize: ConversationTextSize) {
+        textSizeChanges = textSize.$points.sink { [weak self] points in
+            guard let self, font.pointSize != CGFloat(points) else { return }
+            font = ConversationTypography.font(size: CGFloat(points))
+        }
     }
 
     /// Emil Löfquist's Kitty Adwaita Dark palette (MIT, see docs/kitty-adwaita-LICENSE.txt).
@@ -1702,7 +1722,8 @@ extension ResumeController {
                 let executable = try result.get()
                 if let ended = shell(for: owner) { shells[ended.id] = nil }
                 let id = nextSerial()
-                let view = WorkspaceTerminalView(workspaceFrame: CGRect(x: 0, y: 0, width: 480, height: 400))
+                let view = WorkspaceTerminalView(workspaceFrame: CGRect(x: 0, y: 0, width: 480, height: 400),
+                                                 scrollback: WorkspaceTerminalView.shellScrollback)
                 view.linkDirectory = folder
                 view.wantsFocus = { [weak self, weak view] in
                     guard let self, let view, shellInput == id, shells[id]?.view === view,
@@ -2058,13 +2079,17 @@ struct TerminalPane<Controls: View>: View {
         return "New session · ID assigned by Freehand"
     }
 
+    private var headerInfo: String {
+        guard showPaths else { return idLine }
+        return "\(idLine)  ·  \(TextSafety.singleLine(entry.cwd))  ·  FREEHAND_HOME=\(TextSafety.singleLine(entry.freehandHome))"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 10) {
                 HistoryLiveSwitch(live: true, canShowHistory: showHistory != nil && controller.canSwitch,
                                   canShowLive: true, showHistory: { showHistory?() }, showLive: {})
-                ConversationHeading(project: entry.projectName, title: entry.title)
-                Spacer()
+                SessionHeaderInfo(info: headerInfo, hint: ResultLinks.terminalHelp)
                 controls
                 switch entry.state {
                 case .stopping:
@@ -2078,14 +2103,7 @@ struct TerminalPane<Controls: View>: View {
                     .disabled(controller.isBusy || controller.quitPending)
                     .help("Stop Freehand in this conversation only. This can interrupt a turn; press Ctrl+D in the terminal to exit cleanly")
                 }
-            }.padding([.horizontal, .top])
-            Text(showPaths ? "\(idLine)  ·  \(TextSafety.singleLine(entry.cwd))  ·  FREEHAND_HOME=\(TextSafety.singleLine(entry.freehandHome))" : idLine)
-                .font(WorkspaceType.path).foregroundStyle(.secondary)
-                .help(ResultLinks.terminalHelp)
-                .accessibilityHint(ResultLinks.terminalHelp)
-                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding([.horizontal, .bottom])
+            }.paneHeaderRow(singleLine: true)
             Divider()
             TerminalHost(view: entry.view) { controller.toggleProjectTerminal.send() }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

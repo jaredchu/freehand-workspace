@@ -1,25 +1,76 @@
 import AppKit
 import SwiftUI
 
-/// Use the same face and metrics for live terminals and saved conversation text.
+/// Use the same face and metrics for live terminals and saved conversation text. The size comes from
+/// `ConversationTextSize`; IDs and paths use this face at their own fixed size.
 enum ConversationTypography {
-    static let font: NSFont = {
-        let size: CGFloat = 14
-        return NSFont(name: "FiraCodeNerdFont-Regular", size: size)
-            ?? NSFont(name: "FiraCode Nerd Font", size: size)
+    static func font(size: CGFloat) -> NSFont {
+        NSFont(name: "FiraCode Nerd Font Mono", size: size)
             ?? NSFont(name: "Menlo-Regular", size: size)
             ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
-    }()
-    static let historyFont = Font(font)
+    }
 }
 
 /// Keep navigation in the system face. Only conversation text and paths need fixed-width letters.
 enum WorkspaceType {
-    static let title = Font.system(size: 14, weight: .semibold)
+    static let heading = Font.system(size: 14)
+    static let title = heading.weight(.semibold)
+    static let toolIcon = heading.weight(.medium)
     static let detail = Font.callout
     static let count = detail.monospacedDigit()
     static let badge = Font.subheadline.weight(.semibold).monospacedDigit()
-    static let path = Font(ConversationTypography.font.withSize(NSFont.preferredFont(forTextStyle: .callout).pointSize))
+    static let path = Font(ConversationTypography.font(size: NSFont.preferredFont(forTextStyle: .callout).pointSize))
+}
+
+/// Behind the header content so controls and selectable text keep their own mouse events.
+private struct TitleBarBackground: NSViewRepresentable {
+    final class Surface: NSView {
+        // Hand the original press to AppKit only if the pointer actually moves.
+        private var dragStart: NSEvent?
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let start = dragStart else { return }
+            dragStart = nil
+            window?.performDrag(with: start)
+        }
+
+        override func mouseUp(with event: NSEvent) { dragStart = nil }
+
+        override func mouseDown(with event: NSEvent) {
+            dragStart = event.clickCount == 1 ? event : nil
+            guard event.clickCount == 2, let window, !window.styleMask.contains(.fullScreen) else { return }
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "Minimize": window.performMiniaturize(nil)
+            case "None": break
+            default: window.performZoom(nil)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Surface { Surface() }
+    func updateNSView(_ view: Surface, context: Context) {}
+}
+
+// Center the first row at 22 pt, level with the sidebar toolbar. Keep the metadata
+// gap independent of the native height of a button, picker or plain title.
+extension View {
+    func paneHeaderRow(singleLine: Bool = false) -> some View {
+        font(.body)
+            .frame(minHeight: 28)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, singleLine ? 8 : 4)
+            .background { TitleBarBackground() }
+    }
+
+    func paneHeaderDetail() -> some View {
+        foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+    }
 }
 
 /// Secondary actions share a hit target and native toolbar hover and press feedback.
@@ -27,9 +78,26 @@ struct HeaderToolIcon: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         Label(configuration)
             .labelStyle(.iconOnly)
-            .font(.system(size: 14, weight: .medium))
+            .font(WorkspaceType.toolIcon)
             .frame(width: 18, height: 18)
             .contentShape(Rectangle())
+    }
+}
+
+/// Keep the ID first when space is tight. Hover exposes the same unabridged, selectable information.
+struct SessionHeaderInfo: View {
+    let info: String
+    var hint: String? = nil
+
+    var body: some View {
+        Text(verbatim: info)
+            .font(WorkspaceType.path)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .textSelection(.enabled)
+            .help(hint.map { "\(info)\n\n\($0)" } ?? info)
+            .accessibilityHint(hint ?? "")
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -40,14 +108,14 @@ struct ConversationHeading: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
-                Label(project, systemImage: "folder").font(.body).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Label(project, systemImage: "folder").foregroundStyle(.secondary)
                 Text("/").foregroundStyle(.tertiary)
-                Text(title)
+                Text(title).font(WorkspaceType.title)
             }.fixedSize(horizontal: true, vertical: false)
-            Label(title, systemImage: "folder")
+            Label(title, systemImage: "folder").font(WorkspaceType.title)
         }
-        .font(WorkspaceType.title)
+        .font(WorkspaceType.heading)
         .lineLimit(1)
         .help("\(project) / \(title)")
         .accessibilityElement(children: .ignore)
@@ -101,7 +169,7 @@ struct History: View {
                         }
                     }
                 }
-                .font(ConversationTypography.historyFont)
+                .conversationFont()
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
@@ -128,11 +196,12 @@ struct ProjectSection<Header: View, Content: View>: View {
     let name: String
     let count: Int
     let query: String
+    /// False in Focus Mode: every row is listed, with no Show more.
+    var paged = true
     @ViewBuilder let content: (Int) -> Content
     @ViewBuilder let header: () -> Header
     @State private var isExpanded = true
     @State private var page = 1
-    private let pageSize = 5
 
     var body: some View {
         HStack(spacing: 6) {
@@ -162,9 +231,9 @@ struct ProjectSection<Header: View, Content: View>: View {
         }
 
         if isExpanded {
-            let limit = page * pageSize
+            let limit = SectionPaging.limit(page: page, paged: paged)
             content(limit)
-            if count > pageSize {
+            if SectionPaging.showsControls(count: count, paged: paged) {
                 TreeRow {
                     HStack(spacing: 12) {
                         if count > limit {
@@ -189,6 +258,8 @@ enum SidebarTree {
     static let guideX: CGFloat = 14
     static let indent: CGFloat = 36
     static let columnMin: CGFloat = 230
+    /// Keep Activity usable beside the local toolbar controls at minimum width.
+    static let localColumnMin: CGFloat = 260
     static let columnIdeal: CGFloat = 290
 }
 
@@ -268,10 +339,13 @@ struct WorkspaceSplit<Sidebar: View, Actions: View, Status: View, Detail: View>:
     @ViewBuilder let actions: () -> Actions
     @ViewBuilder let status: () -> Status
     @ViewBuilder let detail: () -> Detail
+    let localToolbar: Bool
 
-    init(query: Binding<String>, @ViewBuilder sidebar: @escaping () -> Sidebar, @ViewBuilder actions: @escaping () -> Actions,
+    init(query: Binding<String>, localToolbar: Bool = false, @ViewBuilder sidebar: @escaping () -> Sidebar,
+         @ViewBuilder actions: @escaping () -> Actions,
          @ViewBuilder status: @escaping () -> Status, @ViewBuilder detail: @escaping () -> Detail) {
         _query = query
+        self.localToolbar = localToolbar
         self.sidebar = sidebar
         self.actions = actions
         self.status = status
@@ -289,14 +363,21 @@ struct WorkspaceSplit<Sidebar: View, Actions: View, Status: View, Detail: View>:
     private struct ToolIcon: LabelStyle {
         func makeBody(configuration: Configuration) -> some View {
             Label(configuration).labelStyle(.iconOnly)
-                .frame(width: 28, height: 28).contentShape(Rectangle())
+                .font(WorkspaceType.toolIcon)
+                .frame(width: 26, height: 28)
+                .contentShape(Rectangle())
         }
     }
 
     private var controls: some View {
-        HStack(spacing: 2) {
-            status().layoutPriority(-1)
-            Spacer(minLength: 0)
+        HStack(spacing: 4) {
+            // Reserve the compact Activity slot even when no terminal is running.
+            HStack(spacing: 0) {
+                status()
+                Spacer(minLength: 0)
+            }
+            .frame(minWidth: localToolbar ? 36 : 0, alignment: .leading)
+            .layoutPriority(-1)
             Button {
                 columns = columns == .detailOnly ? .all : .detailOnly
             } label: { Label("Toggle Sidebar", systemImage: "sidebar.left") }
@@ -315,8 +396,9 @@ struct WorkspaceSplit<Sidebar: View, Actions: View, Status: View, Detail: View>:
         .buttonStyle(.borderless)
         .controlSize(.large)
         .padding(.leading, 86) // Leave room for the native window buttons.
-        .padding(.trailing, 12)
-        .frame(height: 40)
+        .padding(.trailing, 10)
+        .frame(height: 44)
+        .background { TitleBarBackground() }
     }
 
     var body: some View {
@@ -340,7 +422,8 @@ struct WorkspaceSplit<Sidebar: View, Actions: View, Status: View, Detail: View>:
                 sidebar().id(query.isEmpty)
             }
             .ignoresSafeArea(.container, edges: .top)
-            .navigationSplitViewColumnWidth(min: SidebarTree.columnMin, ideal: SidebarTree.columnIdeal)
+            .navigationSplitViewColumnWidth(min: localToolbar ? SidebarTree.localColumnMin : SidebarTree.columnMin,
+                                           ideal: SidebarTree.columnIdeal)
             .toolbar(removing: .sidebarToggle)
         } detail: {
             VStack(spacing: 0) {
@@ -432,6 +515,7 @@ struct FreehandWorkspace: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1020, height: 680)
         .commands {
+            TextSizeCommands(size: .shared)
             if !demo { UnreadCommands(controller: ResumeController.shared, alerts: ResumeController.shared.alerts) }
         }
     }

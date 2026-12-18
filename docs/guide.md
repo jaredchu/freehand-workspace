@@ -1,9 +1,15 @@
 # Freehand Workspace guide
 
 [Run the app](../README.md#run) · [Projects](#projects) · [New sessions](#new-session) ·
-[Sidebar status](#sidebar-status) · [Activity](#activity) · [Embedded terminal](#embedded-terminal)
+[Sidebar status](#sidebar-status) · [Focus Mode](#focus-mode) · [Activity](#activity) · [Embedded terminal](#embedded-terminal)
 
 ## Local sessions
+
+Drag an empty part of the sidebar toolbar or a conversation header to move the
+window. Double-click that space to zoom the window or restore its previous
+size without entering full screen. If macOS is set to minimize or do nothing
+on title-bar double-click, Workspace follows that choice. Buttons and selectable
+session text keep their usual behavior.
 
 - The sidebar groups sessions by project folder. Different paths to one folder (a
   symbolic link, a trailing slash) are merged into one group. Two projects with the same
@@ -17,7 +23,8 @@
   project, title, session ID or folder (not message text). Press Esc in the search field
   to clear and close it. Use **Refresh** (⌘R) to reload the list.
 - **Rename a session** (current source, not v0.1.0): right-click a saved sidebar
-  row, choose **Rename…**, edit its title and press Return. Escape or leaving the
+  row, choose **Rename…**, edit its title in the field above the list and press
+  Return. The field names the session you are renaming. Escape or leaving the
   field cancels. Use a nonempty, single-line name. A new terminal needs a listed
   session before it can be renamed. The edit changes the shared `session.json`
   title, not the journal, session ID or running process. If another edit won,
@@ -44,9 +51,9 @@
 - **Resume Here** checks the session, checks everything again right before starting, and
   then runs Freehand in an embedded terminal in the detail pane. There is no confirmation
   dialog; nothing starts on selection, Refresh or focus, only when you click. It does not
-  send a prompt. The full session ID and folder are shown under the title. While that
-  conversation's Freehand runs here, its History shows its status and a
-  **History | Live** switch instead; choose **Live** to return to the terminal.
+  send a prompt. The History header shows the session ID and folder. While that
+  conversation's Freehand runs here, History shows a **History | Live** switch
+  instead of Resume Here; choose **Live** to return to the terminal.
 - **Resume in Terminal** (the arrow menu next to Resume Here) does the same two checks,
   then opens a new Terminal window that runs `freehand --resume <id>` in that folder. macOS
   may first ask you to allow control of Terminal. It is unavailable while any Freehand runs
@@ -245,6 +252,33 @@ count or switch terminals.
   glyph for the most urgent of them (UNREAD, then RUNNING, then LIVE), whatever the search shows;
   hover for the counts.
 
+### Focus Mode
+
+Click the filter button at the bottom right of the sidebar. Its icon fills in
+when Focus Mode is on. **Workspace → Focus Mode** and **⇧⌘F** work even when
+the sidebar is collapsed. Available in source after v0.2.0.
+
+- Only sessions that are **LIVE**, **RUNNING** or **UNREAD** here are listed,
+  including a new session before Workspace finds its saved conversation. Rows
+  that are **STOPPING…**, saved History without a running Freehand, project
+  shells, and projects left empty (or with only a pin) are left out. Rows appear
+  and disappear as Freehand starts or exits.
+- Every matching row is listed in its usual order, without **Show more**. Search
+  (⌘F) still works the same way and only narrows the focused list. Hidden
+  projects stay hidden.
+- The footer shows how many rows are listed, for example `3 active · 120 sessions`.
+  When nothing matches, **Show All Projects** turns Focus Mode off. During
+  a search, **Search All Projects** turns it off and keeps the search text.
+- Focus Mode changes only the sidebar. It never changes what the detail pane
+  shows, a draft, pinned History, an older History page or a running process.
+  An unsaved rename stays open when its row leaves the list or Focus Mode is
+  toggled.
+  After Ctrl+D in the last active conversation, you can still use **Resume Here**
+  in its saved History even though the row has disappeared. Turning Focus Mode
+  off restores the normal paginated sidebar.
+- The setting is remembered across launches in Workspace's own preferences. It
+  is off by default and never written to Freehand's `config.json`.
+
 ### Activity
 
 In the current source (not v0.2.0), one **Activity** menu at the top of the window
@@ -386,12 +420,20 @@ not another Freehand session. The current shortcut replaces **⌥⌘T** in v0.2.
 ### Embedded terminal
 
 - In current source, Freehand, Project Terminal, History and pinned History
-  use **FiraCode Nerd Font** at 14 pt. If it isn't installed, Workspace uses
-  Menlo, then the system monospace font at the same size. To use the preferred
-  font, install it with Font Book and reopen Workspace. The app doesn't install
-  fonts or read Kitty settings.
-- In narrow windows, the header may show only the conversation title beside the
-  folder icon. Hover over the title for the full project and conversation names.
+  use **FiraCode Nerd Font Mono** at 14 pt by default. If it isn't installed,
+  Workspace uses Menlo, then the system monospace font at the same size.
+  To use the preferred font, install it with Font Book and reopen Workspace.
+  The app doesn't install fonts or read Kitty settings.
+- Press **⌘+** (or **⌘=**) to enlarge conversation text, **⌘−** to shrink it
+  and **⌘0** to reset to 14 pt. Workspace remembers the size (10–28 pt) for
+  both terminals and History, including pinned pages. Sidebar and header text
+  stay the same size. Resizing text clears terminal selections, not drafts.
+- Both terminals start with a steady beam cursor and mute the terminal bell.
+  Project Terminal keeps up to 5,000 lines of scrollback. Freehand manages
+  conversation scrolling itself.
+- History and Live show selectable session information on one line beside the
+  controls. Hover over it for the full text when space is tight. Project names
+  and conversation titles remain in the sidebar.
   Saved History is read-only. Its top-right buttons find text and pin the page.
   **Resume Here** is available when the session isn't running.
 - The embedded terminal uses [Adwaita Dark](https://github.com/ewal/kitty-adwaita/blob/main/adwaita_dark.conf)
@@ -400,9 +442,12 @@ not another Freehand session. The current shortcut replaces **⌥⌘T** in v0.2.
 - At the Freehand prompt, **Shift+Return** or **Option+Return** inserts a new
   line without sending the draft. **Return** sends it. Shift also works with
   keypad Enter. The Shift shortcut is in the current source, not v0.1.0.
+- In **Live**, Freehand shows “↓ N newer lines” when you scroll up. Press
+  **Page Down** (**Fn + ↓**) to move one page toward newer output or
+  **End** (**Fn + →**) to return to the bottom and follow new output.
 - SwiftTerm handles other keys, mouse, selection, copy, text paste and resizing.
   See [Paste an image](#paste-an-image) for the image shortcut.
-  The header shows the project, title, session ID, folder and `FREEHAND_HOME`.
+  The Live header shows the session ID, folder and `FREEHAND_HOME`.
   Paths are omitted for hidden projects. **History | Live** shows the saved
   conversation while Freehand keeps running.
 - **⌘-click** a detected [link or file location](#links-and-file-locations) in the

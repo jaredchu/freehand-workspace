@@ -7,17 +7,21 @@ See the [project context](../docs/context.md) for existing constraints and
 `FREEHAND_HOME`, disposable projects and synthetic sessions. Record the outcome
 and verification in each ticket before closing it.
 
-## In progress
-
-- [FW-010 · Terminal comfort and typography](010-terminal-comfort.md) — shared conversation
-  font and interface styles implemented; cursor, bell, scrollback, pointer and zoom pending.
-
 ## Implemented in current source (not v0.2.0)
 
+- [FW-010 · Terminal comfort and typography](010-terminal-comfort.md) — shared
+  text size, steady cursor, silent bell and longer Project Terminal scrollback.
+- [FW-011 · Focus Mode](011-focus-mode.md) — list only live, running and unread
+  conversations in the sidebar (⇧⌘F). Not in Build 8.
 - [FW-008 · Resume in one click after exit](008-resume-after-exit.md) — return
   to the conversation automatically when Freehand exits.
 - [FW-009 · Activity switcher](009-activity-switcher.md) — replace the tab strip
   with a shortcut to unread and running work.
+
+## Closed without shipping
+
+- [FW-012 · Jump to latest](012-jump-to-latest.md) — removed the prototype;
+  use Freehand’s built-in newer-lines hint, Page Down and End.
 
 ## Released in v0.2.0
 

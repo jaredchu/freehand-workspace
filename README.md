@@ -5,16 +5,16 @@ history and resume the right session on macOS. Freehand Workspace groups
 conversations by project folder, lets you page through long chats, and runs
 several Freehand terminals at once.
 
-![Freehand Workspace on macOS showing Harbor’s photo grid conversation, an unread Orchard session and a running Atlas terminal](docs/images/freehand-workspace-macos.png)
+![Harbor’s gallery conversation open in History, with an unread Orchard session and a running Atlas session in the sidebar](docs/images/freehand-workspace-macos.png)
 
-*Mock data in the native app. The projects, conversations and terminal activity
-are fictional. The blue arrow marks the session on screen.*
+*Native macOS window from the v0.3.0 draft, with fictional projects, conversations and activity.
+The blue arrow marks the selected session. Conversation text is shown at 16 pt.*
 
 **Status:** Independent SwiftUI prototype. [v0.2.0](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.2.0)
 is a source-only prerelease. Build it on your Mac using the instructions below.
 
-[Release notes and checks](docs/first-release.md#v020-source-prerelease) · [User guide](docs/guide.md) ·
-[Report an issue](https://github.com/jaredchu/freehand-workspace/issues)
+[v0.3.0 draft notes](docs/release-0.3.0.md) · [Release history](docs/first-release.md#v020-source-prerelease) ·
+[User guide](docs/guide.md) · [Report an issue](https://github.com/jaredchu/freehand-workspace/issues)
 
 ## Run
 
@@ -58,7 +58,10 @@ session IDs and folders, not message text. Select a conversation to preview it.
   prompts or jump to a turn number. Both are in the current source, not v0.1.0.
 - In a live terminal, press **Ctrl + `~`** (Shift optional) to [open a shell beside Freehand](docs/guide.md#project-terminal)
   in that conversation's working folder. Press again to hide it without stopping a command.
-  This is in the current source, not v0.1.0.
+  The shortcut is new since v0.2.0.
+- In the current source (not v0.2.0), press **⌘+** or **⌘−** to resize text
+  in both terminals and History, including pinned pages. **⌘0** resets to
+  14 pt. [Terminal settings](docs/guide.md#embedded-terminal)
 - Click the pin in History, then choose a running conversation to [keep that page beside
   the terminal](docs/guide.md#pin-history-beside-a-terminal). This is in the current source, not v0.1.0.
 - Right-click a saved session and choose **Rename…**. Return saves the title
@@ -89,6 +92,9 @@ session IDs and folders, not message text. Select a conversation to preview it.
   you were away, not that it succeeded. The current source also shows an unread
   count in the Dock. Press **⇧⌘U** to jump to the oldest unread conversation.
   See [status](docs/guide.md#sidebar-status) and [alerts](docs/guide.md#unread-alerts).
+- Press **⇧⌘F** or click the filter button at the bottom right of the sidebar for
+  [Focus Mode](docs/guide.md#focus-mode): only LIVE, RUNNING and UNREAD
+  conversations are listed. Search narrows that list. Not in v0.2.0.
 
 Browsing doesn't change session files. Starting or resuming a session requires
 [Freehand](https://github.com/microsoft/FreeHand); the current integration targets

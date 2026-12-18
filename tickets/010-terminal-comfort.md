@@ -1,12 +1,11 @@
 # FW-010 · Terminal comfort and typography
 
-**Status:** Font default implemented in source, not released. Other preferences
-pending. **Next:** verify the preferred font on a Mac with it installed, then
-add the terminal controls below.
+**Status:** Implemented in current source, not released. The terminal controls
+below follow Build 9. A visual check of Nerd Font icons is still pending.
 
 ## Font default
 
-Use **FiraCode Nerd Font Regular at 14 pt** for Freehand, Project Terminal,
+Use **FiraCode Nerd Font Mono Regular at 14 pt** for Freehand, Project Terminal,
 History and pinned History. This replaces the initial 16 pt terminal-only default.
 [ConversationTypography](../Sources/FreehandWorkspace/Workspace.swift) resolves
 one font for SwiftTerm and SwiftUI, falling back to Menlo Regular and then the
@@ -16,30 +15,53 @@ No font is bundled or installed and no Kitty files are read.
 All 185 Swift tests passed (139 Workspace, 46 Core). An isolated AppKit check
 found `Menlo-Regular` at 14 pt in both terminal views and verified that the
 SwiftUI History font matched.
-The installed-font path and icon rendering still need a visual check.
+After the Mono family correction, a native check resolved `FiraCodeNFM-Reg`
+at 14 pt in both terminals and verified the shared SwiftUI History font.
 
 ## Interface typography
 
 - Use the system face for navigation. Pane titles are 14 pt semibold, sidebar
   projects use headline and sessions use body. Metadata and counts use callout;
   status badges use semibold subheadline. Counts use fixed-width digits.
-- Keep the 14 pt conversation face for messages and terminals. Use the same
+- Default to the 14 pt conversation face for messages and terminals. Use the same
   face at callout size for paths and session IDs.
-- Keep headings on one line. When space is tight, hide the project name before
-  truncating the session title. The full name remains in help and accessibility
-  text. The header uses icon buttons for Find, Pin and Project Terminal, while
+- History and Live use one row with the session ID first, then paths where
+  allowed. Keep the text selectable and show it in full on hover. The header
+  uses icon buttons for Find, Pin and Project Terminal, while
   Resume and Stop retain labels. Session status stays in the sidebar and Activity.
   Link shortcuts are in the live session ID tooltip, not a separate icon.
 - Checked synthetic History and Live windows at 760 and 1040 pt, including a
   narrow switch to History with the terminal running. All 185 tests passed.
+- In source after Build 8, the single 44 pt History and Live bar replaces the
+  two-row breadcrumb and metadata layout. The 16 pt horizontal insets remain.
+  The sidebar reserves space for Activity even when idle.
+- Native checks at 760 and 1040 pt verified the four sidebar buttons kept
+  their positions across History, Resume Here, Live and the switch back to
+  History. All 192 Swift tests passed (146 Workspace, 46 Core).
 
-## Remaining acceptance checks
+## Terminal controls
 
-- Use a steady beam cursor and silence the terminal bell in both terminals.
-- Allow 5,000 lines of live scrollback; do not retain ended terminals.
-- Hide the pointer after three idle seconds over the terminal only. Restore it
-  on movement, leaving the pane or switching away.
-- Let ⌘+, ⌘− and ⌘0 adjust and reset terminal text size. Persist the size
-  across launches and keep History, shortcuts and terminal input independent.
-- Preserve Stop and Quit confirmations. Check narrow panes, resizing and
-  simultaneous live sessions with isolated fixtures.
+- Both embedded terminals start with a steady beam and suppress the terminal
+  bell. Programs can still select their own cursor style.
+- The owner narrowed the 5,000-line scrollback change to Project Terminal.
+  Freehand handles its own conversation scrolling, so its SwiftTerm buffer
+  keeps the default. No change to terminal lifetimes or exit handling.
+- The owner dropped idle pointer hiding. No mouse timer or custom hiding.
+- ⌘+ (also ⌘=) and ⌘− adjust the shared size from 10 to 28 pt
+  in 1 pt steps. ⌘0 resets it to 14 pt. Workspace remembers the size across
+  launches and applies it to running and new terminals, saved and pinned
+  History and demo messages, without scaling headers or sidebar text.
+
+### Verification
+
+An isolated native check used synthetic History and a simulated Freehand
+process alongside a real project shell. Sending 5,500 lines to each view
+left 500 scrollback rows in Freehand and 5,000 in the shell. Both reported
+a steady beam and a silent bell. ⌘+ and ⌘= each enlarged the text; the
+shared History row reflowed. ⌘− and ⌘0 also worked. The same processes and
+draft survived zoom and resizing between 760 and 1040 pt. Stop and Quit still
+asked for confirmation. A second launch restored 15 pt.
+
+All 202 Swift tests passed (156 Workspace, 46 Core). See the
+[preference and view tests](../Tests/FreehandWorkspaceTests/TerminalComfortTests.swift)
+and [two-PTY integration test](../Tests/FreehandWorkspaceTests/EmbeddedTerminalTests.swift).
