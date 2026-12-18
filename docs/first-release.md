@@ -61,7 +61,26 @@ including both project shell sources, the new icon and both license notices.
 `Freehand-Workspace-0.2.0-source.zip` SHA-256:
 `273b8a4a69ba3f4aae15697d232cdfd9de2773b8c29004347f957b15165df3df`.
 
+## v0.3.0 source prerelease
+
+Published [Focus, Flow & Terminal Comfort](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.3.0)
+on December 18, 2026. The annotated tag points to `b793d6b`. This is a
+source-only prerelease, not a Mac app download. See the [release notes](release-0.3.0.md).
+The extracted ZIP passed 206 tests (160 Workspace, 46 Core) and an optimized
+build with the locked dependencies. Both attachments downloaded without
+signing in and matched the uploaded files. The public ZIP passed `SHA256SUMS`;
+all 74 files matched the tag byte for byte.
+
+`Freehand-Workspace-0.3.0-source.zip` SHA-256:
+`f67eddb608c86eafa02a0269016efef6a7b81ae85dba2d2ab60b8dafeb0cdb57`.
+
 ## Source distribution inventory
+
+For **v0.3.0**, the [new screenshot](https://github.com/jaredchu/freehand-workspace/blob/v0.3.0/docs/images/freehand-workspace-macos.png)
+shows a native macOS window with fictional sessions and simulated activity
+at 16 pt. The icon, terminal concept, both MIT notices and SwiftPM lockfile
+are unchanged from v0.2.0. No binary or dependencies were bundled.
+
 
 For the **v0.2.0 source-only prerelease** (not a binary redistribution):
 

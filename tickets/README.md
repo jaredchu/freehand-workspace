@@ -7,14 +7,14 @@ See the [project context](../docs/context.md) for existing constraints and
 `FREEHAND_HOME`, disposable projects and synthetic sessions. Record the outcome
 and verification in each ticket before closing it.
 
-## Included in v0.3.0
+## Released in v0.3.0
 
 - [FW-010 · Terminal comfort and typography](010-terminal-comfort.md) — shared
   text size, steady cursor, silent bell and longer Project Terminal scrollback.
 - [FW-011 · Focus Mode](011-focus-mode.md) — list only live, running and unread
   conversations in the sidebar (⇧⌘F). Not in Build 8.
-- [FW-008 · Resume in one click after exit](008-resume-after-exit.md) — return
-  to the conversation automatically when Freehand exits.
+- [FW-008 · Resume in one click after exit](008-resume-after-exit.md) — normally
+  return to available History after a foreground exit; an active [project shell](../docs/guide.md#project-terminal) can stay in front.
 - [FW-009 · Activity switcher](009-activity-switcher.md) — replace the tab strip
   with a shortcut to unread and running work.
 

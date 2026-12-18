@@ -13,7 +13,7 @@ The blue arrow marks the selected session. Conversation text is shown at 16 pt.*
 **Status:** Independent SwiftUI prototype. [v0.3.0](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.3.0)
 is a source-only prerelease. Build it on your Mac using the instructions below.
 
-[v0.3.0 release notes](docs/release-0.3.0.md) · [Release history](docs/first-release.md) ·
+[v0.3.0 release notes](docs/release-0.3.0.md) · [Release history](docs/first-release.md#v030-source-prerelease) ·
 [User guide](docs/guide.md) · [Report an issue](https://github.com/jaredchu/freehand-workspace/issues)
 
 ## Run
@@ -69,9 +69,10 @@ session IDs and folders, not message text. Select a conversation to preview it.
   not the v0.1.0 preview.
 - **Resume Here** starts the Freehand CLI in an embedded terminal. Use the arrow
   menu for Terminal.app. Check the displayed folder and session ID first: an
-  idle session in another window may not be detected. In the current source (not
-  v0.2.0), exiting Freehand returns to that conversation's History, where
-  **Resume Here** is one click away.
+  idle session in another window may not be detected. When a foreground Freehand
+  session exits, Workspace normally returns to its saved History if available.
+  **Resume Here** is one click away. A [project shell](docs/guide.md#project-terminal)
+  you’re using can stay in front instead.
 - The current source (not v0.2.0) replaces the terminal tabs with an
   [**Activity** menu](docs/guide.md#activity) at the top of the window. It lists
   unread, running and idle conversations and project shells, and hides itself

@@ -1,7 +1,6 @@
 # FW-008 · Resume in one click after exit
 
-**Status:** Implemented in current source (not v0.2.0), together with
-[FW-009](009-activity-switcher.md).
+**Status:** Released in the [v0.3.0 source prerelease](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.3.0). See [FW-009](009-activity-switcher.md).
 
 In v0.2.0, Ctrl+D leaves an ended terminal in front of the conversation. The user
 must click **Back to History** before **Resume Here** becomes available.
