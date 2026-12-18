@@ -257,7 +257,7 @@ count or switch terminals.
 
 ### Scheduled sessions
 
-In current source (after v0.3.0), a saved session started by Freehand Scheduler
+Since v0.4.0, a saved session started by Freehand Scheduler
 can show a symbol beside its age. Hover over it for the job ID, start time and,
 when available, finish time and duration. These details also appear in the
 row’s accessibility label.
@@ -330,7 +330,7 @@ in a narrow window it shortens to status symbols with counts, then to an icon.
   choosing it leaves the current conversation and keyboard focus alone.
   If search has focus and a hidden shell you choose exits before it appears,
   the keyboard stays in search. Entries that have already exited do nothing.
-  In source after v0.3.0, a menu item from an ended run also does nothing if
+  Since v0.4.0, a menu item from an ended run also does nothing if
   you’ve already resumed that same conversation. Reopen Activity to choose
   its new run. **Workspace → Activity** offers the same entries.
 - It also reaches conversations whose project is hidden or filtered out, without

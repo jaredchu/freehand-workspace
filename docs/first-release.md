@@ -74,6 +74,19 @@ all 74 files matched the tag byte for byte.
 `Freehand-Workspace-0.3.0-source.zip` SHA-256:
 `f67eddb608c86eafa02a0269016efef6a7b81ae85dba2d2ab60b8dafeb0cdb57`.
 
+## v0.4.0 source prerelease
+
+Published [Scheduled sessions and Activity](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.4.0)
+on December 18, 2026. The annotated tag points to `526e75f`. The extracted
+source passed 218 tests (172 Workspace, 46 Core) and an optimized build.
+Both attachments downloaded without signing in and matched the original files.
+The public ZIP passed `SHA256SUMS` and all 77 files matched the tag byte for
+byte. The dependency pins, notices, icon, screenshot and terminal concept were
+unchanged from v0.3.0. See the [release notes](release-0.4.0.md).
+
+`Freehand-Workspace-0.4.0-source.zip` SHA-256:
+`955ee6d89e56087126f3bae981b75273c1a600f8bc5445aba208f99544f9f456`.
+
 ## Source distribution inventory
 
 For **v0.3.0**, the [new screenshot](https://github.com/jaredchu/freehand-workspace/blob/v0.3.0/docs/images/freehand-workspace-macos.png)
