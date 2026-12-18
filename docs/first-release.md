@@ -70,8 +70,8 @@ For the **v0.2.0 source-only prerelease** (not a binary redistribution):
 - The [icon](../Assets/AppIcon.png) was redrawn for Build 7 with Core Graphics
   paths and gradients, without third-party glyphs. It replaces the blue folder
   after the R2 source review. The final archive includes the Build 7 artwork.
-  The [screenshot](images/freehand-workspace-macos.png) uses demo data and is
-  unchanged from v0.1.0. The [terminal concept](images/project-terminal-concept.png)
+  The [v0.2.0 screenshot](https://github.com/jaredchu/freehand-workspace/blob/v0.2.0/docs/images/freehand-workspace-macos.png)
+  used demo data and was unchanged from v0.1.0. The [terminal concept](images/project-terminal-concept.png)
   matches the original project mockup drawn with synthetic content.
 - [SwiftPM](../Package.resolved) fetches [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm/blob/2ac12e98beadedc67cd56e622285a38f369075b8/LICENSE)
   (MIT) and transitive dependencies [swift-png](https://github.com/tayloraswift/swift-png),

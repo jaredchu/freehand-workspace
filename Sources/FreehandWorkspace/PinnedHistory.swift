@@ -80,14 +80,14 @@ struct PinnedHistoryPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 10) {
                 Label(title, systemImage: "pin.fill").font(WorkspaceType.title).lineLimit(1).help(title)
                 Spacer()
                 Button(action: close) { Label("Unpin history", systemImage: "xmark.circle.fill") }
                     .buttonStyle(.plain).labelStyle(.iconOnly).help("Unpin history")
-            }.padding([.horizontal, .top])
+            }.paneHeaderRow()
             Text("Pinned · messages \(pin.range.lowerBound + 1)–\(pin.range.upperBound)")
-                .font(WorkspaceType.count).foregroundStyle(.secondary).padding(.horizontal).padding(.bottom, 8)
+                .font(WorkspaceType.count).paneHeaderDetail()
             Divider()
             ScrollViewReader { proxy in
                 ScrollView {
@@ -106,7 +106,7 @@ struct PinnedHistoryPane: View {
                                 }
                         }
                     }
-                    .font(ConversationTypography.historyFont)
+                    .conversationFont()
                     .textSelection(.enabled)
                     .padding(14)
                 }

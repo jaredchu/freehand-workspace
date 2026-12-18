@@ -27,9 +27,32 @@ Local Build 8 was installed and verified after quit on December 17. It includes
 FW-010, the Project Terminal shortcut and single sidebar status indicators.
 All 186 Swift tests passed (140 Workspace, 46 Core). This is not a public release.
 
+Local Build 9 was staged December 18 for installation after quit, including
+[FW-011 · Focus Mode](#feature-backlog), FiraCode Nerd Font Mono and the
+single-row headers, without FW-012. All 192 remaining tests passed (146
+Workspace, 46 Core), along with signature, demo launch and installer checks.
+The installed bundle was subsequently verified as Build 9. It predates the
+terminal controls that completed FW-010. This is not a public release.
+
+Local Build 10 was staged December 18 for installation after quit. It adds
+[FW-010’s terminal controls](../tickets/010-terminal-comfort.md) to Build 9.
+All 202 tests passed (156 Workspace, 46 Core), along with signature and
+isolated demo checks. The installer test covered normal replacement and
+refusal after a change or relaunch. Check the installed bundle version to
+confirm the swap; staging does not mean installation has finished.
+
+[v0.3.0 — Focus, Flow & Terminal Comfort](release-0.3.0.md) is a GitHub draft for a
+source-only prerelease, not a tag or released build. The updated
+[README screenshot](images/freehand-workspace-macos.png) shows the native
+window at 16 pt with fictional sessions and simulated terminal activity.
+The draft was created while remote `main` still pointed to v0.2.0. Before publishing,
+resolve the findings below, review the final source and artwork, and verify
+the intended commit and source archive. Do not release from the old target.
+
 **Next:** resolve the [open review findings](#feature-backlog) and check
-[Activity](guide.md#activity) with VoiceOver and keyboard-only navigation before
-release. Monitor rapid relaunch and project shell shutdown. Treat binary
+[Activity](guide.md#activity) and [Focus Mode](guide.md#focus-mode) with
+VoiceOver and keyboard-only navigation before release. Monitor rapid relaunch
+and project shell shutdown. Treat binary
 distribution as a separate [decision](#next-decision).
 
 - Run `swift test` using the [build instructions](../README.md#run). After the
@@ -49,12 +72,27 @@ distribution as a separate [decision](#next-decision).
 
 ## Feature backlog
 
-[FW-010 · Terminal comfort](../tickets/010-terminal-comfort.md) is in progress.
+[FW-012 · Jump to latest](../tickets/012-jump-to-latest.md) was closed without
+shipping on December 18. The owner chose Freehand’s existing newer-lines
+hint, Page Down and End instead of a Workspace overlay. The prototype and
+its input hooks were removed. See [Embedded terminal](guide.md#embedded-terminal).
+
+[FW-010 · Terminal comfort](../tickets/010-terminal-comfort.md) is implemented
+in source. After Build 9, ⌘+ (or ⌘=), ⌘− and ⌘0 adjust or reset a saved size
+shared by all conversation views. Both terminals default to a steady beam and
+mute the bell. Only Project Terminal gets 5,000 lines of scrollback.
 Both embedded terminals and History (including pinned History) share a 14 pt
-FiraCode Nerd Font Regular default. Navigation uses the system face with
-shared heading, metadata and status styles. Narrow headers prioritize the
-conversation title. The Menlo fallback was verified; the preferred face and
-Nerd Font symbols still need checking with the font installed. See the
+FiraCode Nerd Font Mono Regular default. Navigation uses the system face with
+shared heading, metadata and status styles. After Build 8, the sidebar reserves
+space for Activity. History and Live use a single 44 pt header aligned with
+that toolbar. Selectable session metadata replaces the folder icon and titles;
+the tooltip shows the full text, omitting paths for hidden projects.
+`TitleBarBackground` handles dragging and double-clicking unused toolbar and
+pane-header space. Native checks verified AppKit zoom and exact restoration on
+the sidebar, History and Live without losing the running terminal. Find, Escape,
+Resume and the History switch still worked. All 192 Swift tests passed.
+AppKit verified the Mono face (`FiraCodeNFM-Reg`) and earlier
+checks verified the Menlo fallback. Icon rendering still needs a visual check. See the
 [guide](guide.md#embedded-terminal) for the fallback order.
 
 **Implemented in current source, not in v0.2.0:**
@@ -124,6 +162,40 @@ built together on the approved design.
   without changing its text, and a resumed conversation omitted during a
   metadata rewrite returned to History after exit. With the host-transfer
   regression test, 185 Swift tests passed (139 Workspace, 46 Core).
+
+**Focus Mode:** [FW-011](../tickets/011-focus-mode.md) is implemented in current
+source only (not v0.2.0, not Build 8). See the [guide](guide.md#focus-mode).
+
+- Decision (owner-approved scope): a sidebar-only filter. A neutral filter icon (filled when on) at
+  the bottom right of the sidebar and ⇧⌘F list only rows whose status is LIVE, RUNNING or UNREAD, using
+  each row's own lookup (`tab(forSession:in:)`; a placeholder uses its tab).
+  STOPPING…, History only, shells and empty or pinned-only projects are omitted.
+  All matches are listed in order without paging. The filter runs after
+  `NewSessionRows.split`, so search, hidden aliases and new-session membership
+  are unchanged. The catalog, tabs and FW-008/FW-009 lifecycle are untouched.
+- Decision: the preference is `FreehandWorkspace.FocusMode` in the app's
+  standard defaults (`@AppStorage`), off by default; never `config.json`.
+- Decision: while Focus Mode is on, nil List selection writes are ignored, so a
+  removed row (toggle, exit, search) never clears the detail. The detail still
+  reads the unfiltered catalog, so History with Resume Here stays after Ctrl+D
+  on the last conversation. Nil writes with Focus Mode off are unchanged.
+- Decision (review fix F1): the inline rename field lives directly above the
+  sidebar List, outside `.id(focusMode)`, with the original snapshot and draft
+  held by `LocalWorkspace`. A row leaving the focused list (a background exit)
+  or a ⇧⌘F toggle keeps the edit. Return, Escape and focus loss behave as before,
+  and nothing saves implicitly. The List keeps `.id(focusMode)`. Ignore echoed
+  selection writes when replacing the table: reselecting the same terminal
+  can otherwise steal editor focus or reopen Live over History. Native checks
+  verified draft retention, Escape, explicit save to the original session and
+  keeping a live terminal’s History open across both toggles.
+- The local sidebar keeps its 260 pt minimum for Activity (demo: 230 pt).
+  The footer places the toggle after `N active · M sessions`, even if the
+  count is absent. The menu and shortcut work with the sidebar collapsed.
+- Verification (December 17): all 192 Swift tests passed (146 Workspace, 46 Core),
+  including 6 new [FocusModeTests](../Tests/FreehandWorkspaceTests/FocusModeTests.swift).
+  Native [FW-011 checks](../tickets/011-focus-mode.md#implementation-and-verification)
+  covered seven synthetic sessions, footer clicks, menu shortcuts, Search, Ctrl+D
+  and one-click resume, sidebar collapse and preference persistence on relaunch.
 
 [Session rename](../tickets/006-session-rename.md) is complete in source, not
 in v0.1.0. All 131 Swift tests passed (89 Workspace, 42 Core). Native checks
@@ -273,6 +345,8 @@ See [limitations](#limitations) before interpreting results.
   [TurnActivity.swift](../Sources/FreehandWorkspace/TurnActivity.swift).
   [Activity.swift](../Sources/FreehandWorkspace/Activity.swift) builds the toolbar
   Activity menu from the tabs and project shells.
+- [FocusMode.swift](../Sources/FreehandWorkspace/FocusMode.swift) holds the pure
+  sidebar filter for [Focus Mode](#feature-backlog) and section paging.
 
 ## Freehand 0.1.5 format assumptions
 
@@ -716,9 +790,10 @@ See [limitations](#limitations) before interpreting results.
 - External resume uses Terminal.app only. Your login shell interprets the typed command.
   With csh or tcsh, a `!` in a path may still trigger history expansion. Paths containing
   format characters such as emoji joiners are refused.
-- Embedded terminals use SwiftTerm's defaults: one Freehand terminal shown, optionally paired with
-  a [project shell](guide.md#project-terminal) or read-only history page, no scrollback search, no font or theme settings, and a terminal's output is lost
-  as soon as Freehand exits (v0.2.0: once its ended tab was closed); saved History keeps
+- One Freehand terminal is shown at a time, optionally paired with a
+  [project shell](guide.md#project-terminal) or read-only history page. There
+  is no scrollback search, font-family picker or theme selector. The Freehand
+  terminal's output is lost as soon as Freehand exits (v0.2.0: once its ended tab was closed); saved History keeps
   the conversation, not tool output drawn only in the terminal. A project shell whose
   Freehand exited can only be shown alone, not beside a later run. [Reopening](guide.md#reopen-previous-sessions) is manual and
   starts a new process, not a restored terminal. Background terminals keep a
@@ -911,6 +986,13 @@ preflight failures skip the re-check, re-check failures or changes launch nothin
 leave an error and an idle controller; quitting during either check of either destination
 cancels it with nothing launched; Hide Project sets a restore notice (wording for a missing
 folder too) and none on add or failure.
+
+`FocusModeTests` (pure, synthetic rows) cover the kept statuses, order with
+more than five matches, top rows filtered by the status supplied for each, search
+by title, ID and folder intersected with the filter, unpaged sections, and the
+preference key and shortcut constants. They do not exercise the views, the
+production status lookup or preference persistence, which the native FW-011
+relaunch check covers.
 
 Waits poll for process-driven conditions, not fixed delays, except a short
 pause before checking that a superseded Refresh was discarded and a delayed lock release. A

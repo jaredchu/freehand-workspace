@@ -787,14 +787,13 @@ struct LocalHistory: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 10) {
                 if live != nil {
                     HistoryLiveSwitch(live: false, canShowHistory: true, canShowLive: resume.canSwitch,
                                       showHistory: {}, showLive: showLive)
                 }
-                ConversationHeading(project: session.projectName, title: session.displayTitle)
-                Spacer()
-                HStack(spacing: 2) {
+                SessionHeaderInfo(info: "\(session.id)  ·  \(TextSafety.singleLine(session.cwd))")
+                HStack(spacing: 4) {
                     Button {
                         showingFind = true
                         findFocused = true
@@ -808,12 +807,7 @@ struct LocalHistory: View {
                 .fixedSize()
                 // A live session is reached through the switch, never a second Resume.
                 if live == nil { resumeAction }
-            }.padding([.horizontal, .top])
-            Text("\(session.id)  ·  \(TextSafety.singleLine(session.cwd))")
-                .font(WorkspaceType.path).foregroundStyle(.secondary)
-                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding([.horizontal, .bottom])
+            }.paneHeaderRow(singleLine: true)
             Divider()
             if showingFind {
                 HistoryFindBar(model: model, focused: $findFocused) {
@@ -869,7 +863,7 @@ struct LocalHistory: View {
                             })
                     }
                 }
-                .font(ConversationTypography.historyFont)
+                .conversationFont()
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
@@ -938,7 +932,18 @@ struct LocalWorkspace: View {
     /// The selection taken from the shown new-session tab's found session (`NewSessionSelection`), while it still is.
     @State private var followed: NewSessionSelection.Followed?
     @State private var query = ""
-    @State private var editing: LocalSession?
+    /// Sidebar-only (FW-011): remembered in the app's own preferences, off by default.
+    @AppStorage(FocusMode.preference) private var focusMode = false
+    /// An in-progress rename: the listed session as it was when Rename… was chosen (the snapshot every check and the
+    /// save use) and the unsaved draft. Held here and edited above the List, never in a row, so the row leaving the list
+    /// (Focus Mode, a background exit) or the List being replaced (a Focus Mode toggle) keeps the edit. `id` ties each
+    /// editor's callbacks to its own edit, so a replaced editor cannot finish or change a newer one.
+    private struct TitleEdit {
+        let id = UUID()
+        let session: LocalSession
+        var draft: String
+    }
+    @State private var editing: TitleEdit?
     @State private var pin: PinnedHistory?
     /// A new session's return waits for a catalog committed after its final looks: the exit's serial and the commit count
     /// when the reload was asked for.
@@ -949,19 +954,22 @@ struct LocalWorkspace: View {
     /// How long an informational notice (not an error) stays before it clears itself.
     private static let noticeLifetime: Duration = .seconds(10)
 
+    /// Preserve History behind a fresh launch without keeping its old row selected in AppKit.
+    private var sidebarSelection: LocalSession.Ref? {
+        if resume.shownShell != nil || resume.exitReturn != nil { return nil }
+        let shown = shownNewSession
+        return shown.tab == nil ? selection : shown.found
+    }
+
     /// Selection cannot change while a resume is being checked or handed off, a stop is being
     /// confirmed or a quit is pending. Choosing a session that has a terminal tab shows that tab; any other
     /// session shows its history while every terminal keeps running in its tab.
     private var guardedSelection: Binding<LocalSession.Ref?> {
-        Binding(get: {
-            // Preserve History behind a fresh tab, but do not leave its old row
-            // selected in AppKit: clicking an already-selected row emits no change.
-            if resume.shownShell != nil || resume.exitReturn != nil { return nil }
-            let shown = shownNewSession
-            return shown.tab == nil ? selection : shown.found
-        }, set: { ref in
-            guard resume.canSwitch else { return }
-            if ref == nil, resume.selected?.isNew == true || resume.shownShell != nil || resume.exitReturn != nil { return }
+        Binding(get: { sidebarSelection }, set: { ref in
+            // Replacing a filtered table can echo its selection. That is not navigation:
+            // reselecting a live session would steal focus from Rename or switch History to Live.
+            guard resume.canSwitch, ref != sidebarSelection else { return }
+            if ref == nil, focusMode || resume.selected?.isNew == true || resume.shownShell != nil || resume.exitReturn != nil { return }
             selection = ref
             followed = nil  // the user's own choice
             // The same launch-folder membership as the row's status: a found session listed under an unrelated folder
@@ -1064,37 +1072,41 @@ struct LocalWorkspace: View {
     }
 
     var body: some View {
-        WorkspaceSplit(query: $query) {
-            let projects = store.projects(matching: query)
-            let listing = store.listing
-            List(selection: guardedSelection) {
-                ForEach(projects) { project in
-                    let fresh = newTabs(in: project)
-                    let folder = store.info(project.folder)
-                    let rows = NewSessionRows.split(tabs: fresh, sessions: project.sessions, listing: listing, query: query)
-                    ProjectSection(name: project.name, count: rows.rest.count, query: query) { limit in
-                        // Newest new session first; once its created session is found and listed, that row takes its place.
-                        ForEach(rows.top) { row in
-                            if let session = row.session {
-                                sessionRow(session, in: folder).tag(session.ref)
-                            } else {
-                                newSessionRow(row.tab)
+        WorkspaceSplit(query: $query, localToolbar: true) {
+            let sections = sidebarSections()
+            VStack(spacing: 0) {
+                // Outside the List and its `.id(focusMode)`: a rename survives its row leaving and the List being replaced.
+                renameBar
+                List(selection: guardedSelection) {
+                    ForEach(sections) { section in
+                        let project = section.project
+                        ProjectSection(name: project.name, count: section.rest.count, query: query, paged: !focusMode) { limit in
+                            // Newest new session first; once its created session is found and listed, that row takes its place.
+                            ForEach(section.top) { row in
+                                if let session = row.session {
+                                    sessionRow(session, in: section.folder).tag(session.ref)
+                                } else {
+                                    newSessionRow(row.tab)
+                                }
                             }
+                            ForEach(section.rest.prefix(limit)) { session in
+                                sessionRow(session, in: section.folder).tag(session.ref)
+                            }
+                            if !focusMode && project.sessions.isEmpty && section.hasNoTabs {
+                                emptyProjectRow(project)
+                            }
+                        } header: {
+                            projectHeader(project)
                         }
-                        ForEach(rows.rest.prefix(limit)) { session in
-                            sessionRow(session, in: folder).tag(session.ref)
-                        }
-                        if project.sessions.isEmpty && fresh.isEmpty {
-                            emptyProjectRow(project)
-                        }
-                    } header: {
-                        projectHeader(project)
                     }
                 }
+                // Like entering Search, switch tables instead of reconciling paged and unpaged rows in
+                // one AppKit selection callback. The detail column and its selection keep their identities.
+                .id(focusMode)
+                .disabled(!resume.canSwitch)
+                .overlay { sidebarOverlay(isEmpty: sections.isEmpty) }
+                .safeAreaInset(edge: .bottom) { footer(focusRows: focusMode ? sections.reduce(0) { $0 + $1.top.count + $1.rest.count } : nil) }
             }
-            .disabled(!resume.canSwitch)
-            .overlay { sidebarOverlay(isEmpty: projects.isEmpty) }
-            .safeAreaInset(edge: .bottom) { footer }
         } actions: {
             Button { addProjectFolder() } label: { Label("Add Project Folder…", systemImage: "folder.badge.plus") }
                 // Held until config.json has been read, and while another hide or add is being saved.
@@ -1301,6 +1313,60 @@ struct LocalWorkspace: View {
 
     // MARK: Projects
 
+    /// One listed project and its rows, in sidebar order.
+    private struct SidebarSection: Identifiable {
+        let project: ProjectEntry
+        let folder: FolderInfo
+        /// No new-session tab was launched in this folder (search and Focus Mode aside).
+        let hasNoTabs: Bool
+        let top: [NewSessionRows.Top]
+        let rest: [LocalSession]
+        var id: String { project.id }
+    }
+
+    /// The listed projects with the search applied exactly as before, then, in Focus Mode, only rows whose conversation is
+    /// LIVE, RUNNING or UNREAD here (the status each row shows), with projects left empty dropped. Presentation only.
+    private func sidebarSections() -> [SidebarSection] {
+        // Nothing runs: Focus Mode lists nothing, without splitting a single project.
+        if focusMode && resume.terminals.isEmpty { return [] }
+        let listing = store.listing
+        return store.projects(matching: query).compactMap { project in
+            let fresh = newTabs(in: project)
+            let folder = store.info(project.folder)
+            let rows = NewSessionRows.split(tabs: fresh, sessions: project.sessions, listing: listing, query: query)
+            guard focusMode else {
+                return SidebarSection(project: project, folder: folder, hasNoTabs: fresh.isEmpty, top: rows.top, rest: rows.rest)
+            }
+            // The same lookup as `sessionRow`; a placeholder row shows its own tab's status.
+            let status = { (session: LocalSession) in resume.tab(forSession: session.id, in: folder)?.status }
+            guard let kept = FocusMode.rows(top: rows.top, rest: rows.rest,
+                                            topStatus: { row in row.session.flatMap(status) ?? row.tab.status },
+                                            restStatus: status) else { return nil }
+            return SidebarSection(project: project, folder: folder, hasNoTabs: fresh.isEmpty, top: kept.top, rest: kept.rest)
+        }
+    }
+
+    /// The Workspace menu and ⇧⌘F remain available when the sidebar is collapsed.
+    private var focusToggle: some View {
+        Button { focusMode.toggle() } label: {
+            Label("Focus Mode", systemImage: "line.3.horizontal.decrease.circle")
+                .labelStyle(.iconOnly)
+                .font(.system(size: 16))
+                .symbolVariant(focusMode ? .fill : .none)
+                .foregroundStyle(Color.secondary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(focusMode
+              ? "Focus Mode is on: only live, running and unread conversations are listed. Click to show all projects (\(FocusMode.shortcutHint))"
+              : "Focus Mode: list only projects with live, running or unread conversations (\(FocusMode.shortcutHint))")
+        .accessibilityLabel("Focus Mode")
+        .accessibilityValue(focusMode ? "On" : "Off")
+        .accessibilityHint("Shows only live, running and unread conversations in the sidebar. Shift-Command-F")
+        .accessibilityAddTraits(focusMode ? .isSelected : [])
+    }
+
     /// New-session tabs (live or ended, until closed) launched in this project's folder. Matched by the same launch
     /// path and identity rule as the controller's reservation, against the folder as captured at Refresh, never by
     /// reinterpreting the tab's path through the latest mapping: a launch path that now links to another folder does
@@ -1454,37 +1520,54 @@ struct LocalWorkspace: View {
         if let entry { spoken.append(statusSpoken(entry)) }
         spoken.append("session \(session.id)")
         let selected = resume.selectedID.map { $0 == entry?.id } ?? (guardedSelection.wrappedValue == session.ref)
-        return Group {
-            if let editing, editing.ref == session.ref {
-                TreeRow(selected: selected) {
-                    SessionTitleEditor(session: editing) { title in
-                        guard self.editing?.ref == editing.ref else { return }
-                        self.editing = nil
-                        if let title, resume.canSwitch {
-                            store.rename(editing, to: title, onSaved: resume.didRename)
-                        }
-                    }
-                }
-            } else {
-                TreeRow(selected: selected) {
-                    HStack(spacing: 6) {
-                        Text(session.displayTitle).lineLimit(1).truncationMode(.tail)
-                        Spacer(minLength: 4)
-                        if let entry {
-                            tabStatus(entry)
-                        } else if let date = session.lastActivity {
-                            Text(Self.shortAge(date)).font(WorkspaceType.count).foregroundStyle(.secondary).fixedSize()
-                        }
-                    }
-                }
-                .help(details(session))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(spoken.joined(separator: ", "))
-                .contextMenu {
-                    Button("Rename…") { editing = session }
-                        .disabled(!store.canChangeSettings || !resume.canSwitch)
+        return TreeRow(selected: selected) {
+            HStack(spacing: 6) {
+                Text(session.displayTitle).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 4)
+                if let entry {
+                    tabStatus(entry)
+                } else if let date = session.lastActivity {
+                    Text(Self.shortAge(date)).font(WorkspaceType.count).foregroundStyle(.secondary).fixedSize()
                 }
             }
+        }
+        .help(details(session))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken.joined(separator: ", "))
+        .contextMenu {
+            Button("Rename…") { editing = TitleEdit(session: session, draft: session.displayTitle) }
+                .disabled(!store.canChangeSettings || !resume.canSwitch)
+        }
+    }
+
+    /// The rename field, directly above the List, naming the session it renames. Shown while its session is not hidden
+    /// by config.json: hiding it removes the field, which cancels the edit, so the title is not shown for a hidden
+    /// project. Return saves (only a changed title), Escape or moving focus elsewhere cancels; nothing saves by itself.
+    @ViewBuilder private var renameBar: some View {
+        if let edit = editing, !store.isHidden(edit.session) {
+            let id = edit.id
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Rename \(TextSafety.singleLine(edit.session.projectName)) / \(edit.session.displayTitle)")
+                    .font(WorkspaceType.detail).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .help("Session \(edit.session.id)")
+                SessionTitleEditor(session: edit.session, draft: Binding(
+                    get: { editing?.id == id ? editing?.draft ?? "" : "" },
+                    set: { if editing?.id == id { editing?.draft = $0 } }
+                )) { title in finishRename(id, title: title) }
+            }
+            .id(id)
+            .padding(.horizontal, 12).padding(.bottom, 4)
+            .disabled(!resume.canSwitch)
+        }
+    }
+
+    /// Ends the edit `id` if it is still the current one; a non-nil title saves the original snapshot under it.
+    private func finishRename(_ id: UUID, title: String?) {
+        guard let edit = editing, edit.id == id else { return }
+        editing = nil
+        if let title, resume.canSwitch {
+            store.rename(edit.session, to: title, onSaved: resume.didRename)
         }
     }
 
@@ -1561,34 +1644,48 @@ struct LocalWorkspace: View {
                 } actions: {
                     Button("Add Project Folder…") { addProjectFolder() }.disabled(!store.canChangeSettings || !resume.canSwitch)
                 }
+            } else if isEmpty && focusMode {
+                ContentUnavailableView {
+                    Label("No active conversations", systemImage: "line.3.horizontal.decrease.circle")
+                } description: {
+                    Text(query.isEmpty ? "Focus Mode lists conversations that are live, running or unread here."
+                                       : "No live, running or unread conversation matches “\(query)”.")
+                } actions: {
+                    Button(query.isEmpty ? "Show All Projects" : "Search All Projects") { focusMode = false }
+                }
             } else if isEmpty {
                 ContentUnavailableView.search(text: query)
             }
         }
     }
 
-    @ViewBuilder private var footer: some View {
+    /// `focusRows`: the rows Focus Mode lists, or nil when it is off.
+    @ViewBuilder private func footer(focusRows: Int?) -> some View {
         let visible = store.visibleSessions.count
         let counted: Bool = {
-            if case .ready = store.phase { return visible > 0 || !store.skipped.isEmpty }
+            if case .ready = store.phase { return visible > 0 || !store.skipped.isEmpty || (focusRows ?? 0) > 0 }
             return false
         }()
-        // Running work is reached from the toolbar's Activity control, not from here.
-        if counted || store.configWarning != nil {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 4) {
+            if counted || store.configWarning != nil {
                 let previous = resume.reopenOffers(in: store)
                 if !previous.isEmpty { reopenMenu(previous) }
-                if let warning = store.configWarning {
-                    Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).lineLimit(4)
-                }
+            }
+            if let warning = store.configWarning {
+                Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).lineLimit(4)
+            }
+            HStack(spacing: 6) {
                 if counted {
-                    Text("\(visible) sessions" + (store.skipped.isEmpty ? "" : " · \(store.skipped.count) skipped"))
+                    Text((focusRows.map { "\($0) active · " } ?? "") + "\(visible) sessions"
+                         + (store.skipped.isEmpty ? "" : " · \(store.skipped.count) skipped"))
                         .help(store.skipped.prefix(10).joined(separator: "\n"))
                 }
+                Spacer(minLength: 0)
+                focusToggle
             }
-            .font(WorkspaceType.detail).foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
         }
+        .font(WorkspaceType.detail).foregroundStyle(.secondary)
+        .padding(8)
     }
 
     /// The menu lists current catalog titles, never stored copies. Merely opening it has no effect.
@@ -1705,21 +1802,20 @@ struct InlineNotice: View {
     }
 }
 
-/// Keep the original session snapshot while editing, even if a refresh changes the displayed title.
+/// Keep the original session snapshot while editing, even if a refresh changes the displayed title. The draft is the
+/// owner's, so it outlives this view's rows and lists; it starts as the snapshot's title.
 private struct SessionTitleEditor: View {
     let session: LocalSession
+    @Binding var draft: String
     let finish: (String?) -> Void
-    @State private var draft = ""
     @FocusState private var focused: Bool
 
     var body: some View {
         TextField("Session title", text: $draft)
             .textFieldStyle(.roundedBorder)
             .focused($focused)
-            .onAppear {
-                draft = session.displayTitle
-                focused = true
-            }
+            .accessibilityLabel("New title for \(session.displayTitle)")
+            .onAppear { focused = true }
             .onSubmit { finish(draft == session.displayTitle ? nil : draft) }
             .onExitCommand { finish(nil) }
             .onChange(of: focused) { if !focused { finish(nil) } }

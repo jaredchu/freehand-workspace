@@ -204,11 +204,10 @@ struct SessionTerminalDetail: View {
                 }
                 Button(action: toggle) { Label("Hide terminal", systemImage: "xmark.circle.fill") }
                     .buttonStyle(.plain).labelStyle(.iconOnly).help("Hide without ending the terminal (⌃`)")
-            }.disabled(!controller.canSwitch).padding([.top, .horizontal])
+            }.disabled(!controller.canSwitch).paneHeaderRow()
             if allowed {
                 Text("Start: \(TextSafety.singleLine(entry.cwd))")
-                    .font(WorkspaceType.path).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    .padding(.horizontal).padding(.bottom, 8)
+                    .font(WorkspaceType.path).truncationMode(.middle).paneHeaderDetail()
             }
             if case .ended(let message) = shell.state {
                 HStack {
@@ -269,10 +268,9 @@ struct LoneShellPane: View {
                         .help("End this shell. It can interrupt running commands.")
                 }
             }
-            .disabled(!controller.canSwitch).padding([.top, .horizontal])
+            .disabled(!controller.canSwitch).paneHeaderRow()
             Text("Freehand has exited. This terminal is still running.")
-                .font(WorkspaceType.detail).foregroundStyle(.secondary).lineLimit(1)
-                .padding(.horizontal).padding(.bottom, 8)
+                .font(WorkspaceType.detail).paneHeaderDetail()
             Divider()
             TerminalHost(view: shell.view).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
