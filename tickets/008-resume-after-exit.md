@@ -88,3 +88,13 @@ must click **Back to History** before **Resume Here** becomes available.
     returned to History once readable at exit. After fixing outgoing pane teardown,
     ten compact handoffs retained the running shell view and keyboard focus.
     All 185 tests passed with the new host-transfer regression.
+- December 18 follow-up (after Build 10): if an automatic reload omits the
+  displayed History, keep the view mounted but hidden, disabled and out of
+  accessibility while checking again. Retry after 1, 2, 4, 8 and 16 seconds
+  at most; other catalog reads also count. Navigation, hiding, a different
+  folder, an unsuccessful discovery, or continued absence after an explicit
+  Refresh or the last retry drops the held preview.
+  - An isolated native check opened an older page of a 90-message journal,
+    used Find, scrolled, then made the metadata unreadable during another
+    session’s exit. Recovery kept the same scroll view, offset and query;
+    the field regained focus when the window still held the keyboard.

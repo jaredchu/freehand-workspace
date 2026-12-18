@@ -39,7 +39,10 @@ session text keep their usual behavior.
   unreadable line that may have been a prompt. If the journal changes while it is read
   or paged, use **Retry** or **Reload**. In the current source, an automatic list
   reload (another Freehand exiting, a new session syncing) keeps the open History
-  page and Find; **Refresh** (⌘R) reloads it when its journal has changed.
+  page and Find. If the saved session briefly drops out of the list during a
+  metadata update, Workspace hides the preview and checks again automatically.
+  You can switch away at any time. If it doesn’t return, use **Refresh** (⌘R)
+  once the session is readable. Refresh also reloads a changed journal.
 - **⌘-click** a web link in an assistant message to open it in your browser,
   or a [file location](#links-and-file-locations) to reveal it in Finder. Plain
   clicks don't open links. The **Copy Link** menu copies the original text.
@@ -293,12 +296,16 @@ in a narrow window it shortens to status symbols with counts, then to an icon.
   the session ID (longer if those ends match), or a number for a new session without
   one. **· shown** marks only what is on screen now: in a narrow window showing just
   the shell, Freehand is not marked. Project shells are
-  listed separately and never counted as live conversations. Exited processes
-  disappear by themselves; there is nothing to close.
+  listed separately and never counted as live conversations. A **Stopping**
+  shell stays listed but cannot be selected. Exited processes disappear by
+  themselves; there is nothing to close.
 - **Jump to Oldest Unread** (⇧⌘U) is at the top while anything is unread.
   Opening the menu marks nothing read; choosing an entry shows it and gives it the
   keyboard, also from the sidebar search field, without clearing the search or
-  starting anything. An entry that ended after the menu opened does nothing.
+  starting anything. If a shell begins shutting down while the menu is open,
+  choosing it leaves the current conversation and keyboard focus alone.
+  If search has focus and a hidden shell you choose exits before it appears,
+  the keyboard stays in search. Entries that have already exited do nothing.
   **Workspace → Activity** offers the same entries.
 - It also reaches conversations whose project is hidden or filtered out, without
   showing the hidden row or its path.
@@ -407,9 +414,11 @@ not another Freehand session. The current shortcut replaces **⌥⌘T** in v0.2.
   running on its own. It stays in Activity, marked *Freehand exited*, and opens
   alone in the detail pane with **End Terminal…**. If you were working in the shell
   (it had the keyboard, or a narrow window showed only it), it stays in front with
-  your draft instead of History. It is never attached to another
-  conversation, also when you resume the same one, which gets a new shell if
-  you open one. Once it ends it disappears. Quit includes hidden and lone shells.
+  your draft instead of History. If you choose a shell in Activity and Freehand
+  exits before the shell appears, the same shell opens on its own and takes
+  the keyboard. Hiding it or choosing something else cancels that request.
+  Resuming the same conversation never reattaches the old shell. Once the
+  shell ends it disappears. Quit includes hidden and lone shells.
   Workspace tries to stop the current foreground job on its own terminal before
   ending the shell. Detached or background jobs may outlive it. Reopening a
   session later does not restart its shell or jobs.

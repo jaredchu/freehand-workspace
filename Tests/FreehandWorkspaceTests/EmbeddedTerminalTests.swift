@@ -1007,6 +1007,290 @@ extension EmbeddedTerminalTests {
         await waitFor("all exited") { !controller.hasChild }
     }
 
+    /// Split width: A's shell is beside A, its foreground job ignores TERM so End Terminal leaves it STOPPING… while it
+    /// drains, and B is displayed with the keyboard. Activity keeps listing the shell but disables it; choosing it anyway
+    /// is refused before any navigation, and the deferred focus step never hands a shell choice to a Freehand prompt.
+    @MainActor func testStoppingShellIsListedButCannotBeChosenAtSplitWidth() async throws {
+        let box = try Sandbox(script: echoingCLI)
+        defer { box.remove() }
+        let (controller, store, entry) = try await shellFixture(box)
+        controller.probeTurn = { _ in .unknown }
+        let shell = try await launchShell(entry, controller, store)
+        let id = try XCTUnwrap(controller.shell(for: entry)?.id)
+        XCTAssertNotNil(ProjectSplit.width(available: 1160, requested: nil), "wide enough for both panes")
+        controller.reportDisplayed(.init(owner: entry.serial, freehand: true, shell: id), owner: entry.serial)
+        // The disposable child has a fixed lifetime even if cleanup fails.
+        shell.send(txt: "/bin/sh -c 'trap \"\" HUP TERM; echo $$ > \"$OUT_DIR/\(entry.id).job\"; exec /bin/sleep 10'\r")
+        await waitFor("foreground job") { !box.contents(entry.id, "job").isEmpty }
+        let job = try XCTUnwrap(pid_t(box.contents(entry.id, "job").trimmingCharacters(in: .whitespacesAndNewlines)))
+
+        let next = Sandbox.ids[1]
+        controller.start(.init(session: try box.session(next), home: box.home, destination: .embedded), box.plan(next))
+        let other = try XCTUnwrap(controller.entry(next))
+        XCTAssertEqual(controller.selectedID, next)
+        let window = makeWindow()
+        defer { window.close() }
+        window.contentView?.addSubview(entry.view)
+        window.contentView?.addSubview(other.view)
+        XCTAssertTrue(window.makeFirstResponder(other.view))
+
+        // Running: selectable and chosen as before.
+        XCTAssertEqual(controller.activityItems.first { $0.target == .shell(id) }?.selectable, true)
+        XCTAssertTrue(controller.choose(.shell(id)))
+        XCTAssertEqual(controller.selectedID, entry.id)
+        XCTAssertEqual(controller.shellInput, id)
+        XCTAssertTrue(controller.select(next))
+        XCTAssertTrue(window.makeFirstResponder(other.view))
+
+        controller.requestShellStop(id)
+        controller.confirmShellStop(id)
+        XCTAssertEqual(controller.shells[id]?.state, .stopping, "draining its foreground job")
+        let item = try XCTUnwrap(controller.activityItems.first { $0.target == .shell(id) }, "still listed")
+        XCTAssertEqual(item.status, .stopping)
+        XCTAssertTrue(item.label.contains("STOPPING…"))
+        XCTAssertFalse(item.selectable, "the menu disables it")
+        XCTAssertTrue(controller.activityItems.filter { $0.target != .shell(id) }.allSatisfy(\.selectable))
+
+        XCTAssertFalse(controller.choose(.shell(id)))
+        XCTAssertFalse(controller.selectShell(id))
+        XCTAssertEqual(controller.selectedID, next, "no switch to its Freehand")
+        XCTAssertNil(controller.shellInput)
+        XCTAssertNil(controller.focusRequest)
+        XCTAssertTrue(window.firstResponder === other.view, "the keyboard stays where it was")
+
+        // The deferred focus step: a pending request for a shell that can no longer take input moves nothing.
+        let stopping = try XCTUnwrap(controller.shells[id])
+        XCTAssertNil(SessionTerminalDetail.focusTarget(freehand: entry.view, shell: stopping, toShell: false,
+                                                       pendingRequest: id))
+        XCTAssertTrue(SessionTerminalDetail.focusTarget(freehand: entry.view, shell: stopping, toShell: false,
+                                                        pendingRequest: nil) === entry.view, "passive: unchanged")
+        XCTAssertTrue(SessionTerminalDetail.focusTarget(freehand: entry.view, shell: stopping, toShell: false,
+                                                        pendingRequest: entry.serial) === entry.view)
+
+        await waitFor("shell drained") { !shell.process.running }
+        await waitFor("job exited", timeout: 2) { kill(job, 0) == -1 && errno == ESRCH }
+        XCTAssertFalse(controller.activityItems.contains { $0.target == .shell(id) }, "an ended shell is not listed")
+        XCTAssertEqual(controller.selectedID, next)
+        entry.view.send(txt: "quit\r")
+        other.view.send(txt: "quit\r")
+        await waitFor("all exited") { !controller.hasChild }
+    }
+
+    /// Split width: A is selected with its running shell hidden (no window yet) and sidebar search has the keyboard.
+    /// Choosing A's own shell from Activity never passes the keyboard through A's Freehand prompt: the request waits
+    /// for the shell view, which takes it when it attaches while running, and nothing takes it when the shell exits
+    /// before attaching. Ordinary reselection of A still refocuses Freehand.
+    @MainActor func testChoosingSelectedOwnersHiddenShellNeverFocusesFreehand() async throws {
+        let box = try Sandbox(script: echoingCLI)
+        defer { box.remove() }
+        let (controller, store, entry) = try await shellFixture(box)
+        controller.probeTurn = { _ in .unknown }
+        let shell = try await launchShell(entry, controller, store)
+        let id = try XCTUnwrap(controller.shell(for: entry)?.id)
+        XCTAssertNotNil(ProjectSplit.width(available: 1160, requested: nil), "wide enough for both panes")
+        let window = makeWindow()
+        defer { window.close() }
+        let search = NSTextField(frame: .init(x: 0, y: 270, width: 200, height: 24))
+        search.stringValue = "Same"
+        window.contentView?.addSubview(search)
+        window.contentView?.addSubview(entry.view)
+        func hideAndFocusSearch() {
+            shell.removeFromSuperview()
+            controller.showShell(entry, visible: false)
+            controller.reportDisplayed(.init(owner: entry.serial, freehand: true, shell: nil), owner: entry.serial)
+            XCTAssertNil(shell.window, "the hidden shell is detached")
+            XCTAssertTrue(window.makeFirstResponder(search))
+            XCTAssertTrue(window.firstResponder is NSTextView, "the search field editor has the keyboard")
+        }
+
+        // Running: the request waits for the shell view and is granted to it alone.
+        hideAndFocusSearch()
+        XCTAssertEqual(controller.selectedID, entry.id)
+        XCTAssertTrue(controller.choose(.shell(id)))
+        XCTAssertEqual(controller.selectedID, entry.id)
+        XCTAssertEqual(controller.shellInput, id)
+        XCTAssertEqual(controller.focusRequest, id, "pending until the shell attaches")
+        XCTAssertTrue(window.firstResponder is NSTextView, "Freehand never takes it on the way")
+        window.contentView?.addSubview(shell)
+        XCTAssertTrue(window.firstResponder === shell, "the attached shell takes the keyboard")
+        XCTAssertNil(controller.focusRequest, "granted once")
+        XCTAssertEqual(search.stringValue, "Same")
+
+        // Exits after the choice, before its view attaches: nothing moves the keyboard.
+        hideAndFocusSearch()
+        XCTAssertTrue(controller.choose(.shell(id)))
+        XCTAssertEqual(controller.focusRequest, id)
+        XCTAssertTrue(window.firstResponder is NSTextView, "Freehand never takes it on the way")
+        shell.send(txt: "exit\r")
+        await waitFor("shell ended") { controller.shells[id]?.live == false }
+        XCTAssertTrue(window.firstResponder is NSTextView)
+        let ended = try XCTUnwrap(controller.shells[id])
+        XCTAssertNil(SessionTerminalDetail.focusTarget(freehand: entry.view, shell: ended, toShell: false,
+                                                       pendingRequest: controller.focusRequest),
+                     "the deferred focus step never redirects the shell request to Freehand")
+        window.contentView?.addSubview(shell)
+        XCTAssertFalse(window.firstResponder === shell, "an ended shell refuses the keyboard")
+        XCTAssertFalse(window.firstResponder === entry.view)
+        XCTAssertTrue(window.firstResponder is NSTextView, "search keeps the keyboard")
+        XCTAssertEqual(search.stringValue, "Same")
+
+        // Ordinary reselection of the shown conversation still gives Freehand the keyboard.
+        XCTAssertTrue(controller.select(entry.id))
+        XCTAssertTrue(window.firstResponder === entry.view)
+        entry.view.send(txt: "quit\r")
+        await waitFor("all exited") { !controller.hasChild }
+    }
+
+    /// B is displayed and sidebar search has the keyboard. Activity chooses A's hidden running shell, and A's Freehand
+    /// exits before that shell view attaches. The choice survives: no History return, the same shell stays in front on
+    /// its own and takes the keyboard from search once attached. Hiding it, navigating away or the shell ending first
+    /// withdraws the choice (History returns as before); a background exit leaves a pending choice alone.
+    @MainActor func testOwnerExitBeforeChosenShellAttachesKeepsTheShell() async throws {
+        let box = try Sandbox(script: echoingCLI)
+        defer { box.remove() }
+        let (controller, store, _) = try await shellFixture(box)
+        controller.probeTurn = { _ in .unknown }
+        let next = Sandbox.ids[1]
+        controller.start(.init(session: try box.session(next), home: box.home, destination: .embedded), box.plan(next))
+        let other = try XCTUnwrap(controller.entry(next))
+        await waitFor("B started") { !box.contents(next, "started").isEmpty }
+        let window = makeWindow()
+        defer { window.close() }
+        let search = NSTextField(frame: .init(x: 0, y: 270, width: 200, height: 24))
+        search.stringValue = "Same"
+        window.contentView?.addSubview(search)
+        window.contentView?.addSubview(other.view)
+
+        /// A runs (again) with a hidden, detached shell; B is displayed and search has the keyboard.
+        func prepare() async throws -> (EmbeddedTerminal, WorkspaceTerminalView, UInt64) {
+            if controller.entry(box.id) == nil {
+                try? FileManager.default.removeItem(atPath: box.file(box.id, "started"))
+                controller.start(.init(session: try box.session(), home: box.home, destination: .embedded), box.plan(box.id))
+                await waitFor("A started") { !box.contents(box.id, "started").isEmpty }
+            }
+            let owner = try XCTUnwrap(controller.entry(box.id))
+            XCTAssertTrue(controller.select(owner.id))
+            let shell = try await launchShell(owner, controller, store)
+            let id = try XCTUnwrap(controller.shell(for: owner)?.id)
+            controller.showShell(owner, visible: false)
+            XCTAssertTrue(controller.select(next))
+            controller.reportDisplayed(.init(owner: other.serial, freehand: true, shell: nil), owner: other.serial)
+            XCTAssertNil(shell.window, "the hidden shell is detached")
+            XCTAssertTrue(window.makeFirstResponder(search))
+            XCTAssertTrue(window.firstResponder is NSTextView, "the search field editor has the keyboard")
+            return (owner, shell, id)
+        }
+        func choose(_ owner: EmbeddedTerminal, _ id: UInt64) {
+            XCTAssertTrue(controller.choose(.shell(id)))
+            XCTAssertEqual(controller.selectedID, owner.id)
+            XCTAssertEqual(controller.shellInput, id)
+            XCTAssertEqual(controller.focusRequest, id, "pending until the shell attaches")
+            XCTAssertTrue(window.firstResponder is NSTextView, "Freehand never takes it on the way")
+        }
+        func exitOwner(_ owner: EmbeddedTerminal) async {
+            owner.view.send(txt: "quit\r")
+            await waitFor("A exits") { controller.entry(owner.id) == nil }
+        }
+        func endShell(_ shell: WorkspaceTerminalView, _ id: UInt64) async {
+            shell.removeFromSuperview()
+            shell.send(txt: "exit\r")
+            await waitFor("shell removed") { controller.shells[id] == nil }
+        }
+
+        // Owner exit between the choice and attachment: the chosen shell stays in front, with the request.
+        var (owner, shell, id) = try await prepare()
+        let pid = shell.process.shellPid
+        choose(owner, id)
+        await exitOwner(owner)
+        XCTAssertNil(controller.selectedID)
+        XCTAssertNil(controller.exitReturn, "no History return")
+        XCTAssertEqual(controller.shownShell, id)
+        XCTAssertEqual(controller.shellInput, id)
+        XCTAssertEqual(controller.focusRequest, id, "the one-time request survives for the standalone shell")
+        XCTAssertNil(controller.shells[id]?.owner)
+        XCTAssertTrue(window.firstResponder is NSTextView, "nothing took the keyboard meanwhile")
+        let host = TerminalContainer(frame: .init(x: 0, y: 0, width: 400, height: 260))
+        window.contentView?.addSubview(host)
+        host.show(shell)
+        XCTAssertTrue(window.firstResponder === shell, "the attached standalone shell takes the keyboard from search")
+        XCTAssertNil(controller.focusRequest, "granted once")
+        XCTAssertEqual(search.stringValue, "Same")
+        XCTAssertTrue(controller.shells[id]?.view === shell)
+        XCTAssertEqual(shell.process.shellPid, pid, "the same PTY")
+        XCTAssertTrue(shell.process.running)
+        XCTAssertTrue(other.view.process.running)
+        host.detach()
+        host.removeFromSuperview()
+        await endShell(shell, id)
+        XCTAssertNil(controller.shownShell)
+
+        // Hidden again before attaching: the choice is withdrawn and History returns.
+        (owner, shell, id) = try await prepare()
+        choose(owner, id)
+        controller.showShell(owner, visible: false)
+        XCTAssertNil(controller.shellInput)
+        XCTAssertNil(controller.focusRequest, "hiding withdraws the pending request")
+        await exitOwner(owner)
+        XCTAssertNil(controller.shownShell)
+        XCTAssertEqual(controller.exitReturn?.session?.id, owner.id, "History returns")
+        XCTAssertNil(controller.focusRequest)
+        XCTAssertTrue(shell.process.running, "the shell keeps running on its own")
+        window.contentView?.addSubview(shell)
+        XCTAssertTrue(window.firstResponder is NSTextView, "a passive attachment never takes it from search")
+        await endShell(shell, id)
+
+        // B is still mounted. An explicit choice of B supersedes the shell immediately, without a reattachment.
+        (owner, shell, id) = try await prepare()
+        choose(owner, id)
+        XCTAssertTrue(controller.choose(.conversation(next)))
+        XCTAssertTrue(window.firstResponder === other.view)
+        XCTAssertNil(controller.focusRequest)
+        XCTAssertEqual(search.stringValue, "Same")
+
+        // A passive switch also cancels the request but leaves search focused. A's exit is a background exit.
+        XCTAssertTrue(window.makeFirstResponder(search))
+        choose(owner, id)
+        XCTAssertTrue(controller.select(next))
+        XCTAssertTrue(window.firstResponder is NSTextView)
+        XCTAssertNil(controller.focusRequest)
+        await exitOwner(owner)
+        XCTAssertEqual(controller.selectedID, next)
+        XCTAssertNil(controller.shownShell)
+        XCTAssertNil(controller.exitReturn)
+        XCTAssertNil(controller.shellInput)
+        XCTAssertTrue(window.firstResponder is NSTextView)
+        await endShell(shell, id)
+
+        // The chosen shell ends before its owner: nothing is kept, History returns.
+        (owner, shell, id) = try await prepare()
+        choose(owner, id)
+        shell.send(txt: "exit\r")
+        await waitFor("shell ended") { controller.shells[id]?.live == false }
+        await exitOwner(owner)
+        XCTAssertNil(controller.shownShell)
+        XCTAssertNil(controller.focusRequest)
+        XCTAssertEqual(controller.exitReturn?.session?.id, owner.id)
+        XCTAssertNil(controller.shells[id], "an ended shell goes with its Freehand")
+        XCTAssertTrue(window.firstResponder is NSTextView)
+
+        // A background exit leaves a pending choice alone; the shell still takes the keyboard beside its Freehand.
+        (owner, shell, id) = try await prepare()
+        choose(owner, id)
+        other.view.send(txt: "quit\r")
+        await waitFor("B exits") { controller.entry(next) == nil }
+        XCTAssertEqual(controller.selectedID, owner.id)
+        XCTAssertEqual(controller.shellInput, id)
+        XCTAssertEqual(controller.focusRequest, id)
+        window.contentView?.addSubview(shell)
+        XCTAssertTrue(window.firstResponder === shell)
+        XCTAssertNil(controller.focusRequest)
+        XCTAssertEqual(search.stringValue, "Same")
+        shell.removeFromSuperview()
+        owner.view.send(txt: "quit\r")
+        shell.send(txt: "exit\r")
+        await waitFor("all exited") { !controller.hasChild }
+    }
+
     func testProjectTerminalLayoutAndShellValidation() throws {
         XCTAssertNil(ProjectSplit.width(available: 746, requested: nil))
         XCTAssertEqual(ProjectSplit.width(available: 1000, requested: nil), 400)

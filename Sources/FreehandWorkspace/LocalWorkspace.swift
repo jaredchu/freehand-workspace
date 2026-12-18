@@ -163,9 +163,55 @@ final class SessionStore: ObservableObject {
     /// it commits, an older capture of the path (an alias retargeted meanwhile) is not trusted by `hides`.
     @Published private(set) var pendingTracked: [String: UInt64] = [:]
 
+    /// The History the detail column displays (its sidebar selection), as reported by the window; nil while it shows
+    /// anything else. Its folder paths are captured by every Refresh, so a commit that omits it can still check them.
+    private(set) var previewRef: LocalSession.Ref?
+    /// The displayed History's session while a successful automatic Refresh omitted it (metadata being rewritten). The
+    /// window keeps that History mounted but not shown, so its page and Find survive, until a commit lists it again. Any
+    /// navigation, an explicit Refresh, a failed read, hiding or running out of retries (`recoveryDelays`) drops it.
+    @Published private(set) var heldPreview: LocalSession?
+    /// Missing commits for `heldPreview`. Not reset by sync changes, so a hold is always bounded.
+    private var heldAttempts = 0
+
     /// Pauses before each recovery Refresh while a confirmed session is missing from, or outdated in, the committed
-    /// catalog (a transient read failure, a title written after a Refresh read it). Its length bounds the attempts.
+    /// catalog (a transient read failure, a title written after a Refresh read it), and while a displayed History is
+    /// held. Its length bounds the attempts.
     var recoveryDelays: [TimeInterval] = [1, 2, 4, 8, 16]
+
+    /// The window reports which History it displays (nil: none). Showing anything else drops a held one.
+    func showPreview(_ ref: LocalSession.Ref?) {
+        previewRef = ref
+        if let held = heldPreview, held.ref != ref { releaseHeldPreview() }
+    }
+
+    /// What the detail column shows for the sidebar selection: its listed, visible session, else the displayed session
+    /// held while an automatic Refresh omitted it (`held`: keep it mounted, never show its content).
+    func preview(for ref: LocalSession.Ref?) -> (session: LocalSession, held: Bool)? {
+        guard let ref else { return nil }
+        if let session = visibleSessions.first(where: { $0.ref == ref }) { return (session, false) }
+        guard let held = heldPreview, held.ref == ref, previewRef == ref, !previewHidden(held) else { return nil }
+        return (held, true)
+    }
+
+    /// Hidden by config.json, or (while anything is hidden) not captured by the last commit, so not known to be visible.
+    private func previewHidden(_ session: LocalSession) -> Bool {
+        if isHidden(session) { return true }
+        return !webProjects.hidden.isEmpty && Self.folderPaths(session).contains { !folders.contains($0) }
+    }
+
+    private func releaseHeldPreview() {
+        if heldPreview != nil { heldPreview = nil }
+        heldAttempts = 0
+    }
+
+    /// After a successful commit: hold the displayed History if this automatic read omitted it, else drop any hold.
+    private func holdPreview(_ shown: LocalSession?, listed: [LocalSession], explicit: Bool) {
+        guard let shown, !explicit, !listed.contains(where: { $0.id == shown.id }), !previewHidden(shown) else {
+            return releaseHeldPreview()
+        }
+        if heldPreview?.ref != shown.ref { heldAttempts = 0 }
+        heldPreview = shown
+    }
 
     /// Lists sessions. Replaceable for tests. Always called off the main thread.
     var discoverSessions: @Sendable (FreehandHome) throws -> DiscoveryResult = { @Sendable home in
@@ -324,6 +370,10 @@ final class SessionStore: ObservableObject {
         let (current, started, captureFolders, discoverSessions) = (generation, stamp, captureFolders, discoverSessions)
         phase = .loading
         let (pinnedNow, previousWeb, trackedNow) = (pinned, webProjects, tracked)
+        // The displayed History's folders, so a commit that omits it can still tell whether it is hidden.
+        let previewPaths = previewRef.flatMap { ref in
+            heldPreview?.ref == ref ? heldPreview : sessions.first { $0.ref == ref }
+        }.map(Self.folderPaths) ?? []
         let task = Task.detached(priority: .userInitiated) { () -> Snapshot in
             let found = Result { try discoverSessions(home) }
             // Read on every Refresh. After a failed read the last good lists are captured again, so they still apply.
@@ -339,12 +389,17 @@ final class SessionStore: ObservableObject {
             // Found sessions of new-session tabs too, even when this discovery skipped them (metadata being rewritten),
             // so one whose project is an alias of a hidden folder stays hidden.
             let paths = listed.map(\.cwd) + projects + pinnedNow + web.added + web.hidden + trackedNow.sorted()
+                + previewPaths
             return Snapshot(found: found, config: config, folders: captureFolders(paths, started))
         }
         work = task
         Task {
             let snapshot = await task.value
             guard current == generation else { return }
+            // The History displayed until now, before this commit replaces the catalog and its hidden settings.
+            let shown = previewRef.flatMap { ref in
+                heldPreview?.ref == ref ? heldPreview : visibleSessions.first { $0.ref == ref }
+            }
             // Keep what pins captured after this refresh started (they may cover paths this one did not).
             var next = snapshot.folders
             next.merge(folders.captured(after: started))
@@ -364,6 +419,7 @@ final class SessionStore: ObservableObject {
             configured = true
             switch snapshot.found {
             case .success(let found):
+                holdPreview(shown, listed: found.sessions, explicit: explicitPending)
                 sessions = found.sessions
                 skipped = found.skipped
                 folderMissing = found.sessionsFolderMissing
@@ -375,6 +431,7 @@ final class SessionStore: ObservableObject {
                     if reviewed != reviewedActivity { reviewedActivity = reviewed }
                 }
             case .failure(let error):
+                releaseHeldPreview()
                 sessions = []
                 skipped = []
                 phase = .failed(describe(error))
@@ -400,25 +457,39 @@ final class SessionStore: ObservableObject {
 
     /// After a commit: a queued sync change refreshes at once. Otherwise, while a confirmed session is missing from the
     /// raw catalog (hidden rows count as listed) or listed with other metadata, a Refresh is retried after a growing
-    /// pause, at most `recoveryDelays.count` times, without user input. A Refresh already running is never interrupted.
+    /// pause, at most `recoveryDelays.count` times, without user input. A held History (`heldPreview`) is retried the
+    /// same way on its own count, then dropped. A Refresh already running is never interrupted.
     private func reconcile() {
         recovery?.cancel()
         recovery = nil
+        // Count every missing commit, even if another sync already queued the next refresh. Repeated
+        // background exits must not keep an unavailable preview alive indefinitely.
+        var heldWait: TimeInterval?
+        if heldPreview != nil {
+            if heldAttempts < recoveryDelays.count {
+                heldWait = recoveryDelays[heldAttempts]
+                heldAttempts += 1
+            } else {
+                releaseHeldPreview()
+            }
+        }
         if refreshQueued {
             refresh()
             return
         }
-        guard !NewSessionCatalog.outdated(expected, in: sessions).isEmpty else {
+        var syncWait: TimeInterval?
+        if NewSessionCatalog.outdated(expected, in: sessions).isEmpty {
             recoveryAttempts = 0
-            return
+        } else if recoveryAttempts < recoveryDelays.count {
+            syncWait = recoveryDelays[recoveryAttempts]
         }
-        guard recoveryAttempts < recoveryDelays.count else { return }
-        let delay = recoveryDelays[recoveryAttempts]
-        recoveryAttempts += 1
+        guard let delay = [syncWait, heldWait].compactMap({ $0 }).min() else { return }
+        if syncWait == delay { recoveryAttempts += 1 }
         recovery = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
             guard let self, !Task.isCancelled, !self.refreshing,
-                  !NewSessionCatalog.outdated(self.expected, in: self.sessions).isEmpty else { return }
+                  self.heldPreview != nil || !NewSessionCatalog.outdated(self.expected, in: self.sessions).isEmpty
+            else { return }
             self.recovery = nil
             self.refresh()
         }
@@ -514,6 +585,7 @@ final class SessionStore: ObservableObject {
                     if !webProjects.hidden.contains(outcome.path) {
                         webProjects = WebProjects(added: webProjects.added, hidden: webProjects.hidden + [outcome.path])
                     }
+                    if let held = heldPreview, previewHidden(held) { releaseHeldPreview() }
                     notice = Self.hiddenNotice(name: name ?? FolderPath.displayName(folder),
                                                missing: folders.isMissing(folder))
                 }
@@ -725,6 +797,8 @@ struct LocalHistory: View {
     @Binding private var pin: PinnedHistory?
     @State private var readingPosition: ReadingPosition?
     @FocusState private var findFocused: Bool
+    @State private var restoreFindFocus = false
+    private let held: Bool
     @ObservedObject private var resume: ResumeController
 
     /// A live new session in this session's folder: resuming here is refused until it exits.
@@ -734,7 +808,8 @@ struct LocalHistory: View {
     private let showLive: () -> Void
 
     init(session: LocalSession, home: FreehandHome, resume: ResumeController, reserved: Bool, live: EmbeddedTerminal?,
-         showLive: @escaping () -> Void, pin: Binding<PinnedHistory?>) {
+         held: Bool, showLive: @escaping () -> Void, pin: Binding<PinnedHistory?>) {
+        self.held = held
         _pin = pin
         self.session = session
         _model = StateObject(wrappedValue: PreviewModel(session: session, home: home))
@@ -846,6 +921,18 @@ struct LocalHistory: View {
         }
         .task { model.load() }
         .onDisappear { model.cancel() }
+        .onChange(of: held) { _, waiting in
+            // Disabling the preview gives the field editor back to the window. Never take it from another control.
+            if waiting {
+                restoreFindFocus = findFocused
+                showingOutline = false
+            } else {
+                if restoreFindFocus, showingFind, let window = resume.window, window.firstResponder === window {
+                    findFocused = true
+                }
+                restoreFindFocus = false
+            }
+        }
     }
 
     private var historyMessages: some View {
@@ -961,6 +1048,11 @@ struct LocalWorkspace: View {
         return shown.tab == nil ? selection : shown.found
     }
 
+    /// The sidebar selection while the detail column shows its History rather than a terminal, a lone shell or a return.
+    private var historyRef: LocalSession.Ref? {
+        resume.shownLoneShell == nil && resume.selected == nil && resume.exitReturn == nil ? selection : nil
+    }
+
     /// Selection cannot change while a resume is being checked or handed off, a stop is being
     /// confirmed or a quit is pending. Choosing a session that has a terminal tab shows that tab; any other
     /// session shows its history while every terminal keeps running in its tab.
@@ -970,6 +1062,8 @@ struct LocalWorkspace: View {
             // reselecting a live session would steal focus from Rename or switch History to Live.
             guard resume.canSwitch, ref != sidebarSelection else { return }
             if ref == nil, focusMode || resume.selected?.isNew == true || resume.shownShell != nil || resume.exitReturn != nil { return }
+            // A held History's row left the table during an automatic reload; that is not the user deselecting it.
+            if ref == nil, store.preview(for: selection)?.held == true { return }
             selection = ref
             followed = nil  // the user's own choice
             // The same launch-folder membership as the row's status: a found session listed under an unrelated folder
@@ -1130,15 +1224,27 @@ struct LocalWorkspace: View {
                     // Briefly, while a new session's saved conversation is confirmed; never another conversation.
                     ProgressView("Finding the saved conversation…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let selection, let home = store.home,
-                          let session = store.visibleSessions.first(where: { $0.ref == selection }) {
+                } else if let home = store.home, let shown = store.preview(for: selection) {
+                    let session = shown.session
                     let live = resume.tab(forSession: session.id, in: store.projectInfo(session.cwd))
                     // Keep the page on rename and on automatic reloads (another terminal's exit, sync). Reload when other
                     // metadata changes, or when a Refresh the user asked for finds a newer journal.
                     LocalHistory(session: session, home: home, resume: resume,
                                  reserved: resume.reservation(matching: store.info(session.cwd)) != nil,
-                                 live: live, showLive: { if let live { selectTab(live) } }, pin: $pin)
+                                 live: live, held: shown.held, showLive: { if let live { selectTab(live) } }, pin: $pin)
                         .id(store.historyIdentity(session))
+                        // An automatic reload omitted it (`SessionStore.heldPreview`): stay mounted, so its page and Find
+                        // survive until it is listed again, but show, announce and accept nothing meanwhile.
+                        .opacity(shown.held ? 0 : 1)
+                        .allowsHitTesting(!shown.held)
+                        .disabled(shown.held)
+                        .accessibilityHidden(shown.held)
+                        .overlay {
+                            if shown.held {
+                                ProgressView("Checking the saved conversation…")
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                        }
                 } else {
                     ContentUnavailableView("Select a conversation", systemImage: "terminal",
                                            description: unmatchedExit ? Text("Freehand has exited. Its saved conversation could not be identified for certain, so choose it in the sidebar.") : nil)
@@ -1153,6 +1259,8 @@ struct LocalWorkspace: View {
         .onReceive(resume.activate) { chooseActivity($0) }
         // A foreground exit returns to that conversation's History; any navigation meanwhile cancels it.
         .onChange(of: resume.exitReturn) { applyExitReturn() }
+        // Which History the detail column displays; any navigation away drops one held across an automatic reload.
+        .onChange(of: historyRef, initial: true) { _, ref in store.showPreview(ref) }
         .onChange(of: store.commits) { applyExitReturn() }
         .onChange(of: selection) { if selection != nil { unmatchedExit = false } }
         .onChange(of: resume.selectedID) { if resume.selectedID != nil { unmatchedExit = false } }

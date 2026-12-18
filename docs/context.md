@@ -46,10 +46,11 @@ source-only prerelease, not a tag or released build. The updated
 [README screenshot](images/freehand-workspace-macos.png) shows the native
 window at 16 pt with fictional sessions and simulated terminal activity.
 The draft was created while remote `main` still pointed to v0.2.0. Before publishing,
-resolve the findings below, review the final source and artwork, and verify
-the intended commit and source archive. Do not release from the old target.
+reconcile the draft’s known issues with the [review follow-up](#feature-backlog),
+review the final source and artwork, and verify the intended commit and source
+archive. Do not release from the old target.
 
-**Next:** resolve the [open review findings](#feature-backlog) and check
+**Next:** test
 [Activity](guide.md#activity) and [Focus Mode](guide.md#focus-mode) with
 VoiceOver and keyboard-only navigation before release. Monitor rapid relaunch
 and project shell shutdown. Treat binary
@@ -99,13 +100,31 @@ checks verified the Menlo fallback. Icon rendering still needs a visual check. S
 [FW-008](../tickets/008-resume-after-exit.md) and [FW-009](../tickets/009-activity-switcher.md),
 built together on the approved design.
 
-- **Open review findings (December 17):** selecting a stopping project shell in
-  Activity can focus Freehand instead. If a metadata rewrite temporarily hides
-  a session during another session’s exit, the automatic refresh can reset an
-  older History page and Find. Both need regression coverage and another review
-  before release. The configured review limit was reached; ask the owner before
-  extending it. Also check compact shell-only output, stale Activity actions
-  after same-ID relaunch and external Terminal handoff wording with a lone shell.
+- **December 18 follow-up (after Build 10):** the owner authorized one extra
+  independent review of the two December 17 blockers. An isolated SwiftUI
+  fixture reproduced both on `3bdb34f`: choosing a stopping shell switched
+  to its Freehand, and an exit during a metadata rewrite discarded another
+  session’s open History. See the linked tickets for the fixes and evidence.
+  All 204 Swift tests passed (158 Workspace, 46 Core). These fixes are not in
+  Build 10. The independent source review confirmed both original scenarios
+  were addressed, but identified a separate [FW-009 focus issue](../tickets/009-activity-switcher.md).
+- **Activity focus repair (after Build 10):** choosing the selected conversation’s
+  hidden shell no longer focuses Freehand before the shell appears. The owner
+  approved a focused follow-up. All 205 Swift tests passed (159 Workspace, 46
+  Core). A native split-window check verified both normal attachment and exit
+  before attachment. Independent review confirmed the repair.
+- **Owner exit during Activity selection (after Build 10):** if Freehand exits
+  before the chosen shell appears, the same shell now opens on its own and
+  takes focus once. Hiding it or choosing something else cancels the request.
+  All 206 Swift tests passed (160 Workspace, 46 Core), along with native checks
+  for handoff, cancellation and superseding navigation. Independent source
+  review passed. Build 10 predates these repairs. Update both local and GitHub
+  draft notes before publication.
+- **Other checks:** compact shell-only output indicators, stale conversation
+  actions after same-ID relaunch and external Terminal handoff wording with
+  a lone shell remain separate follow-ups. Also decide [compact shell vs.
+  History precedence](../tickets/009-activity-switcher.md) when the user
+  chooses Freehand and it exits before appearing.
 - Decision: a Freehand terminal exists only while its child runs. On exit the
   controller removes it and releases the SwiftTerm view, PTY and scrollback; saved
   History is the record. No ENDED tabs, close action or Back to History.
@@ -905,6 +924,9 @@ a changed folder reload), and `ExitReturn.step` for a resumed conversation. In
 `EmbeddedTerminalTests`, a compact shell keeps its draft when its Freehand exits and an
 ended shell's stale Activity entry changes nothing; `NewSessionTests` checks path-free
 Stop and Quit text for two hidden-project new sessions with the same name.
+The post-Build 10 regressions cover an automatic catalog omission with an
+older page and Find open, recovery, expiry and invalidation, and a stale
+Activity choice while a split-pane shell drains a foreground job.
 
 [SessionSyncTests](../Tests/FreehandWorkspaceTests/SessionSyncTests.swift) exercise delayed
 session creation, title changes, placeholder replacement, ambiguous matches, stale results,
