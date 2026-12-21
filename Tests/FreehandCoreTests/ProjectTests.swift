@@ -180,7 +180,7 @@ final class ProjectTests: XCTestCase {
         XCTAssertEqual(plan.embeddedArguments, ["-C", folder, executable], "no --resume, no -p, no prompt, no shell")
         XCTAssertEqual(plan.embeddedEnvironment(from: ["PATH": "/bin", "TERM_PROGRAM": "Apple_Terminal", "PWD": "/old",
                                                        "FREEHAND_HOME": "/old", "SYNTHETIC_TOKEN": "keep"]),
-                       ["FREEHAND_HOME=\(home.path)", "PATH=/bin", "PWD=\(folder)", "SYNTHETIC_TOKEN=keep", "TERM=xterm-256color"])
+                       ["FREEHAND_HOME=\(home.path)", "PATH=/bin:\((NSHomeDirectory() as NSString).appendingPathComponent(".local/bin"))", "PWD=\(folder)", "SYNTHETIC_TOKEN=keep", "TERM=xterm-256color"])
         XCTAssertEqual(try NewSessionLauncher.prepare(folder: folder, home: home, executable: executable), plan)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder), [], "the check creates nothing")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path), ["sessions"])

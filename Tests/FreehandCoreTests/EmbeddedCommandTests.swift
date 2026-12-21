@@ -2,6 +2,7 @@ import XCTest
 @testable import FreehandCore
 
 final class EmbeddedCommandTests: XCTestCase {
+    let bin = (NSHomeDirectory() as NSString).appendingPathComponent(".local/bin")
     let plan = ResumePlan(sessionID: "20261216-140312-a1b2c3", cwd: "/work/Client's Project", executable: "/opt/bin dir/freehand",
                           freehandHome: "/srv/fh home")
 
@@ -19,10 +20,20 @@ final class EmbeddedCommandTests: XCTestCase {
             "TMUX": "/tmp/t", "LC_TERMINAL": "iTerm2"
         ]
         XCTAssertEqual(plan.embeddedEnvironment(from: base), [
-            "FREEHAND_HOME=/srv/fh home", "HOME=/Users/x", "PATH=/usr/bin:/bin", "PWD=/work/Client's Project",
+            "FREEHAND_HOME=/srv/fh home", "HOME=/Users/x", "PATH=/usr/bin:/bin:\(bin)", "PWD=/work/Client's Project",
             "SYNTHETIC_TOKEN=keep-me", "TERM=xterm-256color"
         ])
-        XCTAssertEqual(plan.embeddedEnvironment(from: [:]),
-                       ["FREEHAND_HOME=/srv/fh home", "PWD=/work/Client's Project", "TERM=xterm-256color"])
+    }
+
+    func testLocalBinAlreadyPresentKeepsItsPosition() {
+        let path = "/custom tools:\(bin):/usr/bin"
+        XCTAssertTrue(plan.embeddedEnvironment(from: ["PATH": path]).contains("PATH=\(path)"))
+    }
+
+    func testMissingOrEmptyPathDoesNotAddCurrentDirectory() {
+        for base in [[:], ["PATH": ""]] {
+            let environment = plan.embeddedEnvironment(from: base)
+            XCTAssertTrue(environment.contains("PATH=/usr/bin:/bin:/usr/sbin:/sbin:\(bin)"))
+        }
     }
 }
