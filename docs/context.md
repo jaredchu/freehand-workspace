@@ -9,6 +9,15 @@ desktop workspace.
 
 ## Next session
 
+**Embedded command lookup (source only, December 21).** On macOS, Workspace
+could find Freehand 0.1.6 in `~/.local/bin` even when its child login shell
+could not find the same command or companion tools. New and resumed embedded
+Freehand sessions now append that directory to PATH if absent, preserving
+existing entries first. An unset or empty PATH starts with system folders.
+This does not change Project Terminal, shell profiles or an installed build.
+Recheck without the addition in two fresh Finder-launched sessions after
+launcher changes; remove it if both already find the intended tools.
+
 [v0.1.0](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.1.0)
 is the first public source-only prerelease, tagged at `bcddc7d`. Start with the
 [release record](first-release.md) and [user guide](guide.md). The earlier
