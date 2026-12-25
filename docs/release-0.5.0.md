@@ -1,6 +1,12 @@
 # Freehand Workspace v0.5.0 — Review scheduled work and manage sessions
 
-**Source-only prerelease candidate for macOS.** Build with Swift 6.2 or later
+**Source-only prerelease for macOS.** From the [v0.5.0 release page](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.5.0),
+download `Freehand-Workspace-0.5.0-source.zip`
+and `SHA256SUMS` into the same folder. From that folder, run
+`shasum -a 256 -c SHA256SUMS` and check for `OK` before extracting the ZIP.
+In the extracted folder, run `swift run freehand-workspace --demo`.
+
+Build with Swift 6.2 or later
 and the macOS SDK. The first build fetches the pinned SwiftPM dependencies.
 The [demo](../README.md#run) needs no Freehand installation or account.
 No prebuilt app is included.

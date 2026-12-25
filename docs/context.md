@@ -9,21 +9,21 @@ desktop workspace.
 
 ## Next session
 
-**[v0.5.0 source candidate](release-0.5.0.md), December 25:** The clean
+**[v0.5.0 source prerelease](release-0.5.0.md), December 25:** The clean
 archive test of `a9bc02f` passed 239 tests. Build 19 uses the same app
 inputs. A test restore of the Build 18 backup matched the installed bundle
-and passed strict signature verification. No replacement is scheduled.
-The public prerelease remains v0.4.0. Verify the final tagged archive
-before publication; a local build is not a distribution binary.
+and passed strict signature verification. The local app is not a distribution
+binary.
 
-**Build 19 staged locally, December 25 (not installed):** Moving a confirmed session to Trash now removes
-its ID from the pending sync checks. Build 18 could retry discovery after an
-intentional deletion. The regression test reproduced a scheduled retry before
-the fix. This change is not in the installed app.
+**Local Build 19 update queued December 25:** The one-shot installer waits
+for Build 18 to exit, expiring December 26 at 10:55 (+07:00). It does not quit
+or relaunch the app. Verify the installed version, signature and bundle digest
+before reporting success. Build 19 removes a trashed session ID from pending
+sync checks. The regression test reproduced a scheduled retry before the fix.
 
 **Unified Activity and Focus (introduced in Build 17, December 22).** After Build 16's
 source snapshot, [scheduled sessions](guide.md#scheduled-sessions) join Focus
-and both Activity menus. Installed locally, not released. Confirm physical menu
+and both Activity menus. Included in v0.5.0. Confirm physical menu
 selection and keyboard traversal in daily use. See
 [Activity indicators](#activity-indicators) for decisions and checks.
 
@@ -139,7 +139,7 @@ December 25 Trash sync fix. No release.
 Local Build 19 uses the application sources from `329474d`. The ad hoc signed
 arm64 build passed strict signature verification and an isolated demo launch.
 Disposable copies passed normal replacement, changed-app refusal and two relaunch
-checks. Build 18 remains installed; no update is scheduled.
+checks. Build 18 was still installed at staging.
 
 During a source archive rehearsal on macOS, the split-width Activity test
 once still saw a stopping shell after its process and foreground job exited.
