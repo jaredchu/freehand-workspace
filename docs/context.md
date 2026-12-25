@@ -9,6 +9,13 @@ desktop workspace.
 
 ## Next session
 
+**[v0.5.0 source candidate](release-0.5.0.md), December 25:** The clean
+archive test of `a9bc02f` passed 239 tests. Build 19 uses the same app
+inputs. A test restore of the Build 18 backup matched the installed bundle
+and passed strict signature verification. No replacement is scheduled.
+The public prerelease remains v0.4.0. Verify the final tagged archive
+before publication; a local build is not a distribution binary.
+
 **Build 19 staged locally, December 25 (not installed):** Moving a confirmed session to Trash now removes
 its ID from the pending sync checks. Build 18 could retry discovery after an
 intentional deletion. The regression test reproduced a scheduled retry before

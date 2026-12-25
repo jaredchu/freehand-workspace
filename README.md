@@ -15,7 +15,7 @@ is a source-only prerelease. Build it on your Mac using the instructions below.
 It adds [scheduled session badges](docs/guide.md#scheduled-sessions) and prevents
 stale Activity menu choices from selecting a relaunched conversation.
 
-[v0.4.0 release notes](docs/release-0.4.0.md) · [Release history](docs/first-release.md#v040-source-prerelease) ·
+[v0.5.0 candidate notes](docs/release-0.5.0.md) · [v0.4.0 release notes](docs/release-0.4.0.md) · [Release history](docs/first-release.md#v040-source-prerelease) ·
 [User guide](docs/guide.md) · [Report an issue](https://github.com/jaredchu/freehand-workspace/issues)
 
 ## Run
