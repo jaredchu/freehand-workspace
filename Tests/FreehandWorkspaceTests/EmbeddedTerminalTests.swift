@@ -1069,6 +1069,7 @@ extension EmbeddedTerminalTests {
 
         await waitFor("shell drained") { !shell.process.running }
         await waitFor("job exited", timeout: 2) { kill(job, 0) == -1 && errno == ESRCH }
+        await waitFor("shell ended") { controller.shells[id]?.live == false }
         XCTAssertFalse(controller.activityItems.contains { $0.target == .shell(id) }, "an ended shell is not listed")
         XCTAssertEqual(controller.selectedID, next)
         entry.view.send(txt: "quit\r")
