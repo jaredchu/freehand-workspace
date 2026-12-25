@@ -9,6 +9,33 @@ desktop workspace.
 
 ## Next session
 
+**[v0.5.0 source prerelease](release-0.5.0.md), December 25:** The clean
+archive test of `a9bc02f` passed 239 tests. Build 19 uses the same app
+inputs. A test restore of the Build 18 backup matched the installed bundle
+and passed strict signature verification. The local app is not a distribution
+binary.
+
+**Local Build 19 update queued December 25:** The one-shot installer waits
+for Build 18 to exit, expiring December 26 at 10:55 (+07:00). It does not quit
+or relaunch the app. Verify the installed version, signature and bundle digest
+before reporting success. Build 19 removes a trashed session ID from pending
+sync checks. The regression test reproduced a scheduled retry before the fix.
+
+**Unified Activity and Focus (introduced in Build 17, December 22).** After Build 16's
+source snapshot, [scheduled sessions](guide.md#scheduled-sessions) join Focus
+and both Activity menus. Included in v0.5.0. Confirm physical menu
+selection and keyboard traversal in daily use. See
+[Activity indicators](#activity-indicators) for decisions and checks.
+
+**Embedded command lookup (installed Build 16, December 21).** On macOS, Workspace
+could find Freehand 0.1.6 in `~/.local/bin` even when its child login shell
+could not find the same command or companion tools. New and resumed embedded
+Freehand sessions now append that directory to PATH if absent, preserving
+existing entries first. An unset or empty PATH starts with system folders.
+This does not change Project Terminal or shell profiles.
+Recheck without the addition in two fresh Finder-launched sessions after
+launcher changes; remove it if both already find the intended tools.
+
 [v0.1.0](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.1.0)
 is the first public source-only prerelease, tagged at `bcddc7d`. Start with the
 [release record](first-release.md) and [user guide](guide.md). The earlier
@@ -66,6 +93,60 @@ optimized build. Both public downloads matched; all 77 ZIP entries matched
 the tag. See the [release record](first-release.md#v040-source-prerelease).
 Build 12 has the badges but predates the Activity menu fix. No app was replaced.
 
+Local Build 13 (v0.4.0, `526e75f`) was installed after quit on December 19
+at 00:04 (+07:00). The installed bundle matched the staged copy and passed
+strict signature verification. The running executable matched the installed file.
+
+Local Build 14 was staged December 20 from the working tree on `ff0985b` for
+installation only after Build 13 exits. It adds [scheduled unread checks](guide.md#scheduled-sessions).
+All 220 tests and independent review passed. The signed arm64 release build
+passed an isolated demo launch, replacement, changed-bundle and two relaunch
+checks. The Build 13 backup was verified by restoring it from NAS. The owner canceled
+this wait while Build 13 was still running. Build 14 was not installed.
+
+Local Build 15 was queued December 20 to replace Build 13 after quit. It includes
+Build 14’s unread indicators and [Delete…](guide.md#delete-a-session). All 231
+Swift tests passed. The signed arm64 release build passed an isolated demo launch,
+normal replacement, changed-bundle refusal and both relaunch checks. The Build 13
+backup was restored from NAS for verification. Build 15 was installed December 20
+at 18:04 (+07:00). Its signature and bundle digest matched the receipt on December 21.
+
+Local Build 16 was installed after Build 15 exited on December 21 at 11:31 (+07:00). The
+working tree on `62e715c` matches Build 15’s recorded build inputs except
+for the embedded command lookup fix in `Resume.swift`. All 233 tests passed.
+The signed arm64 build passed the isolated demo and installer checks for
+replacement, changed bundles and relaunch. The Build 15 NAS backup passed
+a test restore. On December 22 the installed bundle passed strict signature
+verification and matched the installation receipt. Lookup in new and resumed
+sessions still needs a manual check.
+
+Local Build 17 replaced Build 16 after quit on December 22 at 15:07 (+07:00). It adds
+[unified Activity and Focus](#activity-indicators) to Build 16. All 236 tests
+passed again during staging. The signed arm64 release build passed strict
+signature, isolated demo, replacement, changed-bundle and two relaunch checks.
+The Build 16 NAS backup passed a test restore. On December 23 the installed
+bundle passed strict signature verification and matched the installation receipt.
+
+Local Build 18 replaced Build 17 after quit on December 23 at 09:02 (+07:00). The only changed
+build input is `EmbeddedTerminal.swift` for [Vietnamese Shift+Return](guide.md#embedded-terminal).
+All 238 tests passed again during staging. The signed arm64 release build
+passed strict signature, isolated demo, replacement, changed-bundle and two
+relaunch checks. The Build 17 NAS backup passed a test restore. On December 25,
+the installed app passed strict signature verification, its bundle digest matched the
+installation receipt and the recorded build inputs matched source before the
+December 25 Trash sync fix. No release.
+
+Local Build 19 uses the application sources from `329474d`. The ad hoc signed
+arm64 build passed strict signature verification and an isolated demo launch.
+Disposable copies passed normal replacement, changed-app refusal and two relaunch
+checks. Build 18 was still installed at staging.
+
+During a source archive rehearsal on macOS, the split-width Activity test
+once still saw a stopping shell after its process and foreground job exited.
+The test now also waits for the controller to mark the attached shell ended
+before checking that Activity omits it. Ten focused repeats passed. This
+changes no application behavior.
+
 **Next:** The [Activity follow-ups](#feature-backlog) remain open. Binary
 distribution is a separate [decision](#next-decision).
 
@@ -94,11 +175,25 @@ project shell shutdown and new-session discovery. Keep automated tests in place.
 
 ## Feature backlog
 
+[Delete a session](guide.md#delete-a-session) is in local Build 15,
+not in v0.4.0. The native sidebar check used two synthetic sessions
+with the same title. Cancel kept both. Moving the unselected row kept the other
+History, then moving the selected row left the project alone. See the
+[trash checks](#safety) and [core tests](../Tests/FreehandCoreTests/SessionTrashTests.swift).
+
 [FW-013 · Scheduler session status](../tickets/013-scheduler-status.md) shipped in
 v0.4.0 and was included in local Build 12, not v0.3.0 or Build 11. The installed
 Scheduler already records session IDs and outcomes, so no Scheduler change
 or migration was needed.
 See [Scheduled sessions](guide.md#scheduled-sessions) for badge meanings.
+
+- December 20: after Build 13, a completed scheduled run uses the purple unread
+  color until the active window displays its current latest History page, then
+  gray. Read receipts in Workspace preferences identify the profile, session,
+  job and start time. Build 13 (v0.4.0) always uses gray. All 14 Scheduler tests
+  passed. A native fixture verified two purple checks, one turning gray on open,
+  and both states surviving relaunch. Use ScreenCaptureKit for sidebar colors;
+  AppKit’s `cacheDisplay` rendered these icons in grayscale.
 
 - December 18: an isolated Scheduler 0.5.0 and Freehand 0.1.5 check used a
   fictional agent with a loopback provider. The [reader](../Sources/FreehandWorkspace/SchedulerStatus.swift)
@@ -229,7 +324,7 @@ built together on the approved design.
 **Focus Mode:** [FW-011](../tickets/011-focus-mode.md) is implemented in current
 source only (not v0.2.0, not Build 8). See the [guide](guide.md#focus-mode).
 
-- Decision (owner-approved scope): a sidebar-only filter. A neutral filter icon (filled when on) at
+- Original FW-011 decision (extended for [scheduled work](#activity-indicators)): a sidebar-only filter. A neutral filter icon (filled when on) at
   the bottom right of the sidebar and ⇧⌘F list only rows whose status is LIVE, RUNNING or UNREAD, using
   each row's own lookup (`tab(forSession:in:)`; a placeholder uses its tab).
   STOPPING…, History only, shells and empty or pinned-only projects are omitted.
@@ -305,12 +400,21 @@ and an intact unsent draft. No model call or live clipboard access.
 [Shift+Return](guide.md#embedded-terminal) is also complete in source. SwiftTerm
 1.99.6 does not expose `keyDown` for overriding. While attached, `TerminalContainer`
 uses an app-local key monitor to send Control-J (Freehand 0.1.5's newline) for
-Shift+Return or Shift+keypad Enter in the focused live terminal only. It leaves
-marked text and other shortcuts alone. Revisit if SwiftTerm exposes a key hook
-or natively sends a distinct Shift+Return understood by Freehand. All 160 tests
+Shift+Return or Shift+keypad Enter in the focused live terminal only. Originally
+it skipped all marked text. Revisit if SwiftTerm exposes a key hook or natively
+sends a distinct Shift+Return understood by Freehand. All 160 original tests
 passed (114 Workspace, 46 Core), including [key routing](../Tests/FreehandWorkspaceTests/TerminalKeyboardTests.swift).
 A native Freehand prompt fixture verified both keys, Option+Return, plain Return
 submission, other-control focus and switching to History and back.
+
+**Vietnamese input (December 23, after Build 17):** Apple’s
+Vietnamese input methods can keep the last word marked. Shift+Return now
+clears that preview and sends the word with Control-J. Other input methods
+retain control during composition. The keyboard tests use synthetic marked
+text and check exact UTF-8 bytes. All 238 tests and independent source review
+passed. A Freehand 0.1.6 prompt fixture kept both lines together with composed
+and decomposed accents. The owner confirmed Shift+Return worked with Vietnamese
+input in the separate debug app. Physical keypad Enter was not separately confirmed.
 
 [FW-007 · Project Terminal](../tickets/007-project-terminal.md) is implemented
 in source and installed locally in Build 6. One optional shell per live Freehand view
@@ -437,6 +541,20 @@ See [limitations](#limitations) before interpreting results.
   Session folders, `session.json`, `log/` and `journal.jsonl` are opened with
   `O_NOFOLLOW`, so symlinks there are refused. Malformed, mismatched or relative-cwd
   sessions are skipped and counted in the sidebar footer.
+- **Delete…** confirms the saved row’s title and full ID, not a live
+  tab or inferred selection. [SessionTrash](../Sources/FreehandCore/SessionTrash.swift)
+  rechecks folder, metadata and journal snapshots and holds both Freehand’s
+  turn lock and the metadata lock across an exclusive same-volume move to
+  `trash/<id>`. It updates `.trashed-at` for Freehand GC. No overwrite, purge,
+  copy fallback or changes to Scheduler. A failed attempt can leave a lock file,
+  marker or empty Trash folder. Idle external clients and concurrent changes by
+  non-cooperating writers can’t be ruled out. All embedded Freehand tabs must
+  exit first: `/new` and cross-project `/resume` can change the active session
+  without updating its tab ID. A session containing its recorded working or
+  project folder is refused. `RENAME_EXCL | RENAME_NOFOLLOW_ANY` was tested on
+  macOS 27, not macOS 14; an unsupported move fails closed. While moving,
+  launches and quit are blocked. Success drops only the matching selection and history pin and
+  supersedes any in-flight catalog scan. Checks use disposable profiles only.
 - **Rename…** edits only the selected sidebar record's top-level `title` in
   `session.json`. The inferred association between a tab and a session is never
   the source of write authority. A background save checks the original ID, cwd,
@@ -482,7 +600,8 @@ See [limitations](#limitations) before interpreting results.
   credentials and so on) minus variables describing another terminal (`TERM_PROGRAM*`,
   `TERM_SESSION_ID`, `COLORTERM`, `TERMINFO`, `COLUMNS`, `LINES`, `TMUX`, `ITERM_*`,
   `KITTY_*` and similar), with `PWD=<cwd>`, `FREEHAND_HOME=<home>` and
-  `TERM=xterm-256color`. Nothing is logged and no input is sent.
+  `TERM=xterm-256color`. Embedded Freehand also appends `~/.local/bin` to `PATH`
+  when absent (see [command lookup](#next-session)). Nothing is logged and no input is sent.
 - Embedded children: at most one per full session ID, whatever its metadata says now. A
   resume request for a session that already has a tab (running or stopping) only
   shows that tab: no check, no new child, no restart. In current source a tab is removed,
@@ -720,7 +839,26 @@ See [limitations](#limitations) before interpreting results.
   Every ten seconds the local view checks installed Scheduler LaunchAgents
   for the current profile and reads default run ledgers off the main thread.
   Only a unique scheduled session ID qualifies. No report or error text is
-  selected. Scheduler badges do not affect Activity or process counts.
+  selected. From December 22 in source, visible running and unreviewed saved
+  sessions join Focus and Activity unless a matching terminal takes priority.
+  The two menus ignore search and pagination but exclude hidden scheduled rows.
+  Failures and interruptions lead under Needs Attention; ⇧⌘U merges successful
+  results by finish (or start) with live unread turns by first observation.
+  Opening a scheduled entry reloads its latest History, never a terminal.
+  Viewing that current page in the key window or explicitly marking a result
+  reviewed removes it from both lists. Bulk review confirms a snapshot and
+  rechecks membership and run identity. Existing completed receipts still work.
+  No changes to process counts, Dock badges, notifications or Scheduler.
+- December 22 verification: all 236 Swift tests passed (179 Workspace, 57 Core).
+  An isolated SwiftUI window with four synthetic projects and no local terminals
+  showed three focused rows. Sending the unread jump then choosing a failed run
+  through the command handlers left two then one, with History visible. A stale
+  choice left that selection alone. Separate fixtures clicked Cancel and Mark
+  as Reviewed in the bulk alert (three entries kept, then only the running job)
+  and saw three scheduled entries appear on the next poll after starting with
+  no Scheduler records. These checks did not click the menus. Review follow-up:
+  empty or failed History offers explicit review, scheduled counts do not mask
+  live new output and a blank folder name cannot expose the path in Activity.
 - Each live session has one `TerminalStatus`, used by Activity, sidebar rows and
   project headers: STOPPING… from the controller's own process events; otherwise
   RUNNING while a turn is seen, UNREAD when one finished unseen, else LIVE (process open,
@@ -728,8 +866,8 @@ See [limitations](#limitations) before interpreting results.
   retained ended tabs.
 - Activity (current source, not v0.2.0): the toolbar control sits in the window's top
   control bar, above the sidebar or, when it is collapsed, above the detail pane, and is
-  hidden while nothing runs. Its label fits the width (full counts, status glyphs with
-  counts, icon). Entries: unread conversations in unread order, then working, idle and
+  hidden while empty. Its label fits the width (full counts, status glyphs with
+  counts, icon). Live entries: unread conversations in unread order, then working, idle and
   stopping in opening order, then live project shells (with or without their Freehand),
   counted separately. Identical project and title get the last six characters of the
   session ID (extended to time and suffix, then the full ID, when those collide) or an
@@ -741,7 +879,7 @@ See [limitations](#limitations) before interpreting results.
   tab status for the Dock count, oldest-first queue and notifications. The
   controller reconciles the queue on terminal changes; a tab entering UNREAD
   can generate one alert. The Workspace menu routes ⇧⌘U through the window's
-  normal tab selection path. Notification permission is requested only on opt-in
+  normal tab selection path or scheduled History. Notification permission is requested only on opt-in
   in the bundled app; the preference is app-wide. macOS receives only a fixed
   heading and bounded project and tab titles, never terminal output. The bare
   SwiftPM executable does not access `UNUserNotificationCenter.current()`.

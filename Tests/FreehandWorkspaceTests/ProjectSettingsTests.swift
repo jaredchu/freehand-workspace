@@ -76,6 +76,126 @@ final class ProjectSettingsTests: XCTestCase {
         await waitFor("refresh") { store.phase == .ready }
     }
 
+    @MainActor func testTrashDoesNotRecoverConfirmedSession() async throws {
+        let box = try SettingsBox()
+        defer { box.remove() }
+        let project = try box.folder("project")
+        try box.session(ids[0], cwd: project)
+        let session = try SessionDiscovery.load(home: box.home, id: ids[0])
+        let controller = ResumeController()
+        let store = SessionStore(environment: ["FREEHAND_HOME": box.home.path], storage: MemoryPinStorage(),
+                                 saveGuard: controller.settingsSaves)
+        store.syncChanged([session])
+        await waitFor("confirmed session") { store.phase == .ready }
+        XCTAssertEqual(store.visibleSessions, [session])
+        let request = try SessionTrash.prepare(session, home: box.home)
+        await store.delete(request, resume: controller, scheduled: nil) {}.value
+        await waitFor("post-trash refresh") { store.phase == .ready }
+        XCTAssertTrue(store.visibleSessions.isEmpty)
+        XCTAssertEqual(store.recoveryAttempts, 0, "An intentional deletion is not a missing sync result")
+    }
+
+    @MainActor func testTrashOnlyConfirmedSessionAndGuardQuitAndResume() async throws {
+        let box = try SettingsBox()
+        defer { box.remove() }
+        let project = try box.folder("project")
+        for id in ids { try box.session(id, cwd: project) }
+        let controller = ResumeController()
+        let store = SessionStore(environment: ["FREEHAND_HOME": box.home.path], storage: MemoryPinStorage(),
+                                 saveGuard: controller.settingsSaves)
+        await refresh(store)
+        let first = try SessionDiscovery.load(home: box.home, id: ids[0])
+        let second = try SessionDiscovery.load(home: box.home, id: ids[1])
+        store.showPreview(second.ref)
+        let request = try SessionTrash.prepare(first, home: box.home)
+        let running = ScheduledRun(jobID: "sample", outcome: .running, started: Date(), finished: nil)
+        XCTAssertFalse(store.canDelete(first, resume: controller, scheduled: running))
+        XCTAssertTrue(store.canDelete(first, resume: controller, scheduled: nil))
+        var moved = false
+        let task = store.delete(request, resume: controller, scheduled: nil) { moved = true }
+        XCTAssertTrue(controller.settingsSaves.refuseQuit())
+        XCTAssertTrue(store.settingsBusy)
+        XCTAssertFalse(controller.canSwitch)
+        controller.launch(first, home: box.home, destination: .embedded)
+        XCTAssertFalse(controller.isBusy)
+        XCTAssertFalse(store.canDelete(second, resume: controller, scheduled: nil))
+        await task.value
+        XCTAssertTrue(moved)
+        XCTAssertFalse(controller.settingsSaves.isHolding)
+        XCTAssertTrue(controller.canSwitch)
+        XCTAssertEqual(store.visibleSessions, [second])
+        await waitFor("post-trash refresh") { store.phase == .ready }
+        XCTAssertEqual(store.preview(for: second.ref)?.session, second)
+        XCTAssertTrue(store.notice?.contains(first.id) == true)
+        XCTAssertFalse(store.canDelete(first, resume: controller, scheduled: nil))
+        let next = try SessionTrash.prepare(second, home: box.home)
+        await store.delete(next, resume: controller, scheduled: nil) {}.value
+        await waitFor("last session removed") { store.phase == .ready }
+        XCTAssertNil(store.previewRef)
+        XCTAssertNil(store.heldPreview)
+        XCTAssertTrue(store.visibleSessions.isEmpty)
+    }
+
+    @MainActor func testTrashRefusesActiveAndRunningSessionsAndReportsFailure() async throws {
+        _ = NSApplication.shared
+        let box = try SettingsBox()
+        defer { box.remove() }
+        let project = try box.folder("project")
+        for id in ids { try box.session(id, cwd: project) }
+        let controller = ResumeController()
+        let store = SessionStore(environment: ["FREEHAND_HOME": box.home.path], storage: MemoryPinStorage(),
+                                 saveGuard: controller.settingsSaves)
+        await refresh(store)
+        let first = try SessionDiscovery.load(home: box.home, id: ids[0])
+        let second = try SessionDiscovery.load(home: box.home, id: ids[1])
+        let request = try SessionTrash.prepare(first, home: box.home)
+        let child = box.root.appendingPathComponent("fake-freehand")
+        try Data("#!/bin/sh\nexec /bin/cat\n".utf8).write(to: child)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: child.path)
+        let plan = ResumePlan(sessionID: first.id, cwd: project, executable: child.path, freehandHome: box.home.path)
+        controller.start(.init(session: first, home: box.home, destination: .embedded), plan, folder: .capture(project))
+        XCTAssertNotNil(controller.entry(first.id))
+        XCTAssertFalse(store.canDelete(first, resume: controller, scheduled: nil))
+        XCTAssertFalse(store.canDelete(second, resume: controller, scheduled: nil), "/new can change the active session")
+        await store.delete(request, resume: controller, scheduled: nil) { XCTFail("deleted live session") }.value
+        XCTAssertNotNil(store.settingsError)
+        store.settingsError = nil
+        controller.stop(first.id)
+        XCTAssertFalse(store.canDelete(first, resume: controller, scheduled: nil))
+        await waitFor("terminal exit") { !controller.hasChild }
+        if let target = controller.exitReturn {
+            XCTAssertFalse(store.canDelete(second, resume: controller, scheduled: nil))
+            controller.finishReturn(target.serial)
+        }
+        XCTAssertTrue(store.canDelete(second, resume: controller, scheduled: nil))
+        let running = ScheduledRun(jobID: "sample", outcome: .running, started: Date(), finished: nil)
+        let pending = try SessionTrash.prepare(second, home: box.home)
+        await store.delete(pending, resume: controller, scheduled: running) { XCTFail("deleted running job") }.value
+        XCTAssertNotNil(store.settingsError)
+        store.settingsError = nil
+        let unguarded = SessionStore(environment: ["FREEHAND_HOME": box.home.path], storage: MemoryPinStorage())
+        await refresh(unguarded)
+        XCTAssertFalse(unguarded.canDelete(first, resume: controller, scheduled: nil))
+        let new = try NewSessionLauncher.prepare(folder: project, home: box.home, executable: child.path)
+        controller.startNew(.init(folder: project, name: "Test", home: box.home), new)
+        let fresh = try XCTUnwrap(controller.terminals.first)
+        XCTAssertNil(fresh.shownSessionID)
+        XCTAssertFalse(store.canDelete(first, resume: controller, scheduled: nil))
+        controller.stop(fresh.id)
+        await waitFor("fresh session exit") { !controller.hasChild && controller.finishing.isEmpty }
+        if let target = controller.exitReturn { controller.finishReturn(target.serial) }
+        try FileManager.default.createDirectory(atPath: box.home.path + "/trash/" + first.id,
+                                                withIntermediateDirectories: true)
+        await store.delete(request, resume: controller, scheduled: nil) { XCTFail("replaced Trash entry") }.value
+        XCTAssertTrue(controller.settingsSaves.failurePending)
+        XCTAssertFalse(store.settingsBusy)
+        XCTAssertNotNil(store.settingsError)
+        XCTAssertEqual(Set(store.visibleSessions.map(\.id)), Set(ids))
+        XCTAssertEqual(try SessionDiscovery.sessionIDs(home: box.home), Set(ids))
+        store.settingsError = nil
+        XCTAssertFalse(controller.settingsSaves.isHolding)
+    }
+
     private func assertRefused(_ change: ProjectSettings.Change, _ box: SettingsBox, _ expected: ProjectSettingsError,
                                file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertThrowsError(try ProjectSettings.apply(change, home: box.home), file: file, line: line) {

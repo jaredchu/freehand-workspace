@@ -38,15 +38,20 @@ final class SettingsSaveGuard: ObservableObject {
         return failurePending ? Self.failureRefusal : nil
     }
 
+    /// Serialize the final trash move with launches, including previous-session offers.
+    private(set) var deletingSession = false
+
     /// Registers a save before it starts. False, and nothing registered, while a quit is pending.
-    func begin() -> Bool {
-        if isQuitting?() == true { return false }
+    func begin(deleting: Bool = false) -> Bool {
+        guard isQuitting?() != true, !deletingSession, !deleting || saving == 0 else { return false }
+        deletingSession = deleting
         saving += 1
         changed()
         return true
     }
 
     func end(failed: Bool) {
+        deletingSession = false
         saving = max(0, saving - 1)
         if failed { failurePending = true }
         changed()
@@ -122,7 +127,7 @@ final class SessionStore: ObservableObject {
     /// A one-off informational message, such as a pin that config.json hides or a project just hidden. Shown inline;
     /// the view clears it after a while or when dismissed.
     @Published var notice: String?
-    /// Project and session title saves are serialized and share the quit guard.
+    /// Project edits, renames and trash moves are serialized and share the quit guard.
     @Published private(set) var settingsBusy = false
     private(set) var settingsErrorHeading = "Can't change the project list"
     /// Why the last save failed. Names files and folders, never config.json's contents. Shown inline until
@@ -154,7 +159,7 @@ final class SessionStore: ObservableObject {
     /// Sessions new-session tabs confirmed (`ResumeController.syncedSessions`), reconciled after each commit.
     private var expected: [LocalSession] = []
     /// Recovery refreshes already scheduled for the current `expected` without the catalog catching up.
-    private var recoveryAttempts = 0
+    private(set) var recoveryAttempts = 0
     private var recovery: Task<Void, Never>?
     /// Folder paths (`cwd` and absolute `project`) of the sessions new-session tabs currently show as found (`track`).
     /// Every Refresh captures them, also when its discovery skips or cannot read those sessions.
@@ -527,6 +532,49 @@ final class SessionStore: ObservableObject {
     /// still shown (so it cannot be replaced or buried by another one).
     var canChangeSettings: Bool { home != nil && configured && !settingsBusy && settingsError == nil }
 
+    /// The context menu, the confirmation and the commit all use the saved row, not
+    /// the current selection. A CLI can change sessions (even across projects) with
+    /// /new or /resume without changing the tab's launch ID. Idle CLIs hold no lock.
+    func canDelete(_ session: LocalSession, resume: ResumeController, scheduled: ScheduledRun?) -> Bool {
+        canChangeSettings && saveGuard === resume.settingsSaves && resume.canSwitch &&
+            resume.terminals.isEmpty && resume.finishing.isEmpty && resume.exitReturn == nil &&
+            scheduled?.outcome != .running && visibleSessions.contains(session)
+    }
+
+    func deletionError(_ error: Error) {
+        settingsErrorHeading = "Can’t delete the session"
+        settingsError = describe(error)
+    }
+
+    @discardableResult
+    func delete(_ request: SessionTrash, resume: ResumeController, scheduled: ScheduledRun?,
+                onMoved: @escaping () -> Void) -> Task<Void, Never> {
+        let session = request.session
+        guard !resume.quitPending else { return Task {} }
+        guard let saveGuard, request.home == home, canDelete(session, resume: resume, scheduled: scheduled),
+              saveGuard.begin(deleting: true) else {
+            if settingsError == nil { deletionError(SessionTrash.Failure.changed) }
+            return Task {}
+        }
+        settingsBusy = true
+        return Task {
+            defer { settingsBusy = false }
+            do {
+                try await Task.detached(priority: .userInitiated) { try request.move() }.value
+                if previewRef == session.ref { showPreview(nil) }
+                sessions.removeAll { $0.id == session.id }
+                expected.removeAll { $0.id == session.id } // Don't retry discovery of a deliberately trashed session.
+                onMoved()
+                notice = "Moved session \(session.id) to Freehand Trash."
+                refresh() // Supersede any earlier scan that could put the row back.
+                saveGuard.end(failed: false)
+            } catch {
+                saveGuard.end(failed: true)
+                deletionError(error)
+            }
+        }
+    }
+
     /// Save only the listed session chosen in the context menu, never a terminal's inferred ID.
     /// A refresh after the commit supersedes any earlier scan that could restore the old title.
     @discardableResult
@@ -677,6 +725,14 @@ final class PreviewModel: ObservableObject {
         promptTarget = PromptTarget(turn: turn, messageID: result.target.id)
     }
 
+    /// `show` changes the page number before the page read finishes. Match the actual last
+    /// message as well, so a pending, failed or older page cannot clear a result.
+    var latestSnapshot: FileSnapshot? {
+        guard case .ready = phase, page == 0, pageError == nil, let last = messages.last,
+              last.id == index.entries.last?.offset else { return nil }
+        return index.snapshot
+    }
+
     func load(retryFind: Bool = false) {
         cancel()
         findBusy = retryFind
@@ -803,6 +859,9 @@ struct LocalHistory: View {
     @State private var readingPosition: ReadingPosition?
     @FocusState private var findFocused: Bool
     @State private var restoreFindFocus = false
+    @Environment(\.controlActiveState) private var windowState
+    private let unreadResult: ScheduledRun?
+    private let markRead: (ScheduledRun) -> Void
     private let held: Bool
     @ObservedObject private var resume: ResumeController
 
@@ -813,7 +872,10 @@ struct LocalHistory: View {
     private let showLive: () -> Void
 
     init(session: LocalSession, home: FreehandHome, resume: ResumeController, reserved: Bool, live: EmbeddedTerminal?,
-         held: Bool, showLive: @escaping () -> Void, pin: Binding<PinnedHistory?>) {
+         held: Bool, showLive: @escaping () -> Void, pin: Binding<PinnedHistory?>,
+         unreadResult: ScheduledRun?, markRead: @escaping (ScheduledRun) -> Void) {
+        self.unreadResult = unreadResult
+        self.markRead = markRead
         self.held = held
         _pin = pin
         self.session = session
@@ -825,6 +887,17 @@ struct LocalHistory: View {
     }
 
     private let session: LocalSession
+
+    private struct ViewedResult: Equatable {
+        let run: ScheduledRun
+        let snapshot: FileSnapshot
+    }
+
+    private var viewedResult: ViewedResult? {
+        guard let unreadResult, !held, resume.appActive, windowState == .key,
+              let snapshot = model.latestSnapshot else { return nil }
+        return ViewedResult(run: unreadResult, snapshot: snapshot)
+    }
 
     private var pinnedHere: Bool { pin?.session.ref == session.ref && pin?.range == model.range }
 
@@ -925,6 +998,19 @@ struct LocalHistory: View {
             }.padding()
         }
         .task { model.load() }
+        .task(id: viewedResult) {
+            // An automatic catalog refresh deliberately keeps an open History. If the job
+            // appended its answer since that page was read, wait for Refresh or reopening.
+            guard let viewedResult else { return }
+            let directory = session.directory
+            let current = await Task.detached(priority: .utility) {
+                JournalReader.isCurrent(viewedResult.snapshot, sessionDirectory: directory)
+            }.value
+            guard current, !Task.isCancelled, model.latestSnapshot == viewedResult.snapshot,
+                  resume.appActive, let window = resume.window, window.isKeyWindow,
+                  window.isVisible, !window.isMiniaturized else { return }
+            markRead(viewedResult.run)
+        }
         .onDisappear { model.cancel() }
         .onChange(of: held) { _, waiting in
             // Disabling the preview gives the field editor back to the window. Never take it from another control.
@@ -994,6 +1080,14 @@ struct LocalHistory: View {
         return text
     }
 
+    /// An empty or unreadable journal cannot automatically clear the oldest unread result.
+    @ViewBuilder private var reviewUnavailable: some View {
+        if let unreadResult, live == nil, !held {
+            Button("Mark Scheduled Result as Reviewed") { markRead(unreadResult) }
+                .disabled(!resume.canSwitch)
+        }
+    }
+
     @ViewBuilder private var overlay: some View {
         switch model.phase {
         case .indexing:
@@ -1001,14 +1095,22 @@ struct LocalHistory: View {
         case .failed(let message):
             ContentUnavailableView {
                 Label("Can't preview this session", systemImage: "exclamationmark.triangle")
-            } description: { Text(message) } actions: { Button("Retry") { model.load() } }
+            } description: { Text(message) } actions: {
+                Button("Retry") { model.load() }
+                reviewUnavailable
+            }
         case .ready:
             if let error = model.pageError {
                 ContentUnavailableView {
                     Label("Can't read this page", systemImage: "exclamationmark.triangle")
-                } description: { Text(error) } actions: { Button("Reload") { model.load() } }
+                } description: { Text(error) } actions: {
+                    Button("Reload") { model.load() }
+                    reviewUnavailable
+                }
             } else if model.index.entries.isEmpty {
-                ContentUnavailableView("No messages yet", systemImage: "text.bubble")
+                ContentUnavailableView {
+                    Label("No messages yet", systemImage: "text.bubble")
+                } actions: { reviewUnavailable }
             }
         }
     }
@@ -1036,6 +1138,8 @@ struct LocalWorkspace: View {
         var draft: String
     }
     @State private var editing: TitleEdit?
+    @State private var checkingDeletion = false
+    @State private var deletion: SessionTrash?
     @State private var pin: PinnedHistory?
     /// A new session's return waits for a catalog committed after its final looks: the exit's serial and the commit count
     /// when the reload was asked for.
@@ -1044,6 +1148,36 @@ struct LocalWorkspace: View {
     @State private var unmatchedExit = false
     /// FW-013: Freehand Scheduler's last recorded scheduled run per exact session ID, for this FREEHAND_HOME.
     @State private var scheduled: [String: ScheduledRun] = [:]
+    @State private var scheduledReads: ScheduledReads?
+    @State private var pendingReview: Set<ScheduledActivity.ID>?
+    @State private var historyVisit = 0
+
+    /// Ignore search and paging, but never include hidden projects or duplicate a terminal's entry.
+    private var scheduledItems: [ScheduledActivity] {
+        guard store.configured, !scheduled.isEmpty, let scheduledReads else { return [] }
+        return ScheduledActivity.items(visible: store.visibleSessions, runs: scheduled, reads: scheduledReads) { session in
+            resume.tab(forSession: session.id, in: store.projectInfo(session.cwd)) != nil
+        }
+    }
+
+    private func openScheduled(_ choice: ScheduledActivity.ID) {
+        guard scheduledItems.contains(where: { $0.id == choice }), resume.select(nil) else { return }
+        // Even if already showing this session, load the latest page (it may have finished since opening).
+        historyVisit &+= 1
+        selection = choice.ref
+        followed = nil
+    }
+
+    private func review(_ choices: Set<ScheduledActivity.ID>) {
+        guard resume.canSwitch else { return }
+        let results = ScheduledActivity.results(choices, current: scheduledItems)
+        scheduledReads?.acknowledge(results)
+    }
+
+    private func unreadResult(for id: String) -> ScheduledRun? {
+        guard let run = scheduled[id], scheduledReads?.isUnread(run, sessionID: id) == true else { return nil }
+        return run
+    }
 
     /// How long an informational notice (not an error) stays before it clears itself.
     private static let noticeLifetime: Duration = .seconds(10)
@@ -1055,6 +1189,7 @@ struct LocalWorkspace: View {
     /// sees a scheduled session appear unlisted (only against a committed catalog) or a recorded run end (on any poll).
     private func pollScheduler() async {
         guard let home = store.home else { return }
+        if scheduledReads == nil { scheduledReads = ScheduledReads(home: home) }
         let agents = SchedulerStatus.launchAgentsPath(userHome: NSHomeDirectory())
         var policy = SchedulerRefreshPolicy()
         while !Task.isCancelled {
@@ -1195,6 +1330,36 @@ struct LocalWorkspace: View {
     }
 
     var body: some View {
+        workspace
+            .onChange(of: scheduledItems, initial: true) { _, items in
+                if resume.scheduledActivity != items { resume.scheduledActivity = items }
+            }
+            .onDisappear { resume.scheduledActivity = [] }
+            .onReceive(resume.openScheduled) { openScheduled($0) }
+            .onReceive(resume.reviewScheduled) { if resume.canSwitch { pendingReview = $0 } }
+            .alert("Mark all scheduled results as reviewed?", isPresented: Binding(
+                get: { pendingReview != nil }, set: { if !$0 { pendingReview = nil } }), presenting: pendingReview) { choices in
+                Button("Mark as Reviewed") { review(choices) }
+                Button("Cancel", role: .cancel) {}
+            } message: { choices in
+                Text("This clears \(choices.count) scheduled results from Activity and Focus Mode across all listed projects, including failures and interruptions. History is kept. Hidden projects and running sessions are excluded.")
+            }
+            .alert("Delete session?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+                   presenting: deletion) { request in
+                Button("Move to Trash", role: .destructive) {
+                    let id = request.session.id
+                    store.delete(request, resume: resume, scheduled: scheduled[id]) {
+                        if selection?.id == id { selection = nil; followed = nil }
+                        if pin?.session.id == id { pin = nil }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { request in
+                Text("\(request.session.displayTitle)\n\(request.session.id)\n\nClose this session in other Freehand windows first. Its saved conversation will move to Freehand Trash, not the Mac Trash. Project files stay in place.")
+            }
+    }
+
+    private var workspace: some View {
         WorkspaceSplit(query: $query, localToolbar: true) {
             let sections = sidebarSections()
             VStack(spacing: 0) {
@@ -1260,8 +1425,14 @@ struct LocalWorkspace: View {
                     // metadata changes, or when a Refresh the user asked for finds a newer journal.
                     LocalHistory(session: session, home: home, resume: resume,
                                  reserved: resume.reservation(matching: store.info(session.cwd)) != nil,
-                                 live: live, held: shown.held, showLive: { if let live { selectTab(live) } }, pin: $pin)
+                                 live: live, held: shown.held, showLive: { if let live { selectTab(live) } }, pin: $pin,
+                                 unreadResult: unreadResult(for: session.id)) { run in
+                        guard historyRef == session.ref, store.preview(for: historyRef)?.held == false,
+                              scheduled[session.id] == run else { return }
+                        scheduledReads?.acknowledge(run, sessionID: session.id)
+                    }
                         .id(store.historyIdentity(session))
+                        .id(historyVisit)
                         // An automatic reload omitted it (`SessionStore.heldPreview`): stay mounted, so its page and Find
                         // survive until it is listed again, but show, announce and accept nothing meanwhile.
                         .opacity(shown.held ? 0 : 1)
@@ -1302,7 +1473,11 @@ struct LocalWorkspace: View {
             }
         }
         .onReceive(resume.jumpToUnread) {
-            if let tab = resume.oldestUnread { selectTab(tab, focus: true) }
+            switch resume.firstUnreadActivity {
+            case .scheduled(let item, _): openScheduled(item.id)
+            case .terminal(let item): item.perform(in: resume, choose: chooseActivity)
+            case nil: break
+            }
         }
         .task { store.refresh(explicit: true) }
         .task { await pollScheduler() }
@@ -1463,10 +1638,9 @@ struct LocalWorkspace: View {
     }
 
     /// The listed projects with the search applied exactly as before, then, in Focus Mode, only rows whose conversation is
-    /// LIVE, RUNNING or UNREAD here (the status each row shows), with projects left empty dropped. Presentation only.
+    /// active here, scheduled in progress or awaiting review. Drop projects left empty.
     private func sidebarSections() -> [SidebarSection] {
-        // Nothing runs: Focus Mode lists nothing, without splitting a single project.
-        if focusMode && resume.terminals.isEmpty { return [] }
+        if focusMode && resume.terminals.isEmpty && scheduled.isEmpty { return [] }
         let listing = store.listing
         return store.projects(matching: query).compactMap { project in
             let fresh = newTabs(in: project)
@@ -1479,7 +1653,9 @@ struct LocalWorkspace: View {
             let status = { (session: LocalSession) in resume.tab(forSession: session.id, in: folder)?.status }
             guard let kept = FocusMode.rows(top: rows.top, rest: rows.rest,
                                             topStatus: { row in row.session.flatMap(status) ?? row.tab.status },
-                                            restStatus: status) else { return nil }
+                                            restStatus: status, scheduled: { session in
+                scheduled[session.id]?.outcome == .running || unreadResult(for: session.id) != nil
+            }) else { return nil }
             return SidebarSection(project: project, folder: folder, hasNoTabs: fresh.isEmpty, top: kept.top, rest: kept.rest)
         }
     }
@@ -1497,11 +1673,11 @@ struct LocalWorkspace: View {
         }
         .buttonStyle(.borderless)
         .help(focusMode
-              ? "Focus Mode is on: only live, running and unread conversations are listed. Click to show all projects (\(FocusMode.shortcutHint))"
-              : "Focus Mode: list only projects with live, running or unread conversations (\(FocusMode.shortcutHint))")
+              ? "Focus Mode is on: only active conversations and results to review are listed. Click to show all projects (\(FocusMode.shortcutHint))"
+              : "Focus Mode: list only projects with active conversations or results to review (\(FocusMode.shortcutHint))")
         .accessibilityLabel("Focus Mode")
         .accessibilityValue(focusMode ? "On" : "Off")
-        .accessibilityHint("Shows only live, running and unread conversations in the sidebar. Shift-Command-F")
+        .accessibilityHint("Shows only active conversations and results to review in the sidebar. Shift-Command-F")
         .accessibilityAddTraits(focusMode ? .isSelected : [])
     }
 
@@ -1654,11 +1830,13 @@ struct LocalWorkspace: View {
         let entry = resume.tab(forSession: session.id, in: project)
         // A live terminal here wins over the Scheduler's recorded run (FW-013).
         let run = entry == nil ? scheduled[session.id] : nil
+        let unread = run != nil && unreadResult(for: session.id) != nil
         var spoken = [session.displayTitle]
         if let date = session.lastActivity { spoken.append(date.formatted(.relative(presentation: .named))) }
         if session.interactive == false { spoken.append("non-interactive") }
         if let entry { spoken.append(statusSpoken(entry)) }
         if let run { spoken.append(run.spoken) }
+        if unread { spoken.append("unread") }
         spoken.append("session \(session.id)")
         let selected = resume.selectedID.map { $0 == entry?.id } ?? (guardedSelection.wrappedValue == session.ref)
         return TreeRow(selected: selected) {
@@ -1670,7 +1848,7 @@ struct LocalWorkspace: View {
                 } else {
                     if let run {
                         Image(systemName: run.outcome.symbol).font(.system(size: 11))
-                            .foregroundStyle(Self.color(run.outcome)).fixedSize().accessibilityHidden(true)
+                            .foregroundStyle(Self.color(run.outcome, unread: unread)).fixedSize().accessibilityHidden(true)
                     }
                     if let date = session.lastActivity {
                         Text(Self.shortAge(date)).font(WorkspaceType.count).foregroundStyle(.secondary).fixedSize()
@@ -1678,12 +1856,42 @@ struct LocalWorkspace: View {
                 }
             }
         }
-        .help(([details(session)] + (run?.details ?? [])).joined(separator: "\n"))
+        .help(([details(session)] + (run?.details ?? []) + (unread ? ["Unread scheduled result"] : [])).joined(separator: "\n"))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken.joined(separator: ", "))
         .contextMenu {
+            if unread, let run {
+                Button("Mark Scheduled Result as Reviewed") { review([.init(ref: session.ref, run: run)]) }
+                    .disabled(!resume.canSwitch)
+            }
             Button("Rename…") { editing = TitleEdit(session: session, draft: session.displayTitle) }
-                .disabled(!store.canChangeSettings || !resume.canSwitch)
+                .disabled(!store.canChangeSettings || !resume.canSwitch || checkingDeletion)
+            Divider()
+            Button("Delete…", role: .destructive) { requestDeletion(session) }
+                .disabled(checkingDeletion || !canDelete(session))
+                .help(!resume.terminals.isEmpty ? "Close Freehand tabs first" :
+                      scheduled[session.id]?.outcome == .running ? "Scheduled run in progress" : "Move to Freehand Trash")
+        }
+    }
+
+    private func canDelete(_ session: LocalSession) -> Bool {
+        editing == nil && store.canDelete(session, resume: resume, scheduled: scheduled[session.id])
+    }
+
+    private func requestDeletion(_ session: LocalSession) {
+        guard !checkingDeletion, canDelete(session), let home = store.home else { return }
+        checkingDeletion = true
+        Task {
+            defer { checkingDeletion = false }
+            do {
+                let request = try await Task.detached(priority: .userInitiated) {
+                    try SessionTrash.prepare(session, home: home)
+                }.value
+                guard canDelete(session) else { throw SessionTrash.Failure.changed }
+                deletion = request
+            } catch {
+                store.deletionError(error)
+            }
         }
     }
 
@@ -1735,10 +1943,10 @@ struct LocalWorkspace: View {
         .accessibilityLabel("New session, \(detail), \(statusSpoken(entry))")
     }
 
-    private static func color(_ outcome: ScheduledRun.Outcome) -> Color {
+    static func color(_ outcome: ScheduledRun.Outcome, unread: Bool) -> Color {
         switch outcome {
         case .running: return .blue
-        case .completed: return .secondary
+        case .completed: return unread ? TerminalStatus.unread.color : .secondary
         case .failed: return .red
         case .interrupted: return .orange
         }
@@ -1804,8 +2012,8 @@ struct LocalWorkspace: View {
                 ContentUnavailableView {
                     Label("No active conversations", systemImage: "line.3.horizontal.decrease.circle")
                 } description: {
-                    Text(query.isEmpty ? "Focus Mode lists conversations that are live, running or unread here."
-                                       : "No live, running or unread conversation matches “\(query)”.")
+                    Text(query.isEmpty ? "Focus Mode lists active conversations and results to review."
+                                       : "No activity matches “\(query)”.")
                 } actions: {
                     Button(query.isEmpty ? "Show All Projects" : "Search All Projects") { focusMode = false }
                 }

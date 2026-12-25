@@ -8,11 +8,15 @@ import UserNotifications
 struct UnreadOrder {
     private(set) var ids: [String] = []
 
-    mutating func update(_ unread: [String]) -> [String] {
+    private(set) var since: [String: Date] = [:]
+
+    mutating func update(_ unread: [String], now: Date = Date()) -> [String] {
         let remaining = Set(unread)
         ids.removeAll { !remaining.contains($0) }
         let known = Set(ids)
         let added = unread.filter { !known.contains($0) }
+        since = since.filter { remaining.contains($0.key) }
+        for id in added { since[id] = now }
         ids.append(contentsOf: added)
         return added
     }
@@ -126,7 +130,7 @@ struct UnreadCommands: Commands {
                 .disabled(!controller.canSwitch || controller.selected == nil)
             Button("Jump to Oldest Unread") { controller.jumpToUnread.send() }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
-                .disabled(controller.oldestUnread == nil)
+                .disabled(!controller.canSwitch || controller.activitySummary.unread == 0)
             // The same entries as the toolbar Activity control, for keyboard navigation from the menu bar.
             Menu("Activity") {
                 if controller.activitySummary.isEmpty {
