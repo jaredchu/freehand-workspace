@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Focus Mode (FW-011): the sidebar lists only conversations with work in progress. Presentation only: the catalog, the
+/// Focus Mode (FW-011): the sidebar lists work in progress and results awaiting review. Presentation only: the catalog, the
 /// search, the tabs and the selection are never changed by it. Pure.
 enum FocusMode {
     /// The app's own preference (`UserDefaults.standard`), never Freehand's `config.json`. Off by default.
@@ -16,12 +16,16 @@ enum FocusMode {
         }
     }
 
-    /// A project's rows as `NewSessionRows.split` returned them (search already applied), keeping only those whose status
-    /// `keeps`, in their order. Nil when nothing is left, so the project is not listed at all.
+    /// A project's rows as `NewSessionRows.split` returned them (search already applied), keeping live matches and saved
+    /// scheduled work without a matching terminal, in their order. Nil when nothing is left, so the project is not listed at all.
     static func rows<Top, Rest>(top: [Top], rest: [Rest], topStatus: (Top) -> TerminalStatus?,
-                                restStatus: (Rest) -> TerminalStatus?) -> (top: [Top], rest: [Rest])? {
+                                restStatus: (Rest) -> TerminalStatus?,
+                                scheduled: (Rest) -> Bool = { _ in false }) -> (top: [Top], rest: [Rest])? {
         let top = top.filter { keeps(topStatus($0)) }
-        let rest = rest.filter { keeps(restStatus($0)) }
+        let rest = rest.filter { row in
+            if let status = restStatus(row) { return keeps(status) }
+            return scheduled(row)
+        }
         return top.isEmpty && rest.isEmpty ? nil : (top, rest)
     }
 }

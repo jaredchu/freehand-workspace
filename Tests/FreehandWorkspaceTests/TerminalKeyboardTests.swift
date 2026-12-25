@@ -10,6 +10,39 @@ final class TerminalKeyboardTests: XCTestCase {
         XCTAssertTrue(try isNewline(kVK_ANSI_KeypadEnter, [.numericPad, .shift]))
     }
 
+    @MainActor func testVietnameseNewlineCommitsMarkedWordExactlyOnce() {
+        _ = NSApplication.shared
+        let prompt = FreehandTerminalView(frame: NSRect(x: 0, y: 0, width: 480, height: 240))
+        for mode in ["VietnameseTelex", "VietnameseSimpleTelex", "VietnameseVNI", "VietnameseVIQR"] {
+            let source = "com.apple.inputmethod.VietnameseIM.\(mode)"
+            let word = "Việt".decomposedStringWithCanonicalMapping
+            mark(word, in: prompt)
+            XCTAssertEqual(prompt.takeNewlineInput(inputSource: source).map { Array($0.utf8) }, Array((word + "\n").utf8))
+            XCTAssertFalse(prompt.hasMarkedText())
+            XCTAssertEqual(prompt.takeNewlineInput(inputSource: source), "\n")
+        }
+    }
+
+    @MainActor func testNewlineLeavesOtherCompositionsToTheInputMethod() {
+        _ = NSApplication.shared
+        let prompt = FreehandTerminalView(frame: NSRect(x: 0, y: 0, width: 480, height: 240))
+        XCTAssertEqual(prompt.takeNewlineInput(inputSource: nil), "\n")
+        mark("かな", in: prompt)
+        XCTAssertNil(prompt.takeNewlineInput(inputSource: "com.apple.inputmethod.Kotoeri.Japanese"))
+        XCTAssertNil(prompt.takeNewlineInput(inputSource: nil))
+        XCTAssertTrue(prompt.hasMarkedText())
+        mark("a\rb", in: prompt)
+        XCTAssertNil(prompt.takeNewlineInput(inputSource: "com.apple.inputmethod.VietnameseIM.VietnameseTelex"))
+        XCTAssertTrue(prompt.hasMarkedText())
+    }
+
+    @MainActor private func mark(_ word: String, in prompt: FreehandTerminalView) {
+        prompt.setMarkedText(NSAttributedString(string: word),
+                             selectedRange: NSRange(location: word.utf16.count, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(prompt.hasMarkedText())
+    }
+
     @MainActor func testOtherKeysAndModifiedReturnStayWithSwiftTerm() throws {
         XCTAssertFalse(try isNewline(kVK_ANSI_A, .shift))
         for code in [kVK_Return, kVK_ANSI_KeypadEnter] {

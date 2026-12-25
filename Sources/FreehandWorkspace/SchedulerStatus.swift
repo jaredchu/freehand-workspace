@@ -4,8 +4,8 @@ import SQLite3
 
 /// The last state Freehand Scheduler recorded for one scheduled run (FW-013). `running` is the recorded state, not a
 /// liveness check; `completed` is the Scheduler's recorded success, not a check of what the run did.
-struct ScheduledRun: Equatable, Sendable {
-    enum Outcome: String, Equatable, Sendable {
+struct ScheduledRun: Hashable, Sendable {
+    enum Outcome: String, Hashable, Sendable {
         case running, completed, failed, interrupted
 
         /// One distinct symbol per outcome, unlike the live terminal glyphs.
@@ -64,6 +64,44 @@ struct ScheduledRun: Equatable, Sendable {
     static func format(_ seconds: TimeInterval) -> String {
         Duration.seconds(Int64(seconds.rounded(.down)))
             .formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated))
+    }
+}
+
+/// Only a successful scheduled result changes color on reading. A session's later interactive
+/// activity does not change the result identity. Keep receipts through missing/partial ledger reads.
+struct ScheduledReads {
+    private let defaults: UserDefaults
+    private let key: String
+    private var receipts: [String: String]
+
+    init(home: FreehandHome, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        key = "FreehandWorkspace.ReadScheduledResults.v1:" + home.path
+        receipts = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+    }
+
+    private func identity(_ run: ScheduledRun) -> String {
+        // Keep existing successful-run receipts. A corrected outcome needs a fresh review.
+        let key = "\(run.jobID):\(run.started.timeIntervalSinceReferenceDate.bitPattern)"
+        return run.outcome == .completed ? key : "\(key):\(run.outcome.rawValue)"
+    }
+
+    func isUnread(_ run: ScheduledRun, sessionID: String) -> Bool {
+        run.outcome != .running && receipts[sessionID] != identity(run)
+    }
+
+    mutating func acknowledge(_ run: ScheduledRun, sessionID: String) {
+        acknowledge([sessionID: run])
+    }
+
+    /// Write one preferences update even when clearing a backlog.
+    mutating func acknowledge(_ runs: [String: ScheduledRun]) {
+        var changed = false
+        for (id, run) in runs where isUnread(run, sessionID: id) {
+            receipts[id] = identity(run)
+            changed = true
+        }
+        if changed { defaults.set(receipts, forKey: key) }
     }
 }
 

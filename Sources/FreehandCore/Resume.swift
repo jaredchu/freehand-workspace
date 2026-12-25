@@ -37,7 +37,7 @@ public struct ResumePlan: Equatable, Sendable {
             !key.isEmpty && !key.contains("=") && !Self.staleTerminalVariables.contains(key)
                 && !Self.staleTerminalPrefixes.contains(where: { key.hasPrefix($0) })
         }
-        // Finder may omit the directory where we found Freehand and its companion tools.
+        // Finder may omit ~/.local/bin, where users install Freehand and companion tools.
         let bin = (NSHomeDirectory() as NSString).appendingPathComponent(".local/bin")
         if bin.hasPrefix("/"), !bin.contains(":") {
             let path = environment["PATH"] ?? ""

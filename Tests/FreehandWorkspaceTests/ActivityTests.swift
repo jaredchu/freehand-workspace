@@ -93,6 +93,41 @@ final class ActivityTests: XCTestCase {
         for value in values { controller.applyTurn(value, to: target) }
     }
 
+    @MainActor func testScheduledAndTerminalUnreadShareOrderButNotAlerts() async throws {
+        let box = try ActivityBox()
+        defer { box.remove() }
+        let controller = controller(box)
+        let live = ActivityBox.ids[0]
+        try box.start(live, in: controller)
+        await waitFor("ready") { box.runs(live) == 1 }
+        XCTAssertTrue(controller.select(nil))
+        try sample(live, [.held, .released, .released], in: controller, box: box)
+        let time = try XCTUnwrap(controller.unreadOrder.since[live])
+        let saved = try ActivityBox.ids.dropFirst().enumerated().map { i, id in
+            let session = try SessionDiscovery.load(home: box.home, id: id)
+            let run = ScheduledRun(jobID: "report", outcome: .completed, started: time.addingTimeInterval(-10),
+                                   finished: time.addingTimeInterval(i == 0 ? -1 : 1))
+            return ScheduledActivity(id: .init(ref: session.ref, run: run), project: session.projectName, title: session.displayTitle)
+        }
+        controller.scheduledActivity = saved
+        let terminal = try XCTUnwrap(controller.activityItems.first)
+        XCTAssertEqual(controller.activityRows.map(\.id), [.scheduled(saved[0].id), .terminal(terminal.id), .scheduled(saved[1].id)])
+        XCTAssertEqual(controller.activitySummary.label, "1 live · 3 unread")
+        XCTAssertEqual(controller.unreadIDs, [live])
+        controller.scheduledActivity.removeFirst()
+        XCTAssertEqual(controller.firstUnreadActivity?.id, .terminal(terminal.id))
+        XCTAssertTrue(controller.choose(terminal.target))
+        XCTAssertEqual(controller.firstUnreadActivity?.id, .scheduled(saved[1].id))
+        XCTAssertTrue(controller.unreadIDs.isEmpty)
+        XCTAssertTrue(controller.select(nil))
+        let view = try XCTUnwrap(controller.entry(live)?.view)
+        controller.noteOutput(view, generation: view.activity.generation)
+        XCTAssertEqual(controller.activitySummary.label, "1 live · 1 unread · 1 new output")
+        view.send(txt: "quit\r")
+        await waitFor("exit") { controller.entry(live) == nil }
+        XCTAssertEqual(controller.activitySummary.label, "1 unread")
+    }
+
     /// Activity lists only running work: unread first (oldest first), then working, idle and stopping. Identical titles
     /// get short session IDs, no label holds a path, looking changes nothing, and exits leave no entries behind.
     @MainActor func testActivityOrdersUnreadFirstAndKeepsNoEndedEntries() async throws {
