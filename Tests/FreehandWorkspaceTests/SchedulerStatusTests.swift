@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import SwiftUI
 import XCTest
 @testable import FreehandCore
 @testable import FreehandWorkspace
@@ -131,6 +132,108 @@ final class SchedulerStatusTests: XCTestCase {
         XCTAssertNil(snapshot.runs[sid(5)]?.duration)
         // Read-only: no journal, WAL or shared-memory file was created next to the ledger.
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: box.ledgerFolder), ["runs.sqlite3"])
+    }
+
+    @MainActor func testCompletedResultIsUnreadUntilViewedPerRunAndProfile() throws {
+        let suite = "Workspace.ScheduledReads.Tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let start = Date(timeIntervalSince1970: 1_800_000_000.123456)
+        let run = ScheduledRun(jobID: "daily", outcome: .completed, started: start, finished: start.addingTimeInterval(1))
+        var reads = ScheduledReads(home: box.home, defaults: defaults)
+        XCTAssertTrue(reads.isUnread(run, sessionID: sid(1)))
+        XCTAssertEqual(LocalWorkspace.color(.completed, unread: true), TerminalStatus.unread.color)
+        XCTAssertEqual(LocalWorkspace.color(.completed, unread: false), Color.secondary)
+        for outcome in [ScheduledRun.Outcome.running, .failed, .interrupted] {
+            let other = ScheduledRun(jobID: run.jobID, outcome: outcome, started: start, finished: nil)
+            XCTAssertEqual(reads.isUnread(other, sessionID: sid(1)), outcome != .running)
+            reads.acknowledge(other, sessionID: sid(1))
+            XCTAssertFalse(reads.isUnread(other, sessionID: sid(1)))
+            XCTAssertTrue(reads.isUnread(run, sessionID: sid(1)))
+        }
+        reads.acknowledge(run, sessionID: sid(1))
+        XCTAssertFalse(reads.isUnread(run, sessionID: sid(1)))
+        let reopened = ScheduledReads(home: box.home, defaults: defaults)
+        XCTAssertFalse(reopened.isUnread(run, sessionID: sid(1)))
+        XCTAssertTrue(reopened.isUnread(run, sessionID: sid(2)))
+        let later = ScheduledRun(jobID: run.jobID, outcome: .completed, started: start.addingTimeInterval(1),
+                                 finished: start.addingTimeInterval(2))
+        XCTAssertTrue(reopened.isUnread(later, sessionID: sid(1)))
+        let otherHome = FreehandHome(path: box.home.path + "-other")
+        XCTAssertTrue(ScheduledReads(home: otherHome, defaults: defaults).isUnread(run, sessionID: sid(1)))
+    }
+
+    @MainActor func testScheduledOnlyActivityAndBulkReviewRevalidateExactVisibleRuns() throws {
+        let suite = "Workspace.ScheduledReads.Tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var reads = ScheduledReads(home: box.home, defaults: defaults)
+        let sessions = (1...8).map { n in
+            LocalSession(id: sid(n), cwd: "/private/project\(n)", project: nil, title: "Report", interactive: false,
+                         lastActivity: nil, directory: box.home.sessionDirectory(sid(n)))
+        }
+        let outcomes: [ScheduledRun.Outcome] = [.running, .failed, .interrupted, .completed, .completed, .failed, .failed, .completed]
+        var runs = [String: ScheduledRun]()
+        for (i, outcome) in outcomes.enumerated() {
+            runs[sid(i + 1)] = ScheduledRun(jobID: "task", outcome: outcome, started: Date(timeIntervalSince1970: Double(i)), finished: nil)
+        }
+        func items() -> [ScheduledActivity] {
+            ScheduledActivity.items(visible: Array(sessions.dropLast()), runs: runs, reads: reads) { $0.id == sid(7) }
+        }
+        let blank = LocalSession(id: sid(1), cwd: "/private/secret/ \n", project: nil, title: "Two\nlines",
+                                 interactive: false, lastActivity: nil, directory: box.home.sessionDirectory(sid(1)))
+        let row = try XCTUnwrap(ScheduledActivity.items(visible: [blank], runs: runs, reads: reads) { _ in false }.first)
+        XCTAssertEqual(row.project, "Project")
+        XCTAssertEqual(row.title, "Two lines")
+        let controller = ResumeController()
+        controller.scheduledActivity = items()
+        XCTAssertEqual(controller.scheduledActivity.map(\.project), (1...6).map { "project\($0)" })
+        XCTAssertEqual(controller.activityRows.map(\.category), [.attention, .attention, .attention, .unread, .unread, .working])
+        XCTAssertEqual(controller.activitySummary.label, "1 running · 2 unread · 3 to review")
+        XCTAssertFalse(controller.activitySummary.isEmpty)
+        XCTAssertTrue(controller.unreadIDs.isEmpty)
+        XCTAssertEqual(controller.firstUnreadActivity?.id, .scheduled(controller.scheduledActivity[3].id))
+        let choices = Set(controller.scheduledActivity.map(\.id))
+        // A replacement and a newly hidden session between showing and confirming the action.
+        runs[sid(5)] = ScheduledRun(jobID: "replacement", outcome: .completed, started: Date(), finished: nil)
+        let current = items().filter { $0.id.ref.id != sid(6) }
+        let results = ScheduledActivity.results(choices, current: current)
+        XCTAssertEqual(Set(results.keys), Set([sid(2), sid(3), sid(4)]))
+        reads.acknowledge(results)
+        reads = ScheduledReads(home: box.home, defaults: defaults)
+        XCTAssertEqual(items().map(\.id.ref.id), [sid(1), sid(6), sid(5)])
+        XCTAssertTrue(reads.isUnread(try XCTUnwrap(runs[sid(7)]), sessionID: sid(7)))
+        XCTAssertTrue(reads.isUnread(try XCTUnwrap(runs[sid(8)]), sessionID: sid(8)))
+        controller.scheduledActivity = []
+        XCTAssertTrue(controller.activitySummary.isEmpty)
+        XCTAssertNil(controller.firstUnreadActivity)
+    }
+
+    @MainActor func testOnlyCurrentLatestHistoryCanAcknowledgeCompletion() async throws {
+        let directory = box.home.sessionDirectory(sid(1))
+        let log = URL(fileURLWithPath: directory).appendingPathComponent("log")
+        try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)
+        let journal = log.appendingPathComponent("journal.jsonl")
+        let line = #"{"kind":"assistant","text":"answer"}"# + "\n"
+        try Data(String(repeating: line, count: 40).utf8).write(to: journal)
+        let session = LocalSession(id: sid(1), cwd: box.jobs, project: box.jobs, title: nil, interactive: nil,
+                                   lastActivity: nil, directory: directory)
+        let model = PreviewModel(session: session, home: box.home)
+        model.load()
+        XCTAssertNil(model.latestSnapshot)
+        for _ in 0..<200 where model.latestSnapshot == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let snapshot = try XCTUnwrap(model.latestSnapshot)
+        XCTAssertTrue(JournalReader.isCurrent(snapshot, sessionDirectory: directory))
+        model.show(page: 1)
+        XCTAssertNil(model.latestSnapshot)
+        for _ in 0..<200 where model.messages.first?.id != 0 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.messages.first?.id, 0)
+        model.show(page: 0)
+        XCTAssertNil(model.latestSnapshot, "older messages still on screen while loading the latest page")
+        for _ in 0..<200 where model.latestSnapshot == nil { try await Task.sleep(for: .milliseconds(10)) }
+        try Data(String(repeating: line, count: 41).utf8).write(to: journal)
+        XCTAssertFalse(JournalReader.isCurrent(try XCTUnwrap(model.latestSnapshot), sessionDirectory: directory))
+        model.cancel()
     }
 
     func testExcludesManualDuplicateMalformedAndUnknownRows() throws {

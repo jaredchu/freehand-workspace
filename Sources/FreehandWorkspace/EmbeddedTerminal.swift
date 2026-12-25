@@ -252,6 +252,20 @@ final class FreehandTerminalView: WorkspaceTerminalView {
 
     // MARK: Prompt input
 
+    /// Apple Vietnamese keeps the current word marked until a word boundary. SwiftTerm
+    /// only displays that word, so commit it with Control-J instead of forwarding Return.
+    /// Other input methods may need Return to select a candidate.
+    func takeNewlineInput(inputSource: String?) -> String? {
+        guard hasMarkedText() else { return "\n" }
+        guard let inputSource, inputSource == "com.apple.inputmethod.VietnameseIM" ||
+                inputSource.hasPrefix("com.apple.inputmethod.VietnameseIM."),
+              let word = attributedSubstring(forProposedRange: markedRange(), actualRange: nil)?.string,
+              !word.isEmpty, word.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        unmarkText()
+        inputContext?.discardMarkedText()
+        return word + "\n"
+    }
+
     /// Freehand reads PNG or TIFF from the clipboard on Control-V. Inspect only the types
     /// on an explicit Paste. Keep text (including mixed rich content) and file URLs on
     /// SwiftTerm's normal path, so a preview image never replaces the user's text or path.
@@ -688,7 +702,11 @@ final class ResumeController: ObservableObject {
     let jumpToUnread = PassthroughSubject<Void, Never>()
     /// An Activity item chosen from the menu bar.
     let activate = PassthroughSubject<ActivityItem.Target, Never>()
-    private var unreadOrder = UnreadOrder()
+    // Window supplies visible saved results for both Activity menus; these never enter the Dock/alerts queue.
+    @Published var scheduledActivity: [ScheduledActivity] = []
+    let openScheduled = PassthroughSubject<ScheduledActivity.ID, Never>()
+    let reviewScheduled = PassthroughSubject<Set<ScheduledActivity.ID>, Never>()
+    private(set) var unreadOrder = UnreadOrder()
 
     @Published private(set) var previous: PreviousSessions?
     /// Revalidate the current catalog after a previous-session request's asynchronous preflight.
@@ -707,7 +725,10 @@ final class ResumeController: ObservableObject {
 
     /// Sidebar and tab switching are held during a request, a stop confirmation and a pending quit,
     /// so a dialog or a launch always applies to what it was shown for.
-    var canSwitch: Bool { phase == .idle && stopConfirmation == nil && shellStop == nil && shellCheck == nil && !quitPending }
+    var canSwitch: Bool {
+        phase == .idle && stopConfirmation == nil && shellStop == nil && shellCheck == nil && !quitPending &&
+            !settingsSaves.deletingSession
+    }
 
     /// Any embedded child that has not been reaped yet.
     var hasChild: Bool { !terminals.isEmpty || shells.values.contains { $0.live } }
@@ -1920,7 +1941,7 @@ final class TerminalContainer: NSView {
     }
 
     // SwiftTerm 1.99.6 doesn't expose keyDown for overriding. Intercept only while this
-    // container is attached; leave IME composition, other fields and other windows alone.
+    // container is attached; leave other fields and other windows alone.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
@@ -1930,14 +1951,16 @@ final class TerminalContainer: NSView {
             guard let self, let window, window.isKeyWindow,
                   event.window == nil || event.window === window,
                   let shown, shown.superview === self, window.firstResponder === shown,
-                  shown.process.running, !shown.hasMarkedText() else { return event }
+                  shown.process.running else { return event }
             // Handle both spellings before SwiftTerm can encode the chord as terminal input.
-            if let toggleProjectTerminal, Self.isProjectTerminalKey(event) {
+            if let toggleProjectTerminal, Self.isProjectTerminalKey(event), !shown.hasMarkedText() {
                 if !event.isARepeat { toggleProjectTerminal() }
                 return nil
             }
-            guard shown is FreehandTerminalView, Self.isNewlineKey(event) else { return event }
-            shown.send(txt: "\n")
+            guard let prompt = shown as? FreehandTerminalView, Self.isNewlineKey(event),
+                  let input = prompt.takeNewlineInput(inputSource: prompt.inputContext?.selectedKeyboardInputSource)
+            else { return event }
+            prompt.send(txt: input)
             return nil
         }
     }
@@ -2037,14 +2060,17 @@ struct TerminalSummary: Equatable {
         return stopping == open ? .stopping : .live
     }
 
-    /// "2 live · 1 running · 1 unread". New output is mentioned only when no turn state is.
-    var label: String {
+    /// "2 live · 1 running · 1 unread". Only a live turn status suppresses new output.
+    var label: String { label(extraRunning: 0, extraUnread: 0) }
+
+    func label(extraRunning: Int, extraUnread: Int) -> String {
+        let running = self.running + extraRunning, unread = self.unread + extraUnread
         var parts: [String] = []
         if live > 0 { parts.append("\(live) live") }
         if running > 0 { parts.append("\(running) running") }
         if unread > 0 { parts.append("\(unread) unread") }
         if stopping > 0 { parts.append("\(stopping) stopping") }
-        if running == 0 && unread == 0 && newOutput > 0 { parts.append("\(newOutput) new output") }
+        if self.running == 0 && self.unread == 0 && newOutput > 0 { parts.append("\(newOutput) new output") }
         return parts.joined(separator: " · ")
     }
 }

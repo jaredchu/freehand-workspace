@@ -69,6 +69,28 @@ session text keep their usual behavior.
 - A working folder containing a `..` component is refused for both, because it could
   resolve to a different folder.
 
+### Delete a session
+
+In current source (after Build 14), right-click a saved sidebar row and choose
+**Delete…**. Check the title and full session ID, then choose **Move to
+Trash** or **Cancel**. The action applies to the row you clicked, even if another
+conversation is open. The project folder, project settings and Scheduler run
+records are not deleted.
+
+Exit embedded Freehand tabs first: `/new` and `/resume` can switch sessions
+without telling Workspace. Standalone project shells can stay open. Close this
+session in other apps too; an idle CLI doesn’t hold a turn lock. Workspace
+refuses a held turn lock, a scheduled job shown as running, or a session
+containing its own working or project folder. If the session changed, refresh
+with ⌘R and try again.
+
+**Recovery:** This is Freehand’s Trash, not the Mac Trash. Before Freehand
+cleanup removes the entry, move the whole `<session-id>` folder from
+`$FREEHAND_HOME/trash/` back to `$FREEHAND_HOME/sessions/` and refresh.
+`FREEHAND_HOME` defaults to `~/.freehand`. Never merge or replace an existing
+folder. Workspace also refuses to overwrite an existing Trash entry. Freehand
+0.1.5’s `freehand gc` uses a default age of 30 days for trash cleanup.
+
 ### Find in conversation
 
 In History, press **⌥⌘F** or click the text-search icon next to the title.
@@ -269,6 +291,32 @@ row’s accessibility label.
 - **Failed** (cross in an octagon) or **Interrupted** (stop circle): Scheduler
   recorded that outcome.
 
+In current source, the **Completed** checkmark is **purple until you read the
+result**, then gray. Open its latest History page in the active window. If the
+job finished while an older copy was open, refresh (⌘R) or reopen the session.
+The tooltip and spoken label also indicate unread results. Earlier builds did
+not track this, so even old results start unread. Workspace remembers viewed
+results in its preferences per `FREEHAND_HOME`, not in Scheduler or Freehand
+files. Scheduled work does not generate alerts or add to the Dock count.
+
+**Review across projects** (current source, after v0.4.0): Open **Activity**
+for a single list, even if no terminal is running. Calendar entries open the
+latest saved History without starting Freehand. **Working** includes running
+jobs, **Unread** includes completed results, and **Needs Attention** lists
+unreviewed failures and interruptions. Failure and interruption symbols keep
+their colors after review. Hidden projects are excluded; search doesn't narrow
+this menu. Without matching Scheduler records there are no extra controls.
+
+- Viewing the current latest page in the active window clears a finished result
+  from Activity and Focus, leaving History open. If History is unavailable or
+  empty, choose **Mark Scheduled Result as Reviewed** in History or right-click
+  the sidebar row for the same action. Until then ⇧⌘U returns to the oldest
+  unread result; you can also pick another entry directly in Activity.
+- To clear a backlog, choose **Activity → Mark All Scheduled Results as Reviewed…**
+  and confirm. This includes failures and interruptions across listed projects,
+  even outside the current search. It skips running sessions and hidden projects,
+  and doesn't delete History or change jobs.
+
 Workspace checks about every ten seconds. If you resume the session here,
 its live terminal status takes priority. The scheduled outcome describes the
 original run, not your later work.
@@ -285,9 +333,10 @@ Click the filter button at the bottom right of the sidebar. Its icon fills in
 when Focus Mode is on. **Workspace → Focus Mode** and **⇧⌘F** work even when
 the sidebar is collapsed. Available in source after v0.2.0.
 
-- Only sessions that are **LIVE**, **RUNNING** or **UNREAD** here are listed,
+- Focus lists sessions that are **LIVE**, **RUNNING** or **UNREAD** here,
   including a new session before Workspace finds its saved conversation. Rows
-  that are **STOPPING…**, saved History without a running Freehand, project
+  for [scheduled sessions](#scheduled-sessions) also appear while running or
+  awaiting review in current source. **STOPPING…**, other saved History, project
   shells, and projects left empty (or with only a pin) are left out. Rows appear
   and disappear as Freehand starts or exits.
 - Every matching row is listed in its usual order, without **Show more**. Search
@@ -310,11 +359,12 @@ the sidebar is collapsed. Available in source after v0.2.0.
 
 In the current source (not v0.2.0), one **Activity** menu at the top of the window
 replaces v0.2.0's terminal tab strip and the sidebar footer's terminal menu. It is
-there whenever something runs, also with the sidebar collapsed, and disappears when
-nothing does. Its label summarizes, for example `3 live · 1 running · 1 unread · 1 shell`;
+available with the sidebar collapsed and disappears when there is no activity
+or scheduled result awaiting review. Its label summarizes, for example `3 live · 1 running · 1 unread · 1 shell`;
 in a narrow window it shortens to status symbols with counts, then to an icon.
 
-- Open it to see **Unread** conversations first (oldest first), then **Working**,
+- Open it to see **Needs Attention** when applicable, then **Unread** conversations
+  (oldest first), **Working**,
   **Idle** and **Stopping** ones, then **Project terminals**. Each entry shows the
   project, title and status, never a folder path. Identical titles get the end of
   the session ID (longer if those ends match), or a number for a new session without
@@ -324,7 +374,7 @@ in a narrow window it shortens to status symbols with counts, then to an icon.
   shell stays listed but cannot be selected. Exited processes disappear by
   themselves; there is nothing to close.
 - **Jump to Oldest Unread** (⇧⌘U) is at the top while anything is unread.
-  Opening the menu marks nothing read; choosing an entry shows it and gives it the
+  Opening the menu marks nothing read; choosing a live entry shows it and gives it the
   keyboard, also from the sidebar search field, without clearing the search or
   starting anything. If a shell begins shutting down while the menu is open,
   choosing it leaves the current conversation and keyboard focus alone.
@@ -333,7 +383,7 @@ in a narrow window it shortens to status symbols with counts, then to an icon.
   Since v0.4.0, a menu item from an ended run also does nothing if
   you’ve already resumed that same conversation. Reopen Activity to choose
   its new run. **Workspace → Activity** offers the same entries.
-- It also reaches conversations whose project is hidden or filtered out, without
+- It also reaches live conversations whose project is hidden or filtered out, without
   showing the hidden row or its path.
 
 ### Unread alerts
@@ -343,8 +393,10 @@ marked **UNREAD**, not messages or terminal output. Viewing one clears its mark.
 The badge goes away when none are unread; an exit also removes the mark.
 
 - Choose **Workspace → Jump to Oldest Unread** (⇧⌘U), or the same item at the
-  top of [Activity](#activity), to focus the conversation that has been unread the
-  longest. Repeat to visit the next one. This works even when sidebar search hides
+  top of [Activity](#activity), to visit the oldest unread live turn or completed
+  scheduled result. Scheduled entries use the finish time (start time if absent);
+  live turns use the time Workspace marked them unread. Repeat after reading to
+  visit the next one. Failures and interruptions are separate under **Needs Attention**. This works even when sidebar search hides
   the row, without clearing your search. The command is disabled when nothing is
   unread or switching is temporarily held.
 - **Workspace → Notify When Turns Finish** is off by default. In the bundled
@@ -477,6 +529,9 @@ not another Freehand session. The current shortcut replaces **⌥⌘T** in v0.2.
 - At the Freehand prompt, **Shift+Return** or **Option+Return** inserts a new
   line without sending the draft. **Return** sends it. Shift also works with
   keypad Enter. The Shift shortcut is in the current source, not v0.1.0.
+  With Apple’s Vietnamese input methods (including Telex), **Shift+Return**
+  keeps the word you’re composing and starts a new line. This fix is in
+  current source, not v0.4.0.
 - In **Live**, Freehand shows “↓ N newer lines” when you scroll up. Press
   **Page Down** (**Fn + ↓**) to move one page toward newer output or
   **End** (**Fn + →**) to return to the bottom and follow new output.

@@ -22,6 +22,16 @@ final class FocusModeTests: XCTestCase {
         XCTAssertFalse(FocusMode.keeps(nil), "History only: no terminal here")
     }
 
+    func testScheduledRowsKeepProjectWithoutTerminalsButNeverOverrideStopping() {
+        func visible(_ scheduled: Set<Int>) -> [Int]? {
+            FocusMode.rows(top: [Int](), rest: Array(1...9), topStatus: { _ in nil },
+                           restStatus: { $0 == 2 ? .stopping : nil }, scheduled: scheduled.contains)?.rest
+        }
+        XCTAssertNil(visible([]))
+        XCTAssertNil(visible([2]))
+        XCTAssertEqual(visible([1, 2, 9]), [1, 9])
+    }
+
     func testRowsKeepOrderAndEveryMatchBeyondOnePage() {
         let sessions = (0..<12).map { session(Self.id($0), title: "Task \($0)") }
         // Eight active sessions, scattered: more than one page of five.
