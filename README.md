@@ -10,12 +10,12 @@ several Freehand terminals at once.
 *Native macOS window from v0.3.0, with fictional projects, conversations and activity.
 The blue arrow marks the selected session. Conversation text is shown at 16 pt.*
 
-**Status:** Independent SwiftUI prototype. [v0.4.0](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.4.0)
+**Status:** Independent SwiftUI prototype. [v0.5.0](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.5.0)
 is a source-only prerelease. Build it on your Mac using the instructions below.
-It adds [scheduled session badges](docs/guide.md#scheduled-sessions) and prevents
-stale Activity menu choices from selecting a relaunched conversation.
+Review [scheduled results](docs/guide.md#scheduled-sessions) across projects
+and [move saved sessions to Freehand Trash](docs/guide.md#delete-a-session).
 
-[v0.4.0 release notes](docs/release-0.4.0.md) · [Release history](docs/first-release.md#v040-source-prerelease) ·
+[v0.5.0 release notes](docs/release-0.5.0.md) · [Release history](docs/first-release.md#v040-source-prerelease) ·
 [User guide](docs/guide.md) · [Report an issue](https://github.com/jaredchu/freehand-workspace/issues)
 
 ## Run
@@ -58,6 +58,8 @@ session IDs and folders, not message text. Select a conversation to preview it.
   Press Return to search across pages and again to move to the next match.
   Press **⌘G** for the [prompt outline](docs/guide.md#prompt-outline) to browse
   prompts or jump to a turn number. Both are in the current source, not v0.1.0.
+- Right-click an idle saved session and choose [**Delete…**](docs/guide.md#delete-a-session)
+  to move it to Freehand Trash after confirmation (current source, not v0.4.0).
 - In a live terminal, press **Ctrl + `~`** (Shift optional) to [open a shell beside Freehand](docs/guide.md#project-terminal)
   in that conversation's working folder. Press again to hide it without stopping a command.
   The shortcut is new since v0.2.0.
@@ -77,8 +79,9 @@ session IDs and folders, not message text. Select a conversation to preview it.
   you’re using can stay in front instead.
 - The current source (not v0.2.0) replaces the terminal tabs with an
   [**Activity** menu](docs/guide.md#activity) at the top of the window. It lists
-  unread, running and idle conversations and project shells, and hides itself
-  when nothing runs. Switch a running conversation between **History** and **Live**
+  unread, running and idle conversations and project shells. If you use Freehand
+  Scheduler, it also lists running jobs with saved sessions and results awaiting
+  review across projects. Switch a running conversation between **History** and **Live**
   in its header.
 - In the current source, **⌘-click** [web links and file locations](docs/guide.md#links-and-file-locations)
   to open a browser or reveal an item in Finder. Plain clicks never open links.
@@ -96,8 +99,8 @@ session IDs and folders, not message text. Select a conversation to preview it.
   count in the Dock. Press **⇧⌘U** to jump to the oldest unread conversation.
   See [status](docs/guide.md#sidebar-status) and [alerts](docs/guide.md#unread-alerts).
 - Press **⇧⌘F** or click the filter button at the bottom right of the sidebar for
-  [Focus Mode](docs/guide.md#focus-mode): only LIVE, RUNNING and UNREAD
-  conversations are listed. Search narrows that list. Not in v0.2.0.
+  [Focus Mode](docs/guide.md#focus-mode): LIVE, RUNNING and UNREAD conversations,
+  plus active or unreviewed scheduled sessions in current source. Search narrows that list.
 
 Browsing doesn't change session files. Starting or resuming a session requires
 [Freehand](https://github.com/microsoft/FreeHand); the current integration targets

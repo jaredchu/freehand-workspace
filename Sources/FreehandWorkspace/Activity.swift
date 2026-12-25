@@ -12,10 +12,11 @@ struct ActivityItem: Identifiable, Equatable {
     }
 
     enum Category: Int, CaseIterable {
-        case unread, working, idle, stopping, shells
+        case attention, unread, working, idle, stopping, shells
 
         var title: String {
             switch self {
+            case .attention: return "Needs Attention"
             case .unread: return "Unread"
             case .working: return "Working"
             case .idle: return "Idle"
@@ -77,16 +78,84 @@ struct ActivityItem: Identifiable, Equatable {
     }
 }
 
+/// Only visible, unmatched saved sessions are offered. Carry the exact run and catalog reference
+/// through menu tracking and confirmation rather than resolving stale choices by session ID alone.
+struct ScheduledActivity: Identifiable, Equatable {
+    struct ID: Hashable {
+        let ref: LocalSession.Ref
+        let run: ScheduledRun
+    }
+    let id: ID
+    let project: String
+    let title: String
+    var date: Date { id.run.finished ?? id.run.started }
+    var category: ActivityItem.Category {
+        switch id.run.outcome {
+        case .running: return .working
+        case .completed: return .unread
+        case .failed, .interrupted: return .attention
+        }
+    }
+
+    static func items(visible: [LocalSession], runs: [String: ScheduledRun], reads: ScheduledReads,
+                      hasTab: (LocalSession) -> Bool) -> [Self] {
+        visible.compactMap { session in
+            guard let run = runs[session.id], run.outcome == .running || reads.isUnread(run, sessionID: session.id),
+                  !hasTab(session) else { return nil }
+            // projectName can fall back to the whole cwd when its last component is blank.
+            let name = TextSafety.singleLine((session.projectName as NSString).lastPathComponent)
+            let project = name.isEmpty || name == "/" ? "Project" : name
+            return Self(id: ID(ref: session.ref, run: run), project: project, title: session.displayTitle)
+        }.sorted { $0.date == $1.date ? $0.id.ref.id < $1.id.ref.id : $0.date < $1.date }
+    }
+
+    static func results(_ requested: Set<ID>, current: [Self]) -> [String: ScheduledRun] {
+        var results: [String: ScheduledRun] = [:]
+        for item in current where item.id.run.outcome != .running && requested.contains(item.id) {
+            results[item.id.ref.id] = item.id.run
+        }
+        return results
+    }
+}
+
+/// A saved result is not a terminal. Keep its identity, status and actions separate even in a shared section.
+enum ActivityRow: Identifiable {
+    case terminal(ActivityItem)
+    case scheduled(ScheduledActivity, distinction: String?)
+    enum ID: Hashable {
+        case terminal(ActivityItem.ID)
+        case scheduled(ScheduledActivity.ID)
+    }
+    var id: ID {
+        switch self {
+        case .terminal(let item): return .terminal(item.id)
+        case .scheduled(let item, _): return .scheduled(item.id)
+        }
+    }
+    var category: ActivityItem.Category {
+        switch self {
+        case .terminal(let item): return item.category
+        case .scheduled(let item, _): return item.category
+        }
+    }
+}
+
 /// Counts for the toolbar label. Shells are counted on their own, never as live conversations.
 struct ActivitySummary: Equatable {
     let conversations: TerminalSummary
     let shells: Int
 
-    var isEmpty: Bool { conversations.open == 0 && shells == 0 }
+    var scheduledRunning = 0
+    var scheduledUnread = 0
+    var attention = 0
+    var running: Int { conversations.running + scheduledRunning }
+    var unread: Int { conversations.unread + scheduledUnread }
+    var isEmpty: Bool { conversations.open == 0 && shells == 0 && running == 0 && unread == 0 && attention == 0 }
 
     /// "3 live · 1 running · 1 unread · 1 shell".
     var label: String {
-        var parts = [conversations.label].filter { !$0.isEmpty }
+        var parts = [conversations.label(extraRunning: scheduledRunning, extraUnread: scheduledUnread)].filter { !$0.isEmpty }
+        if attention > 0 { parts.append("\(attention) to review") }
         if shells > 0 { parts.append(shells == 1 ? "1 shell" : "\(shells) shells") }
         return parts.joined(separator: " · ")
     }
@@ -174,12 +243,48 @@ extension ResumeController {
     }
 
     var activitySummary: ActivitySummary {
-        Activity.summary(terminals: terminals, shells: Array(shells.values))
+        var summary = Activity.summary(terminals: terminals, shells: Array(shells.values))
+        for item in scheduledActivity {
+            switch item.id.run.outcome {
+            case .running: summary.scheduledRunning += 1
+            case .completed: summary.scheduledUnread += 1
+            case .failed, .interrupted: summary.attention += 1
+            }
+        }
+        return summary
+    }
+
+    /// Stable sort retains the live queue's tie order and the existing order outside Unread.
+    var activityRows: [ActivityRow] {
+        let live = activityItems.map(ActivityRow.terminal)
+        guard !scheduledActivity.isEmpty else { return live }
+        let keys = scheduledActivity.map { "\($0.project)\u{0}\($0.title)" }
+        var counts = [String: Int]()
+        for key in keys { counts[key, default: 0] += 1 }
+        let saved = zip(scheduledActivity, keys).map { item, key in
+            ActivityRow.scheduled(item, distinction: counts[key] == 1 ? nil : item.id.ref.id)
+        }
+        func date(_ row: ActivityRow) -> Date {
+            switch row {
+            case .scheduled(let item, _): return item.date
+            case .terminal(let item):
+                if case .conversation(let id) = item.target { return unreadOrder.since[id] ?? .distantPast }
+                return .distantPast
+            }
+        }
+        return (live + saved).sorted { a, b in
+            if a.category != b.category { return a.category.rawValue < b.category.rawValue }
+            return a.category == .unread && date(a) < date(b)
+        }
+    }
+
+    var firstUnreadActivity: ActivityRow? {
+        activityRows.first { $0.category == .unread }
     }
 }
 
 /// Menu entries shared by the toolbar control and the Workspace menu. Opening a menu changes nothing; only choosing an
-/// entry shows it (never launching anything), and only showing a conversation marks it read.
+/// entry shows it (never launching anything). Bulk review requires a separate confirmation.
 struct ActivityMenuContent: View {
     @ObservedObject var controller: ResumeController
     let choose: (ActivityItem.Target) -> Void
@@ -187,19 +292,32 @@ struct ActivityMenuContent: View {
     var jump = true
 
     var body: some View {
-        let items = controller.activityItems
-        if jump, controller.oldestUnread != nil {
+        let items = controller.activityRows
+        let results = Set(controller.scheduledActivity.filter { $0.category != .working }.map(\.id))
+        if jump, items.contains(where: { $0.category == .unread }) {
             Button("Jump to Oldest Unread (⇧⌘U)") { controller.jumpToUnread.send() }
-            Divider()
         }
+        if !results.isEmpty {
+            Button("Mark All Scheduled Results as Reviewed…") { controller.reviewScheduled.send(results) }
+        }
+        if !results.isEmpty || (jump && controller.activitySummary.unread > 0) { Divider() }
         ForEach(ActivityItem.Category.allCases, id: \.self) { category in
             let members = items.filter { $0.category == category }
             if !members.isEmpty {
                 Section(category.title) {
-                    ForEach(members) { item in
-                        Button(item.label) { item.perform(in: controller, choose: choose) }
-                            .disabled(!item.selectable)
-                            .accessibilityLabel(item.label)
+                    ForEach(members) { row in
+                        switch row {
+                        case .terminal(let item):
+                            Button(item.label) { item.perform(in: controller, choose: choose) }
+                                .disabled(!item.selectable)
+                                .accessibilityLabel(item.label)
+                        case .scheduled(let item, let distinction):
+                            let suffix = distinction.map { " (\($0))" } ?? ""
+                            let label = "\(item.project) / \(item.title)\(suffix) — Scheduled · \(item.id.run.outcome.title)"
+                            Button { controller.openScheduled.send(item.id) } label: {
+                                Label(label, systemImage: "calendar")
+                            }
+                        }
                     }
                 }
             }
@@ -207,7 +325,7 @@ struct ActivityMenuContent: View {
     }
 }
 
-/// The toolbar Activity control: hidden while nothing runs. It fits its label to the space (full counts, glyph counts,
+/// The toolbar Activity control: hidden while empty. It fits its label to the space (full counts, glyph counts,
 /// icon) so it stays usable beside the sidebar buttons and with the sidebar collapsed.
 struct ActivityControl: View {
     @ObservedObject var controller: ResumeController
@@ -230,20 +348,24 @@ struct ActivityControl: View {
             .menuIndicator(.hidden)
             .fixedSize(horizontal: false, vertical: true)
             .disabled(!controller.canSwitch)
-            .help("Activity: \(summary.label). Unread first; choose one to show it. Opening this menu marks nothing read.")
+            .help("Activity: \(summary.label). Choose an entry to show it. Opening this menu marks nothing read.")
             .accessibilityLabel("Activity: \(summary.label)")
         }
     }
 
     private func compact(_ summary: ActivitySummary) -> some View {
         HStack(spacing: 4) {
-            if summary.conversations.unread > 0 {
-                TerminalStatusGlyph(status: .unread)
-                Text("\(summary.conversations.unread)")
+            if summary.attention > 0 {
+                Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                Text("\(summary.attention)")
             }
-            if summary.conversations.running > 0 {
+            if summary.unread > 0 {
+                TerminalStatusGlyph(status: .unread)
+                Text("\(summary.unread)")
+            }
+            if summary.running > 0 {
                 TerminalStatusGlyph(status: .running)
-                Text("\(summary.conversations.running)")
+                Text("\(summary.running)")
             }
             if summary.conversations.open > 0 {
                 TerminalStatusGlyph(status: summary.conversations.top == .stopping ? .stopping : .live)

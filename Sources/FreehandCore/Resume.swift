@@ -25,7 +25,7 @@ public struct ResumePlan: Equatable, Sendable {
     ]
     static let staleTerminalPrefixes = ["ITERM_", "KITTY_", "WEZTERM_", "ALACRITTY_", "GHOSTTY_", "KONSOLE_"]
 
-    /// The app's environment (so the CLI keeps PATH, credentials and so on) minus stale terminal
+    /// The app's environment (including credentials and path precedence) minus stale terminal
     /// variables, with `PWD`, `FREEHAND_HOME` and `TERM` set. Sorted `NAME=value` items.
     public func embeddedEnvironment(from base: [String: String]) -> [String] {
         Self.environment(from: base, cwd: cwd, freehandHome: freehandHome)
@@ -36,6 +36,15 @@ public struct ResumePlan: Equatable, Sendable {
         var environment = base.filter { key, _ in
             !key.isEmpty && !key.contains("=") && !Self.staleTerminalVariables.contains(key)
                 && !Self.staleTerminalPrefixes.contains(where: { key.hasPrefix($0) })
+        }
+        // Finder may omit ~/.local/bin, where users install Freehand and companion tools.
+        let bin = (NSHomeDirectory() as NSString).appendingPathComponent(".local/bin")
+        if bin.hasPrefix("/"), !bin.contains(":") {
+            let path = environment["PATH"] ?? ""
+            if !path.split(separator: ":").contains(Substring(bin)) {
+                let basePath = path.isEmpty ? "/usr/bin:/bin:/usr/sbin:/sbin" : path
+                environment["PATH"] = basePath + ":" + bin
+            }
         }
         environment["PWD"] = cwd
         environment["FREEHAND_HOME"] = freehandHome
