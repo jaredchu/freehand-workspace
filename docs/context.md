@@ -9,7 +9,7 @@ desktop workspace.
 
 ## Next session
 
-**Source only, December 25:** Moving a confirmed session to Trash now removes
+**Build 19 staged locally, December 25 (not installed):** Moving a confirmed session to Trash now removes
 its ID from the pending sync checks. Build 18 could retry discovery after an
 intentional deletion. The regression test reproduced a scheduled retry before
 the fix. This change is not in the installed app.
@@ -126,7 +126,19 @@ All 238 tests passed again during staging. The signed arm64 release build
 passed strict signature, isolated demo, replacement, changed-bundle and two
 relaunch checks. The Build 17 NAS backup passed a test restore. On December 25,
 the installed app passed strict signature verification, its bundle digest matched the
-installation receipt and the recorded build inputs matched source. No release.
+installation receipt and the recorded build inputs matched source before the
+December 25 Trash sync fix. No release.
+
+Local Build 19 uses the application sources from `329474d`. The ad hoc signed
+arm64 build passed strict signature verification and an isolated demo launch.
+Disposable copies passed normal replacement, changed-app refusal and two relaunch
+checks. Build 18 remains installed; no update is scheduled.
+
+During a source archive rehearsal on macOS, the split-width Activity test
+once still saw a stopping shell after its process and foreground job exited.
+The test now also waits for the controller to mark the attached shell ended
+before checking that Activity omits it. Ten focused repeats passed. This
+changes no application behavior.
 
 **Next:** The [Activity follow-ups](#feature-backlog) remain open. Binary
 distribution is a separate [decision](#next-decision).
