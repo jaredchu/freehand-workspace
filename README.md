@@ -79,12 +79,15 @@ session IDs and folders, not message text. Select a conversation to preview it.
   you’re using can stay in front instead.
 - The current source (not v0.2.0) replaces the terminal tabs with an
   [**Activity** menu](docs/guide.md#activity) at the top of the window. It lists
-  unread, running and idle conversations and project shells. If you use Freehand
+  questions, unread, running and idle conversations and project shells. If you use Freehand
   Scheduler, it also lists running jobs with saved sessions and results awaiting
   review across projects. Switch a running conversation between **History** and **Live**
   in its header.
 - In the current source, **⌘-click** [web links and file locations](docs/guide.md#links-and-file-locations)
   to open a browser or reveal an item in Finder. Plain clicks never open links.
+- [Drag files or folders from Finder](docs/guide.md#drop-files-into-chat) onto a live
+  Freehand chat to insert their paths. Freehand 0.2.0 can attach images instead.
+  Review the draft before pressing Return. Available in source after v0.5.0.
 - Press **⌘V** at the embedded Freehand prompt to [paste text or a screenshot](docs/guide.md#paste-an-image)
   in the current source. **⌃V** explicitly pastes an image in Freehand 0.1.5,
   including with older Workspace builds.
@@ -94,18 +97,21 @@ session IDs and folders, not message text. Select a conversation to preview it.
 - **New Session** starts Freehand in the project folder. The new row appears
   first and follows the session title when Workspace finds a single match.
   See [how Workspace matches sessions](docs/guide.md#new-session).
+- With Freehand 0.2.0 in current source, **WAITING** means the turn is paused for
+  your answer. **QUESTION** means Freehand can keep working. Select the session
+  and press **F2** in Live to respond. [Sidebar status](docs/guide.md#sidebar-status)
 - **RUNNING** means a turn is in progress. **UNREAD** means a turn ended while
   you were away, not that it succeeded. The current source also shows an unread
   count in the Dock. Press **⇧⌘U** to jump to the oldest unread conversation.
   See [status](docs/guide.md#sidebar-status) and [alerts](docs/guide.md#unread-alerts).
 - Press **⇧⌘F** or click the filter button at the bottom right of the sidebar for
-  [Focus Mode](docs/guide.md#focus-mode): LIVE, RUNNING and UNREAD conversations,
+  [Focus Mode](docs/guide.md#focus-mode): LIVE, RUNNING, WAITING, QUESTION and UNREAD conversations,
   plus active or unreviewed scheduled sessions in current source. Search narrows that list.
 
 Browsing doesn't change session files. Starting or resuming a session requires
-[Freehand](https://github.com/microsoft/FreeHand); the current integration targets
-0.1.5. **Hide Project** and **Add Project Folder** change Freehand’s shared
-project list. [Project settings and undo](docs/guide.md#freehands-project-settings)
+[Freehand](https://github.com/microsoft/FreeHand); the session format integration targets
+0.1.5, and the question badges recognize the 0.2.0 terminal prompts.
+**Hide Project** and **Add Project Folder** change Freehand’s shared project list. [Project settings and undo](docs/guide.md#freehands-project-settings)
 
 ## Support and development
 

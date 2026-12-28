@@ -21,7 +21,7 @@ enum TurnSample: Equatable, Sendable {
 /// A turn counts as finished after two `released` samples in a row following a `held` one, so a child that closes its files
 /// while it exits is not reported as a completed turn (its exit ends the tab first). A finished turn is unread unless the
 /// tab was shown (selected while the app is active) at either of those samples or acknowledged in between. `unknown`
-/// changes nothing. Turns shorter than the sample interval can be missed.
+/// leaves the lock phase unchanged. A banner can change independently. Turns shorter than the sample interval can be missed.
 struct TurnActivity: Equatable, Sendable {
     enum Phase: Equatable, Sendable {
         case idle
@@ -34,14 +34,18 @@ struct TurnActivity: Equatable, Sendable {
     /// A turn finished while the tab was not shown, and the tab has not been shown since.
     private(set) var unread = false
 
+    /// Independent of the lock phase and of whether a finished turn has been seen.
+    private(set) var question: QuestionPrompt?
+
     /// Running, or not yet confirmed finished.
     var isRunning: Bool { phase != .idle }
 
     /// Applies one sample. `seen`: the tab was shown when the sample was taken or is shown now. Returns whether anything
     /// changed, so unchanged state is not republished.
     @discardableResult
-    mutating func observe(_ sample: TurnSample, seen: Bool) -> Bool {
+    mutating func observe(_ sample: TurnSample, seen: Bool, question: QuestionPrompt? = nil) -> Bool {
         let before = self
+        self.question = question
         switch (sample, phase) {
         case (.unknown, _), (.released, .idle):
             break
@@ -74,12 +78,13 @@ struct TurnActivity: Equatable, Sendable {
     }
 }
 
-/// What a tab shows. One value for the tab strip, the terminal header, sidebar rows, project headers and the footer menu.
+/// One badge per live session, shared by the sidebar, project headers and Activity.
 enum TerminalStatus: Equatable, Sendable {
     /// Process open, no turn seen running.
     case live
     /// Freehand holds its session lock: a turn is running.
     case running
+    case waiting, question
     /// A turn finished (or was interrupted) while the tab was not shown.
     case unread
     case stopping
@@ -89,6 +94,8 @@ enum TerminalStatus: Equatable, Sendable {
         switch self {
         case .live: return "LIVE"
         case .running: return "RUNNING"
+        case .waiting: return "WAITING"
+        case .question: return "QUESTION"
         case .unread: return "UNREAD"
         case .stopping: return "STOPPING…"
         case .ended: return "ENDED"
@@ -99,6 +106,8 @@ enum TerminalStatus: Equatable, Sendable {
         switch self {
         case .live: return "Freehand open"
         case .running: return "turn running"
+        case .waiting: return "waiting for your answer"
+        case .question: return "question for you"
         case .unread: return "turn finished, unread"
         case .stopping: return "stopping"
         case .ended: return "ended"
@@ -109,6 +118,8 @@ enum TerminalStatus: Equatable, Sendable {
         switch self {
         case .live: return "LIVE: Freehand's process is open and no turn is seen running."
         case .running: return "RUNNING: Freehand is working on a turn (its session lock is open). Best effort: very short turns can be missed."
+        case .waiting: return "WAITING: Freehand has paused for your answer. Press F2 in the live terminal to respond."
+        case .question: return "QUESTION: Freehand asked a question and can continue working. Press F2 in the live terminal to respond."
         case .unread: return "Turn finished · unread. Cleared when this conversation's live terminal is shown. Finished also covers an interrupted turn."
         case .stopping: return "STOPPING…: Freehand is being stopped from the app."
         case .ended: return "ENDED: Freehand's process has ended."

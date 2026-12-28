@@ -16,6 +16,17 @@ final class OutputActivity: @unchecked Sendable {
     private let lock = NSLock()
     private var armed = false
     private var current: UInt64 = 0
+    private var promptChanged = true
+
+    /// Independent of the unseen output flag. Even a shown or already marked terminal
+    /// can draw or clear a question. Skip inspecting unchanged screens between batches.
+    func takePromptChange() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let changed = promptChanged
+        promptChanged = false
+        return changed
+    }
 
     func setArmed(_ value: Bool) {
         lock.lock()
@@ -54,6 +65,7 @@ final class OutputActivity: @unchecked Sendable {
     func fire() -> UInt64? {
         lock.lock()
         defer { lock.unlock() }
+        promptChanged = true
         guard armed else { return nil }
         armed = false
         return current
@@ -250,6 +262,34 @@ final class FreehandTerminalView: WorkspaceTerminalView {
         setProcessOutputHandler(nil)
     }
 
+    // MARK: Finder drops (never registered on Project Terminal)
+
+    var acceptsFileDrop: (() -> Bool)?
+
+    private var canDropFiles: Bool {
+        window != nil && window?.attachedSheet == nil && !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty &&
+            acceptsFileDrop?() == true && process.running && !hasMarkedText() &&
+            terminalInputStateSnapshot()?.bracketedPasteMode == true
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard sender.draggingDestinationWindow === window, sender.draggingSourceOperationMask.contains(.copy), canDropFiles,
+              sender.draggingPasteboard.availableType(from: [.fileURL]) != nil else { return [] }
+        return .copy
+    }
+
+    /// Reading drag data and moving focus can run other app code. Recheck the
+    /// destination immediately before using this view's own paste channel.
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard draggingEntered(sender) == .copy, let window,
+              let pastes = ChatFileDrop.pastes(from: sender.draggingPasteboard), canDropFiles, self.window === window,
+              window.makeFirstResponder(self), window.firstResponder === self else { return false }
+        onPaneClick?()
+        guard canDropFiles, window.firstResponder === self else { return false }
+        for text in pastes { pasteText(text) }
+        return true
+    }
+
     // MARK: Prompt input
 
     /// Apple Vietnamese keeps the current word marked until a word boundary. SwiftTerm
@@ -426,11 +466,20 @@ struct EmbeddedTerminal: Identifiable {
     /// Its created session is looked for while the child runs (and, after exit, by its `FinishingSession`).
     var needsSessionSync: Bool { sync != nil }
 
-    /// What every view shows for this tab. Stopping wins; then a running turn, then an unread finished one.
+    /// A pending question takes the badge, not the unread queue or completion alert.
+    var hasUnreadTurn: Bool { state == .running && !turn.isRunning && turn.unread }
+    var showsNewOutput: Bool { unseenOutput && !hasUnreadTurn }
+
+    /// What every view shows for this tab. Stopping always wins.
     var status: TerminalStatus {
         switch state {
         case .stopping: return .stopping
-        case .running: return turn.isRunning ? .running : (turn.unread ? .unread : .live)
+        case .running:
+            switch turn.question {
+            case .waiting: return .waiting
+            case .question: return .question
+            case nil: return turn.isRunning ? .running : (turn.unread ? .unread : .live)
+            }
         }
     }
 
@@ -493,6 +542,8 @@ extension TerminalStatus {
         switch self {
         case .live: return .green
         case .running: return .blue
+        case .waiting: return .orange
+        case .question: return .teal
         case .unread: return .purple
         case .stopping: return .orange
         case .ended: return .secondary
@@ -1152,6 +1203,11 @@ final class ResumeController: ObservableObject {
             guard let self, let view, terminal === view, shellInput != nil else { return }
             shellInput = nil
         }
+        view.acceptsFileDrop = { [weak self, weak view] in
+            guard let self, let view, canSwitch, let selected else { return false }
+            return selected.view === view && selected.state == .running
+        }
+        view.registerForDraggedTypes([.fileURL])
         view.watchOutput()
         var entry = EmbeddedTerminal(id: id, serial: serial, launch: launch, view: view, state: .running)
         view.linkDirectory = entry.cwd
@@ -1189,6 +1245,8 @@ final class ResumeController: ObservableObject {
         /// The tab was shown when the round started.
         let seen: Bool
         let visits: UInt64
+        var promptChanged = false
+        var previousQuestion: QuestionPrompt?
     }
 
     /// Every terminal is reachable independently of the sidebar. Recheck the guard at dispatch
@@ -1203,7 +1261,7 @@ final class ResumeController: ObservableObject {
 
     private func updateUnread() {
         let count = unreadOrder.ids.count
-        let added = unreadOrder.update(terminals.compactMap { $0.status == .unread ? $0.id : nil })
+        let added = unreadOrder.update(terminals.compactMap { $0.hasUnreadTurn ? $0.id : nil })
         if count != unreadOrder.ids.count { alerts.showCount(unreadOrder.ids.count) }
         guard !quitPending else { return }
         for id in added {
@@ -1264,34 +1322,39 @@ final class ResumeController: ObservableObject {
             let pid = entry.view.process.shellPid
             guard entry.state == .running, entry.view.process.running, pid > 0 else { return nil }
             return TurnTarget(id: entry.id, view: entry.view, pid: pid, freehandHome: entry.freehandHome,
-                              seen: isAttended(entry.id), visits: entry.view.turnVisits)
+                              seen: isAttended(entry.id), visits: entry.view.turnVisits,
+                              promptChanged: entry.view.activity.takePromptChange(), previousQuestion: entry.turn.question)
         }
         guard !targets.isEmpty else { return true }
         let probe = probeTurn
-        let requests = targets.map { (pid: $0.pid, home: $0.freehandHome) }
-        let samples = await Task.detached(priority: .utility) { () -> [TurnSample] in
+        let samples = await Task.detached(priority: .utility) { () -> [(TurnSample, QuestionPrompt?)] in
             var roots: [String: [String]] = [:]
-            return requests.map { request -> TurnSample in
-                let resolved = roots[request.home] ?? TurnProbe.sessionRoots(freehandHome: request.home)
-                roots[request.home] = resolved
-                return probe(TurnProbe.Request(pid: request.pid, sessionRoots: resolved))
+            return targets.map { target in
+                let home = target.freehandHome
+                let resolved = roots[home] ?? TurnProbe.sessionRoots(freehandHome: home)
+                roots[home] = resolved
+                let turn = probe(TurnProbe.Request(pid: target.pid, sessionRoots: resolved))
+                let question = target.promptChanged ? QuestionPrompt.sample(target.view) : target.previousQuestion
+                return (turn, question)
             }
         }.value
         guard generation == turnPollGeneration, !Task.isCancelled else { return false }
-        for (target, sample) in zip(targets, samples) { applyTurn(sample, to: target) }
+        for (target, (turn, question)) in zip(targets, samples) {
+            applyTurn(turn, question: question, to: target)
+        }
         return true
     }
 
     /// Applies a sample only if its tab is still the same running child: same tab ID and view, process still running
     /// with the same positive ID. A tab closed, ended, stopping or replaced since changes nothing, and unchanged state is
     /// not republished. The sample counts as seen if the tab was shown at any time during this round.
-    func applyTurn(_ sample: TurnSample, to target: TurnTarget) {
+    func applyTurn(_ sample: TurnSample, question: QuestionPrompt? = nil, to target: TurnTarget) {
         guard let index = terminals.firstIndex(where: { $0.view === target.view }), terminals[index].id == target.id,
               terminals[index].state == .running, target.view.process.running,
               target.view.process.shellPid == target.pid else { return }
         var turn = terminals[index].turn
         let seen = target.seen || isAttended(target.id) || target.visits != target.view.turnVisits
-        if turn.observe(sample, seen: seen) { terminals[index].turn = turn }
+        if turn.observe(sample, seen: seen, question: question) { terminals[index].turn = turn }
     }
 
     /// Refresh also picks up a `/rename` performed in Freehand, without reopening the terminal.
@@ -2000,13 +2063,15 @@ struct TerminalHost: NSViewRepresentable {
     static func dismantleNSView(_ container: TerminalContainer, coordinator: ()) { container.detach() }
 }
 
-/// A dot in the status color, or a check for an unread finished turn. Decoration; the badge or row carries the label.
+/// A question mark, unread check or dot in the status color. Decoration; the badge or row carries the label.
 struct TerminalStatusGlyph: View {
     let status: TerminalStatus
 
     var body: some View {
         Group {
-            if status == .unread {
+            if status == .waiting || status == .question {
+                Image(systemName: status == .waiting ? "questionmark.circle.fill" : "questionmark.circle").font(.system(size: 10, weight: .bold))
+            } else if status == .unread {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 9, weight: .bold))
             } else {
                 Circle().frame(width: 6, height: 6)
@@ -2038,6 +2103,8 @@ struct TerminalSummary: Equatable {
     let stopping: Int
     let running: Int
     let unread: Int
+    let waiting: Int
+    let questions: Int
     /// New output on tabs that are not already marked unread.
     let newOutput: Int
 
@@ -2045,8 +2112,10 @@ struct TerminalSummary: Equatable {
         open = entries.count
         stopping = entries.filter { $0.status == .stopping }.count
         running = entries.filter { $0.status == .running }.count
-        unread = entries.filter { $0.status == .unread }.count
-        newOutput = entries.filter { $0.unseenOutput && $0.status != .unread }.count
+        waiting = entries.filter { $0.status == .waiting }.count
+        questions = entries.filter { $0.status == .question }.count
+        unread = entries.filter(\.hasUnreadTurn).count
+        newOutput = entries.filter(\.showsNewOutput).count
     }
 
     /// Freehand processes that are open and not being stopped.
@@ -2054,6 +2123,8 @@ struct TerminalSummary: Equatable {
 
     /// Prefer unseen results and active turns. Never label a group of only stopping children as LIVE.
     var top: TerminalStatus {
+        if waiting > 0 { return .waiting }
+        if questions > 0 { return .question }
         if unread > 0 { return .unread }
         if running > 0 { return .running }
         if open == 0 { return .ended }
@@ -2067,10 +2138,12 @@ struct TerminalSummary: Equatable {
         let running = self.running + extraRunning, unread = self.unread + extraUnread
         var parts: [String] = []
         if live > 0 { parts.append("\(live) live") }
+        if waiting > 0 { parts.append("\(waiting) waiting") }
+        if questions > 0 { parts.append(questions == 1 ? "1 question" : "\(questions) questions") }
         if running > 0 { parts.append("\(running) running") }
         if unread > 0 { parts.append("\(unread) unread") }
         if stopping > 0 { parts.append("\(stopping) stopping") }
-        if self.running == 0 && self.unread == 0 && newOutput > 0 { parts.append("\(newOutput) new output") }
+        if waiting == 0 && questions == 0 && self.running == 0 && self.unread == 0 && newOutput > 0 { parts.append("\(newOutput) new output") }
         return parts.joined(separator: " · ")
     }
 }

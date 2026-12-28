@@ -62,6 +62,30 @@ private final class Recorder<Value>: @unchecked Sendable {
     var values: [Value] { lock.lock(); defer { lock.unlock() }; return stored }
 }
 
+/// Exercise AppKit's drag destination entry points without a global drag or clipboard.
+private final class FileDrag: NSObject, NSDraggingInfo {
+    let draggingPasteboard: NSPasteboard
+    let draggingDestinationWindow: NSWindow?
+    var draggingSourceOperationMask: NSDragOperation = .copy
+    init(_ board: NSPasteboard, window: NSWindow) {
+        draggingPasteboard = board
+        draggingDestinationWindow = window
+    }
+    let draggingLocation = NSPoint.zero, draggedImageLocation = NSPoint.zero
+    let draggedImage: NSImage? = nil, draggingSource: Any? = nil
+    let draggingSequenceNumber = 1
+    var draggingFormation = NSDraggingFormation.none
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 0
+    let springLoadingHighlight = NSSpringLoadingHighlight.none
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+                                searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+}
+
 /// A simulated interactive CLI: reports its session ID and pid, records each input line, exits 7 on `quit`.
 private let echoingCLI = """
 printf 'started %s %s\\n' "$2" "$$" > "$OUT_DIR/$2.started"
@@ -1357,6 +1381,51 @@ extension EmbeddedTerminalTests {
         outgoing.detach()
         XCTAssertTrue(shell.superview === standalone)
         XCTAssertTrue(window.firstResponder === shell)
+    }
+
+    @MainActor func testFileDropTargetsOnlySelectedChatAndDoesNotSubmit() async throws {
+        let box = try Sandbox(script: "printf '\\033[?2004h'\n" + echoingCLI)
+        defer { box.remove() }
+        let (owner, store, tab) = try await shellFixture(box)
+        let shell = try await launchShell(tab, owner, store)
+        let board = NSPasteboard.withUniqueName()
+        let window = makeWindow()
+        defer { board.releaseGlobally(); window.close() }
+        let view = tab.view
+        await waitFor("paste enabled") { view.terminalInputStateSnapshot()?.bracketedPasteMode == true }
+        XCTAssertTrue(view.registeredDraggedTypes.contains(.fileURL))
+        XCTAssertFalse(shell.registeredDraggedTypes.contains(.fileURL))
+        XCTAssertTrue(board.writeObjects([NSURL(fileURLWithPath: "/tmp/a b.md"), NSURL(fileURLWithPath: "/tmp/pic.png")]))
+        let drag = FileDrag(board, window: window)
+        XCTAssertFalse(view.performDragOperation(drag), "detached view")
+        window.contentView?.addSubview(view)
+        window.contentView?.addSubview(shell)
+        window.makeFirstResponder(shell)
+        owner.select(nil)
+        XCTAssertFalse(view.performDragOperation(drag), "stale target")
+        XCTAssertTrue(owner.select(tab.id))
+        drag.draggingSourceOperationMask = .move
+        XCTAssertEqual(view.draggingEntered(drag), [])
+        XCTAssertFalse(view.performDragOperation(drag))
+        drag.draggingSourceOperationMask = .copy
+        XCTAssertEqual(view.draggingEntered(drag), .copy)
+        owner.requestStop(tab.id)
+        XCTAssertFalse(view.performDragOperation(drag), "Stop confirmation started during the drag")
+        owner.cancelStop()
+        XCTAssertTrue(view.performDragOperation(drag))
+        XCTAssertTrue(window.firstResponder === view)
+        XCTAssertNil(owner.shellInput)
+        await waitFor("draft echo") { view.visibleRowsText(0..<8).joined().contains("pic.png") }
+        XCTAssertEqual(box.contents(tab.id, "input"), "", "no Return sent")
+        view.send(txt: "\r")
+        await waitFor("submitted by test") { !box.contents(tab.id, "input").isEmpty }
+        XCTAssertEqual(box.contents(tab.id, "input"), "\u{1b}[200~'/tmp/a b.md' \u{1b}[201~\u{1b}[200~'/tmp/pic.png' \u{1b}[201~\n")
+        view.feed(text: "\u{1b}[?2004l")
+        XCTAssertFalse(view.performDragOperation(drag), "do not type raw keys while paste is disabled")
+        view.send(txt: "quit\r")
+        shell.send(txt: "exit\r")
+        await waitFor("both exit") { !owner.hasChild }
+        XCTAssertFalse(view.performDragOperation(drag))
     }
 
     @MainActor func testShellMountCannotCaptureConversationPaste() async throws {

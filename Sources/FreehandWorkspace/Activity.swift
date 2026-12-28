@@ -12,10 +12,11 @@ struct ActivityItem: Identifiable, Equatable {
     }
 
     enum Category: Int, CaseIterable {
-        case attention, unread, working, idle, stopping, shells
+        case questions, attention, unread, working, idle, stopping, shells
 
         var title: String {
             switch self {
+            case .questions: return "Questions"
             case .attention: return "Needs Attention"
             case .unread: return "Unread"
             case .working: return "Working"
@@ -68,6 +69,7 @@ struct ActivityItem: Identifiable, Equatable {
         switch target {
         case .conversation:
             text += " — \(status.label)"
+            if category == .unread && status != .unread { text += " · unread" }
             if newOutput { text += " · new output" }
         case .shell:
             text += alone ? " — Freehand exited" : ""
@@ -162,13 +164,16 @@ struct ActivitySummary: Equatable {
 }
 
 enum Activity {
-    /// Unread conversations first, oldest unread first (`unreadOrder`), then working, idle and stopping ones in opening
+    /// Questions first, then unread conversations oldest first (`unreadOrder`), then working, idle and stopping ones in opening
     /// order, then running and stopping shells (beside Freehand or on their own) in opening order.
     /// `shown`: the entry's pane is actually displayed now (not merely its conversation selected).
     static func items(terminals: [EmbeddedTerminal], unreadOrder: [String], shells: [ProjectShell],
                       shown: (ActivityItem.Target) -> Bool) -> [ActivityItem] {
         func category(_ entry: EmbeddedTerminal) -> ActivityItem.Category {
+            // A question may outlast a turn. Keep the finished result in unread order for ⇧⌘U.
+            if entry.hasUnreadTurn { return .unread }
             switch entry.status {
+            case .waiting, .question: return .questions
             case .unread: return .unread
             case .running: return .working
             case .stopping: return .stopping
@@ -179,6 +184,7 @@ enum Activity {
         let ordered = terminals.enumerated().sorted { lhs, rhs in
             let (a, b) = (category(lhs.element), category(rhs.element))
             if a != b { return a.rawValue < b.rawValue }
+            if a == .questions, lhs.element.status != rhs.element.status { return lhs.element.status == .waiting }
             if a == .unread, let x = rank[lhs.element.id], let y = rank[rhs.element.id], x != y { return x < y }
             return lhs.offset < rhs.offset
         }.map(\.element)
@@ -186,7 +192,7 @@ enum Activity {
         let conversations = ordered.map { entry -> ActivityItem in
             ActivityItem(target: .conversation(entry.id), category: category(entry), project: entry.projectName,
                          title: entry.title, distinction: distinctions[terminals.firstIndex { $0.id == entry.id }!],
-                         status: entry.status, newOutput: entry.unseenOutput && entry.status != .unread,
+                         status: entry.status, newOutput: entry.showsNewOutput,
                          shown: shown(.conversation(entry.id)), alone: false, runSerial: entry.serial)
         }
         let live = shells.filter(\.live).sorted { $0.id < $1.id }
@@ -355,6 +361,14 @@ struct ActivityControl: View {
 
     private func compact(_ summary: ActivitySummary) -> some View {
         HStack(spacing: 4) {
+            if summary.conversations.waiting > 0 {
+                TerminalStatusGlyph(status: .waiting)
+                Text("\(summary.conversations.waiting)")
+            }
+            if summary.conversations.questions > 0 {
+                TerminalStatusGlyph(status: .question)
+                Text("\(summary.conversations.questions)")
+            }
             if summary.attention > 0 {
                 Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
                 Text("\(summary.attention)")

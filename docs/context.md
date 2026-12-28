@@ -9,6 +9,15 @@ desktop workspace.
 
 ## Next session
 
+[Local installation record omitted.]
+
+**Question badges (December 28, local Build 20 staged after v0.5.0).** Embedded Freehand
+0.2.0 sessions show [WAITING or QUESTION](guide.md#sidebar-status) in the
+sidebar, Focus and Activity. See [detection and checks](#activity-indicators).
+Check physical F2/F3 in daily use. No public binary release.
+
+[Local installation record omitted.]
+
 **[v0.5.0 source prerelease](release-0.5.0.md), December 25:** The clean
 archive test of `a9bc02f` passed 239 tests. Build 19 uses the same app
 inputs. A test restore of the Build 18 backup matched the installed bundle
@@ -62,6 +71,20 @@ Local Build 19 uses the application sources from `329474d`. The ad hoc signed
 arm64 build passed strict signature verification and an isolated demo launch.
 Disposable copies passed normal replacement, changed-app refusal and two relaunch
 checks. Build 18 was still installed at staging.
+
+Local Build 20 uses the reviewed working tree on `66f0f8a` with the question
+badges. All other build inputs match Build 19. The ad hoc signed arm64 release
+build passed strict signature and isolated demo checks. Disposable installer
+checks covered replacement, changed-bundle refusal and two relaunch cases.
+The Build 19 rollback set passed a test restore with matching digest and signature.
+
+Local Build 21 adds Finder drops to Build 20. Only `ChatFileDrop.swift` and
+`EmbeddedTerminal.swift` differ among the build inputs. All 247 Swift tests
+and independent feature review passed. The ad hoc signed arm64 release build
+passed strict signature and isolated demo checks. The unchanged Build 19
+rollback set passed another test restore. Disposable copies verified replacement,
+changed-app refusal, two pre-swap relaunch checks and retention of the old app
+on a simulated restart immediately after the swap.
 
 During a source archive rehearsal on macOS, the split-width Activity test
 once still saw a stopping shell after its process and foreground job exited.
@@ -246,7 +269,7 @@ built together on the approved design.
 **Focus Mode:** [FW-011](../tickets/011-focus-mode.md) is implemented in current
 source only (not v0.2.0, not Build 8). See the [guide](guide.md#focus-mode).
 
-- Original FW-011 decision (extended for [scheduled work](#activity-indicators)): a sidebar-only filter. A neutral filter icon (filled when on) at
+- Original FW-011 decision (extended for [scheduled work and questions](#activity-indicators)): a sidebar-only filter. A neutral filter icon (filled when on) at
   the bottom right of the sidebar and ⇧⌘F list only rows whose status is LIVE, RUNNING or UNREAD, using
   each row's own lookup (`tab(forSession:in:)`; a placeholder uses its tab).
   STOPPING…, History only, shells and empty or pinned-only projects are omitted.
@@ -308,6 +331,24 @@ focus and drafts. Copy used a private pasteboard.
 The earlier `NSTableView` warning did not recur in a December 17 rapid-relaunch
 fixture. Two launches in one folder had two distinct tab mappings and one entry
 per session. This does not rule out an intermittent warning.
+
+[Finder drops](guide.md#drop-files-into-chat) register only on a live Freehand
+terminal, never Project Terminal. [ChatFileDrop](../Sources/FreehandWorkspace/ChatFileDrop.swift)
+validates up to 32 local file URLs together, resolving Finder references to
+paths without reading file contents. Refuse
+control characters, ambiguous quoting, placeholder tokens and image-like
+prefixes that could attach a different file. Recheck the selected running
+view and bracketed paste, focus the target and paste each quoted path separately
+without Return. Freehand decides whether to attach an image. Like Paste, a
+drop targets the current Freehand input, not necessarily a new chat message.
+
+December 28: 247 Swift tests passed, including [private pasteboard tests](../Tests/FreehandWorkspaceTests/TerminalPasteTests.swift)
+and [AppKit drag callbacks with real PTYs](../Tests/FreehandWorkspaceTests/EmbeddedTerminalTests.swift)
+using a synthetic drag. Regression tests include real temporary file references,
+an apostrophe followed by a combining mark and quoted image names inside a
+document path. An offline Freehand 0.2.0 input editor check with a
+synthetic Markdown file, directory and PNG kept the first two paths as text,
+created one image placeholder and left the draft unsent. No model call.
 
 [Smart Paste](guide.md#paste-an-image) is a separate source-only follow-up.
 The focused live `FreehandTerminalView` checks advertised clipboard types only
@@ -430,7 +471,7 @@ See [limitations](#limitations) before interpreting results.
   → launchingNew → new tab) and the same lifecycle, under a local tab ID `new-N` that never
   changes; after exit only a view-less `FinishingSession` remains for its final looks.
   Each tab also carries a "new output while not shown" flag and, separately, a turn state
-  (running, finished unread) from
+  (running, finished unread, pending question) from
   [TurnActivity.swift](../Sources/FreehandWorkspace/TurnActivity.swift).
   [Activity.swift](../Sources/FreehandWorkspace/Activity.swift) builds the toolbar
   Activity menu from the tabs and project shells.
@@ -764,7 +805,7 @@ See [limitations](#limitations) before interpreting results.
   selected. From December 22 in source, visible running and unreviewed saved
   sessions join Focus and Activity unless a matching terminal takes priority.
   The two menus ignore search and pagination but exclude hidden scheduled rows.
-  Failures and interruptions lead under Needs Attention; ⇧⌘U merges successful
+  Failures and interruptions appear under Needs Attention; ⇧⌘U merges successful
   results by finish (or start) with live unread turns by first observation.
   Opening a scheduled entry reloads its latest History, never a terminal.
   Viewing that current page in the key window or explicitly marking a result
@@ -783,13 +824,31 @@ See [limitations](#limitations) before interpreting results.
   live new output and a blank folder name cannot expose the path in Activity.
 - Each live session has one `TerminalStatus`, used by Activity, sidebar rows and
   project headers: STOPPING… from the controller's own process events; otherwise
-  RUNNING while a turn is seen, UNREAD when one finished unseen, else LIVE (process open,
+  WAITING or QUESTION when a prompt is detected, RUNNING while a turn is seen,
+  UNREAD when one finished unseen, else LIVE (process open,
   no turn seen). ENDED remains only as the empty summary state; v0.2.0 showed it on
   retained ended tabs.
+- [QuestionPrompt](../Sources/FreehandWorkspace/QuestionPrompt.swift) recognizes the
+  active Freehand 0.2.0 `InputArea` banner, not tool calls in History. The CLI keeps
+  requests in memory. A blocking request holds the turn lock (WAITING); an
+  asynchronous one can outlast it (QUESTION). On the existing turn poll after
+  output, inspect up to 32 rows above the live cursor off the main thread, not
+  the scrolled viewport. Match a bold diamond heading and F2 or F3 hint above
+  the input rule. Retain only the kind. Selection clears unread, not a question;
+  Freehand handles answers and skips. Project headers prioritize waiting, then
+  other questions. Both statuses stay in Focus. Counts are sessions, not requests.
+- December 28: all 241 Swift tests passed, including synthetic SwiftTerm and
+  real-PTY [question tests](../Tests/FreehandWorkspaceTests/TurnActivityTests.swift).
+  An isolated replay of the installed 0.2.0 input renderer with synthetic requests
+  at 80×24 showed WAITING before and during F2 editing, QUESTION after the first
+  F3 skip, then no badge after the last skip. The same four states passed for
+  each width from 36 to 70 columns. No provider or real prompts used. Independent
+  source review passed. A partial redraw can briefly hide the badge.
 - Activity (current source, not v0.2.0): the toolbar control sits in the window's top
   control bar, above the sidebar or, when it is collapsed, above the detail pane, and is
   hidden while empty. Its label fits the width (full counts, status glyphs with
-  counts, icon). Live entries: unread conversations in unread order, then working, idle and
+  counts, icon). Live entries: Questions (blocking first), then unread conversations
+  in unread order, then working, idle and
   stopping in opening order, then live project shells (with or without their Freehand),
   counted separately. Identical project and title get the last six characters of the
   session ID (extended to time and suffix, then the full ID, when those collide) or an
@@ -798,14 +857,16 @@ See [limitations](#limitations) before interpreting results.
   the entry first, uses the same selection path as the sidebar, requests keyboard focus
   once and never launches. The Workspace menu has the same entries.
 - [Unread alerts](../Sources/FreehandWorkspace/UnreadAlerts.swift) use the same
-  tab status for the Dock count, oldest-first queue and notifications. The
-  controller reconciles the queue on terminal changes; a tab entering UNREAD
-  can generate one alert. The Workspace menu routes ⇧⌘U through the window's
+  unread turn state for the Dock count, oldest-first queue and notifications.
+  The controller reconciles the queue on terminal changes; a newly unread turn
+  can generate one alert. A question alone cannot. With a pending question,
+  an unseen finish still counts and appears once under Unread with both labels;
+  viewing the terminal returns an outstanding prompt to Questions. The Workspace menu routes ⇧⌘U through the window's
   normal tab selection path or scheduled History. Notification permission is requested only on opt-in
   in the bundled app; the preference is app-wide. macOS receives only a fixed
   heading and bounded project and tab titles, never terminal output. The bare
   SwiftPM executable does not access `UNUserNotificationCenter.current()`.
-- Turns: Freehand 0.1.5's `Agent.submit` runs each turn inside
+- Turns: Freehand 0.1.5 and 0.2.0 `Agent.submit` runs each turn inside
   `open(<session>/.state/session.lock)` with `flock(LOCK_EX|LOCK_NB)` and closes the file
   before printing its final summary. Freehand prints no bell and reports no new session ID,
   so the app watches that open file in its own children. While at least one tab's process is
@@ -832,7 +893,8 @@ See [limitations](#limitations) before interpreting results.
   results for closed, stopped, ended or replaced tabs do nothing.
 - New output: each terminal registers SwiftTerm 1.99.6's
   `LocalProcessTerminalView.setProcessOutputHandler`, which carries no data. The handler
-  only checks a lock-protected flag, armed while the tab is alive, not shown and not already
+  flags the prompt for rechecking and checks a lock-protected output flag,
+  armed while the tab is alive, not shown and not already
   marked; it fires at most once per arming, with one hop to the main thread. Each
   notification carries the tab's visibility generation, which starts anew when the tab is
   shown, ends or is closed; a notification from an earlier generation is discarded, so
@@ -840,7 +902,7 @@ See [limitations](#limitations) before interpreting results.
   Re-arming on unrelated tab updates keeps the generation. The view is captured weakly and
   the controller finds the tab by view identity, so late notifications for closed, ended or
   now-shown tabs change nothing. Showing a tab clears its mark; closing a tab removes the
-  handler. No polling, no history scans, nothing stored.
+  handler. The output mark itself needs no polling or history scans.
 
 ### Links
 
@@ -966,7 +1028,10 @@ See [limitations](#limitations) before interpreting results.
 - Activity: "new output" also counts screen redraws, cursor movement and echoed typing;
   it says nothing about whether a turn is running. Output while the window is in the
   background but the tab is shown is not marked. Marks are not kept after relaunch.
-- Turns are best effort and specific to Freehand 0.1.5's lock handling. A turn shorter
+- Question detection is a display hint, not an authoritative request API. It
+  can miss clipped, covered or changed banners, grids wider than 512 columns,
+  or be imitated by formatted output. It only follows the displayed request.
+- Turns are best effort and specific to Freehand 0.1.5 and 0.2.0 lock handling. A turn shorter
   than the 0.5 s interval can be missed; a finish shows up to about 1 s late. Only the direct
   child is checked: a `freehand` wrapper that forks the real CLI as a grandchild shows only
   LIVE. If sampling keeps failing during a turn, RUNNING stays until a later sample or the

@@ -249,20 +249,33 @@ count or switch terminals.
   source no longer repeats it in the conversation header:
   - **LIVE** (green): Freehand's process is open and no turn is seen running.
   - **RUNNING** (blue): Freehand is working on a turn.
+  - **WAITING** (orange question mark): Freehand paused the turn for your answer.
+  - **QUESTION** (teal question mark): Freehand asked for input but can continue
+    without it. The question can remain open after the turn finishes.
   - **UNREAD** (purple check): a turn finished while its terminal was not shown (help: *Turn finished ·
     unread*). It clears as soon as you show that terminal. "Finished" includes an interrupted turn;
     it says nothing about success.
   - **STOPPING…** (orange): the process is being stopped. Stopping or exiting never marks a
     turn as finished. In the current source (not v0.2.0) an exited Freehand leaves no
     terminal or entry behind; v0.2.0 kept it as an **ENDED** (grey) tab until closed.
+- **Answer a question** (current source, Freehand 0.2.0): choose the session,
+  then press **F2** in Live. Select an option or type your answer and press
+  **Enter**. **F3** skips the request; **Esc** backs out without dismissing it.
+  Showing a terminal does not answer a question. The badge follows the current
+  prompt, not the number of questions.
+- Workspace checks for Freehand’s question heading and key hint just above the
+  input box after terminal output. This is best effort: a hidden or clipped prompt,
+  a redraw or a different Freehand layout may hide the badge. Workspace retains
+  only the status from this check. Respond in Freehand, not in Workspace menus.
 - A terminal counts as shown when its Freehand view is visible in the active, key
   Workspace window. A minimized window or compact shell-only view doesn't count.
-  A completed turn stays **UNREAD** until you bring Freehand back into view.
+  A completed turn stays unread until you bring Freehand back into view, even
+  when the question mark takes the place of the unread check.
 - RUNNING comes from Freehand's own session lock: during a turn Freehand keeps
   `sessions/<id>/.state/session.lock` open. About twice a second, and only while a Freehand
   runs here, the app lists the open files of its own direct child process (never any other process)
   and looks for that file under its `FREEHAND_HOME`. It never opens, reads or locks the file,
-  reads no terminal text and keeps no paths. This is best effort: turns shorter than about half
+  and this lock check uses no terminal text and keeps no paths. This is best effort: turns shorter than about half
   a second can be missed, a finished turn is reported up to about a second late, and if the
   check fails the status stays as it was. It works the same for resumed and new sessions, also
   after `/new`. The turn indicator does not identify sessions.
@@ -274,7 +287,7 @@ count or switch terminals.
 - New-session rows come before saved history, newest first. If the project is
   no longer listed, [Activity](#activity) still has its terminals. A project
   header, even when collapsed, shows the count of open processes with one
-  glyph for the most urgent of them (UNREAD, then RUNNING, then LIVE), whatever the search shows;
+  glyph for the most urgent of them (WAITING, QUESTION, UNREAD, RUNNING, LIVE), whatever the search shows;
   hover for the counts.
 
 ### Scheduled sessions
@@ -333,7 +346,7 @@ Click the filter button at the bottom right of the sidebar. Its icon fills in
 when Focus Mode is on. **Workspace → Focus Mode** and **⇧⌘F** work even when
 the sidebar is collapsed. Available in source after v0.2.0.
 
-- Focus lists sessions that are **LIVE**, **RUNNING** or **UNREAD** here,
+- Focus lists sessions that are **LIVE**, **RUNNING**, **WAITING**, **QUESTION** or **UNREAD** here,
   including a new session before Workspace finds its saved conversation. Rows
   for [scheduled sessions](#scheduled-sessions) also appear while running or
   awaiting review in current source. **STOPPING…**, other saved History, project
@@ -363,7 +376,11 @@ available with the sidebar collapsed and disappears when there is no activity
 or scheduled result awaiting review. Its label summarizes, for example `3 live · 1 running · 1 unread · 1 shell`;
 in a narrow window it shortens to status symbols with counts, then to an icon.
 
-- Open it to see **Needs Attention** when applicable, then **Unread** conversations
+- **Questions** comes first when present, with paused sessions first. If a turn
+  finishes unseen with a question still open, its single entry appears under
+  **Unread** as **QUESTION · unread** until viewed, then returns to **Questions**.
+  It counts toward both totals. A question alone never triggers a turn alert.
+- Next are **Needs Attention** when applicable, then **Unread** conversations
   (oldest first), **Working**,
   **Idle** and **Stopping** ones, then **Project terminals**. Each entry shows the
   project, title and status, never a folder path. Identical titles get the end of
@@ -389,7 +406,7 @@ in a narrow window it shortens to status symbols with counts, then to an icon.
 ### Unread alerts
 
 In the current source (not v0.1.0), the Dock badge counts running conversations
-marked **UNREAD**, not messages or terminal output. Viewing one clears its mark.
+with unread turns, not messages, questions or terminal output. Viewing one clears its mark.
 The badge goes away when none are unread; an exit also removes the mark.
 
 - Choose **Workspace → Jump to Oldest Unread** (⇧⌘U), or the same item at the
@@ -443,6 +460,28 @@ History or pinned History. Earlier builds also opened web links on plain clicks.
   paths containing spaces in backticks or double quotes. Live detection depends
   on SwiftTerm. Use `./` for unusual filenames or dotted symbols. History avoids
   linking ambiguous code, commands, host:port text and partial bracketed paths.
+
+### Drop files into chat
+
+In the current source (after v0.5.0), drag files or folders from Finder onto
+**Live** in a running Freehand conversation. Workspace pastes one quoted
+absolute path per item at the cursor, in order. It may look up a Finder file
+reference, but doesn't read the contents, move files, change the clipboard or
+press Return. If Finder stays active, click the terminal before typing. You can
+edit the paths or add instructions before sending. The paths themselves are part of the
+message, and Freehand can use its tools to read files later.
+
+- **Images:** Freehand 0.2.0 recognizes PNG, JPEG, GIF and WebP paths and can
+  read and attach the images. Check the draft for `[Image #1]` and any warnings.
+  Freehand can also recognize image paths when you submit a message.
+- Use the normal chat prompt. Like Paste, a drop goes to Freehand’s current
+  input, which may instead be an answer field, search or a `!` command. It
+  doesn't target History, Project Terminal or a background conversation.
+- Drop up to 32 local file URLs at once. Workspace rejects the whole drop if
+  an item isn't a local file URL or can't be inserted safely. Examples include
+  line breaks, conflicting quotes, Freehand placeholder text and ambiguous image
+  names like `photo.png.txt`. Finish composing marked text first. The terminal
+  must have bracketed paste enabled. Freehand applies its own attachment limits.
 
 ### Paste an image
 

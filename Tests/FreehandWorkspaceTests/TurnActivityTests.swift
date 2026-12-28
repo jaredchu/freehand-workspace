@@ -173,6 +173,10 @@ final class TurnActivityTests: XCTestCase {
     func testStatusTextAndLockPathMatching() {
         XCTAssertEqual([TerminalStatus.live, .running, .unread, .stopping, .ended].map(\.label),
                        ["LIVE", "RUNNING", "UNREAD", "STOPPING…", "ENDED"])
+        for status in [TerminalStatus.waiting, .question] {
+            XCTAssertTrue(FocusMode.keeps(status))
+            XCTAssertTrue(status.help.contains("F2"))
+        }
         XCTAssertTrue(TerminalStatus.unread.help.hasPrefix("Turn finished · unread"))
         XCTAssertEqual(TerminalStatus.unread.spoken, "turn finished, unread")
 
@@ -191,6 +195,92 @@ final class TurnActivityTests: XCTestCase {
         XCTAssertEqual(TurnProbe.sessionRoots(freehandHome: "/nonexistent-freehand-turn//home/"),
                        [])
         XCTAssertEqual(TurnProbe.sessionRoots(freehandHome: "relative"), [])
+    }
+
+    // MARK: Freehand 0.2.0 question prompts
+
+    @MainActor func testOnlyCurrentQuestionBannerCountsIncludingWrappedHintsAndAnswerEditor() {
+        _ = NSApplication.shared
+        let view = FreehandTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
+        view.resize(cols: 64, rows: 24)
+        let rule = String(repeating: "─", count: 64)
+        let heading = "\u{1b}[1m ◆ Waiting for your answer 1/2  \u{1b}[0m"
+        func show(_ text: String) -> QuestionPrompt? {
+            view.feed(text: "\u{1b}[2J\u{1b}[H\(text)\r\n\(rule)\r\n› ")
+            return QuestionPrompt.sample(view)
+        }
+        XCTAssertEqual(show(heading + "Which color?   F2 to answer"), .waiting)
+        XCTAssertEqual(show(heading + "Which color?\r\n   ○ Blue\r\n   Enter confirm · F3 skip request · Esc back"), .waiting)
+        XCTAssertEqual(show("\u{1b}[1m ◆ Question for you  \u{1b}[0m" + String(repeating: "a", count: 36) + "   F2 to answer"), .question)
+        XCTAssertNil(show(" ◆ Waiting for your answer  Example   F2 to answer"), "unformatted text is not a prompt")
+        XCTAssertNil(show(heading + "Example"), "header alone")
+        XCTAssertNil(show(heading + "Example   F2 to answer\r\n\(rule)\r\n› Old input\r\n\(rule)\r\nNew output"))
+        XCTAssertNil(show(""), "cleared banner")
+    }
+
+    @MainActor func testLiveQuestionsFollowRedrawsWithoutConsumingTurnCompletion() async throws {
+        let script = #"""
+        stty -echo
+        printf 'ready\n' > "$OUT_DIR/$2.step"
+        while IFS= read -r line; do
+          printf '\033[2J\033[H'
+          case "$line" in
+            wait) printf '\033[1m ◆ Waiting for your answer  \033[0mPrivate?   F2 to answer\r\n' ;;
+            ask) printf '\033[1m ◆ Question for you  \033[0mPrivate?   F2 to answer\r\n' ;;
+            quit) exit 0 ;;
+          esac
+          printf '%s\r\n› ' "$RULE"
+        done
+        """#
+        let box = try TurnBox(script: script)
+        defer { box.remove() }
+        _ = NSApplication.shared
+        let controller = ResumeController()
+        let samples = Samples()
+        controller.probeTurn = { samples.take($0) }
+        controller.turnPollInterval = 0.03
+        let id = TurnBox.ids[0]
+        controller.environment = { ["PATH": "/usr/bin:/bin", "OUT_DIR": box.root.path,
+                                    "RULE": String(repeating: "─", count: 64)] }
+        try box.start(id, in: controller)
+        let view = try XCTUnwrap(controller.selected?.view)
+        view.resize(cols: 64, rows: 24)
+        await waitFor("ready") { box.contents("\(id).step") == "ready\n" }
+        XCTAssertTrue(controller.select(nil))
+        let pid = view.process.shellPid
+        samples.set(pid, .held)
+        view.send(txt: "wait\r")
+        await waitFor("waiting in background") { controller.entry(id)?.status == .waiting }
+        XCTAssertTrue(controller.unreadIDs.isEmpty)
+        XCTAssertEqual(controller.activityItems.first?.category, .questions)
+        XCTAssertFalse(controller.activityItems.first?.label.contains("Private") ?? true)
+        XCTAssertEqual(controller.activitySummary.conversations.top, .waiting)
+        XCTAssertEqual(controller.activitySummary.label, "1 live · 1 waiting")
+        XCTAssertTrue(controller.select(id))
+        XCTAssertEqual(controller.selected?.status, .waiting, "showing a question is not answering it")
+        view.send(txt: "clear\r")
+        await waitFor("back to work") { controller.selected?.status == .running }
+        XCTAssertTrue(controller.select(nil))
+        view.send(txt: "ask\r")
+        await waitFor("nonblocking question") { controller.entry(id)?.status == .question }
+        samples.set(pid, .released)
+        await waitFor("unread result") { controller.unreadIDs == [id] }
+        XCTAssertEqual(controller.activitySummary.label, "1 live · 1 question · 1 unread")
+        guard case .terminal(let item) = controller.firstUnreadActivity else { return XCTFail("missing unread question") }
+        XCTAssertEqual(item.status, .question)
+        XCTAssertTrue(item.label.hasSuffix("QUESTION · unread"))
+        XCTAssertTrue(controller.select(id))
+        XCTAssertNil(controller.firstUnreadActivity)
+        XCTAssertEqual(controller.activityItems.first?.category, .questions)
+        XCTAssertEqual(controller.selected?.status, .question)
+        view.send(txt: "clear\r")
+        await waitFor("idle after dismissal") { controller.selected?.status == .live }
+        view.send(txt: "wait\r")
+        await waitFor("waiting again") { controller.selected?.status == .waiting }
+        controller.stop(id)
+        XCTAssertEqual(controller.selected?.status, .stopping)
+        await waitFor("stopped") { !controller.hasChild }
+        XCTAssertTrue(controller.activitySummary.isEmpty)
     }
 
     // MARK: Controller with stubbed samples (real PTY children)

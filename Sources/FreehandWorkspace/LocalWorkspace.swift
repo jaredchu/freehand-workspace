@@ -1952,19 +1952,18 @@ struct LocalWorkspace: View {
         }
     }
 
-    /// New output is not mentioned for an unread tab: the finished turn already says there is something to see.
-    private func showsOutput(_ entry: EmbeddedTerminal) -> Bool { entry.unseenOutput && entry.status != .unread }
-
     private func statusSpoken(_ entry: EmbeddedTerminal) -> String {
         let shown = resume.selectedID == entry.id
-        return "Terminal \(entry.status.spoken)\(shown ? ", shown" : "")\(showsOutput(entry) ? ", new output" : "")"
+        let unread = entry.hasUnreadTurn && entry.status != .unread ? ", turn finished, unread" : ""
+        return "Terminal \(entry.status.spoken)\(unread)\(shown ? ", shown" : "")\(entry.showsNewOutput ? ", new output" : "")"
     }
 
     /// New output belongs in the tooltip and spoken label, not a second status glyph.
     private func tabStatus(_ entry: EmbeddedTerminal) -> some View {
         let shown = resume.selectedID == entry.id
+        let unread = entry.hasUnreadTurn && entry.status != .unread ? " Turn finished · unread." : ""
         return TerminalStatusBadge(status: entry.status)
-            .help("Live terminal\(shown ? " (shown)" : "")\(showsOutput(entry) ? ", new output since last shown" : ""). \(entry.status.help)")
+            .help("Live terminal\(shown ? " (shown)" : "")\(entry.showsNewOutput ? ", new output since last shown" : ""). \(entry.status.help)\(unread)")
             .accessibilityLabel(statusSpoken(entry))
     }
 

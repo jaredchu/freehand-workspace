@@ -8,10 +8,10 @@ enum FocusMode {
     static let shortcut = KeyboardShortcut("f", modifiers: [.command, .shift])
     static let shortcutHint = "⇧⌘F"
 
-    /// LIVE, RUNNING or UNREAD. STOPPING, ended and a row with no terminal here (saved History only) are left out.
+    /// LIVE, RUNNING, WAITING, QUESTION or UNREAD. STOPPING, ended and a row with no terminal here (saved History only) are left out.
     static func keeps(_ status: TerminalStatus?) -> Bool {
         switch status {
-        case .live?, .running?, .unread?: return true
+        case .live?, .running?, .waiting?, .question?, .unread?: return true
         case .stopping?, .ended?, nil: return false
         }
     }
