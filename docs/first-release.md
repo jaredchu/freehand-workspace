@@ -87,6 +87,17 @@ unchanged from v0.3.0. See the [release notes](release-0.4.0.md).
 `Freehand-Workspace-0.4.0-source.zip` SHA-256:
 `955ee6d89e56087126f3bae981b75273c1a600f8bc5445aba208f99544f9f456`.
 
+## v0.5.0 source prerelease
+
+Published [Review scheduled work and manage sessions](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.5.0)
+on December 25, 2026 at `66f0f8a`. The extracted candidate at `a9bc02f` passed
+239 tests and an optimized arm64 build. Only documentation changed before
+tagging. Both public attachments matched the uploaded files;
+all 81 source files matched the tag. See the [release notes](release-0.5.0.md).
+
+`Freehand-Workspace-0.5.0-source.zip` SHA-256:
+`d4d2cc247d6d255de06e231faad92b13916beeef6b9abf63b7a17396ddee7258`.
+
 ## Source distribution inventory
 
 For **v0.3.0**, the [new screenshot](https://github.com/jaredchu/freehand-workspace/blob/v0.3.0/docs/images/freehand-workspace-macos.png)

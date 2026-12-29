@@ -9,16 +9,21 @@ desktop workspace.
 
 ## Next session
 
+**[v0.6.0 source prerelease](release-0.6.0.md), December 29:** The source
+includes question badges and [Finder drops into Live](guide.md#drop-files-into-chat)
+from `8562d94`. No prebuilt app. Verify a physical Finder drag and F2/F3 in
+daily use.
+
 [Local installation record omitted.]
 
 **Question badges (December 28, local Build 20 staged after v0.5.0).** Embedded Freehand
 0.2.0 sessions show [WAITING or QUESTION](guide.md#sidebar-status) in the
 sidebar, Focus and Activity. See [detection and checks](#activity-indicators).
-Check physical F2/F3 in daily use. No public binary release.
 
 [Local installation record omitted.]
 
-**[v0.5.0 source prerelease](release-0.5.0.md), December 25:** The clean
+**[v0.5.0 source prerelease](release-0.5.0.md), December 25:**
+[Published at `66f0f8a`](first-release.md#v050-source-prerelease). The clean
 archive test of `a9bc02f` passed 239 tests. Build 19 uses the same app
 inputs. A test restore of the Build 18 backup matched the installed bundle
 and passed strict signature verification. The local app is not a distribution

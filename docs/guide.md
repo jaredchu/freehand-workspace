@@ -258,7 +258,7 @@ count or switch terminals.
   - **STOPPING…** (orange): the process is being stopped. Stopping or exiting never marks a
     turn as finished. In the current source (not v0.2.0) an exited Freehand leaves no
     terminal or entry behind; v0.2.0 kept it as an **ENDED** (grey) tab until closed.
-- **Answer a question** (current source, Freehand 0.2.0): choose the session,
+- **Answer a question** (Workspace v0.6.0 with Freehand 0.2.0): choose the session,
   then press **F2** in Live. Select an option or type your answer and press
   **Enter**. **F3** skips the request; **Esc** backs out without dismissing it.
   Showing a terminal does not answer a question. The badge follows the current
@@ -463,7 +463,7 @@ History or pinned History. Earlier builds also opened web links on plain clicks.
 
 ### Drop files into chat
 
-In the current source (after v0.5.0), drag files or folders from Finder onto
+In Workspace v0.6.0, drag files or folders from Finder onto
 **Live** in a running Freehand conversation. Workspace pastes one quoted
 absolute path per item at the cursor, in order. It may look up a Finder file
 reference, but doesn't read the contents, move files, change the clipboard or

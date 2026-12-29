@@ -10,12 +10,12 @@ several Freehand terminals at once.
 *Native macOS window from v0.3.0, with fictional projects, conversations and activity.
 The blue arrow marks the selected session. Conversation text is shown at 16 pt.*
 
-**Status:** Independent SwiftUI prototype. [v0.5.0](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.5.0)
+**Status:** Independent SwiftUI prototype. [v0.6.0](https://github.com/jaredchu/freehand-workspace/releases/tag/v0.6.0)
 is a source-only prerelease. Build it on your Mac using the instructions below.
-Review [scheduled results](docs/guide.md#scheduled-sessions) across projects
-and [move saved sessions to Freehand Trash](docs/guide.md#delete-a-session).
+See [which sessions need an answer](docs/guide.md#sidebar-status) and
+[drop files from Finder into a live chat](docs/guide.md#drop-files-into-chat).
 
-[v0.5.0 release notes](docs/release-0.5.0.md) · [Release history](docs/first-release.md#v040-source-prerelease) ·
+[v0.6.0 release notes](docs/release-0.6.0.md) · [Release history](docs/first-release.md#v050-source-prerelease) ·
 [User guide](docs/guide.md) · [Report an issue](https://github.com/jaredchu/freehand-workspace/issues)
 
 ## Run
@@ -87,7 +87,7 @@ session IDs and folders, not message text. Select a conversation to preview it.
   to open a browser or reveal an item in Finder. Plain clicks never open links.
 - [Drag files or folders from Finder](docs/guide.md#drop-files-into-chat) onto a live
   Freehand chat to insert their paths. Freehand 0.2.0 can attach images instead.
-  Review the draft before pressing Return. Available in source after v0.5.0.
+  Review the draft before pressing Return.
 - Press **⌘V** at the embedded Freehand prompt to [paste text or a screenshot](docs/guide.md#paste-an-image)
   in the current source. **⌃V** explicitly pastes an image in Freehand 0.1.5,
   including with older Workspace builds.
@@ -97,7 +97,7 @@ session IDs and folders, not message text. Select a conversation to preview it.
 - **New Session** starts Freehand in the project folder. The new row appears
   first and follows the session title when Workspace finds a single match.
   See [how Workspace matches sessions](docs/guide.md#new-session).
-- With Freehand 0.2.0 in current source, **WAITING** means the turn is paused for
+- With Freehand 0.2.0, **WAITING** means the turn is paused for
   your answer. **QUESTION** means Freehand can keep working. Select the session
   and press **F2** in Live to respond. [Sidebar status](docs/guide.md#sidebar-status)
 - **RUNNING** means a turn is in progress. **UNREAD** means a turn ended while
