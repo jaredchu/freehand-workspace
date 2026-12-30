@@ -263,6 +263,20 @@ struct ScheduleInventory: View {
     }
 }
 
+private extension ScheduleSnapshot.Event.Stage {
+    var milestone: String {
+        switch self {
+        case .scriptVerified: "Script digest verified"
+        case .scriptSpawned: "Bash process started"
+        case .promptRead: "Prompt loaded"
+        case .sessionCreated: "Freehand session recorded"
+        case .promptSent: "Prompt sent"
+        case .firstTool: "First tool start reported"
+        case .firstText: "First text received"
+        }
+    }
+}
+
 private struct ScheduleFacts: View {
     let job: ScheduleSnapshot.Job
     let watching: Bool
@@ -276,7 +290,11 @@ private struct ScheduleFacts: View {
                         Text("Latest scheduled attempt").font(.headline)
                         if let attempt = job.latest {
                             Label("Started · \(job.localTime(attempt.started))", systemImage: "play.circle")
-                            if attempt.sessionRecorded == true {
+                            ForEach(attempt.events ?? [], id: \.stage) { event in
+                                Label("\(event.stage.milestone) · \(job.localTime(event.at))", systemImage: "circle.fill")
+                                    .font(.callout)
+                            }
+                            if attempt.sessionRecorded == true && attempt.events?.contains(where: { $0.stage == .sessionCreated }) != true {
                                 Label("Freehand session recorded", systemImage: "bubble.left.and.bubble.right")
                             }
                             if let end = attempt.finished {

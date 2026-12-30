@@ -7,6 +7,9 @@ projects and profiles. Opening the sheet alone still reads nothing. Keep the
 **Read schedules** and **Refresh** remain [one-shot idle checks](016-schedules-view.md).
 Neither mode starts a job, changes registration, invokes AI or verifies delivery.
 
+[FW-018](018-engine-events.md) adds optional timestamped milestones from the
+Workspace engine variant. Original 0.5.2 ledgers still use the baseline below.
+
 ## What you see
 
 - Watch reads immediately, then waits five seconds **after** each capture. No

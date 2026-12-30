@@ -9,10 +9,16 @@ desktop workspace.
 
 ## Next session
 
+**December 30 · [Scheduler source and run events](../tickets/018-engine-events.md).**
+The [headless Python engine](../Scheduler/README.md) and tests are in this
+repository. Watch can display its optional scheduled milestones. This is not
+an installation or a timer cutover. Next: verify liveness, interruption and
+headless packaging with isolated jobs before any deployment.
+
 **December 30 · [Watch scheduled attempts](../tickets/017-watch-schedules.md)**
 in source only. Opt into Watch from the account-wide local Schedules sheet
 for sampled attempt milestones. The [manual check](../tickets/016-schedules-view.md)
-still reads paused history only. Both need trusted uv Scheduler 0.5.2.
+still reads paused history only. Both still need trusted uv Scheduler 0.5.2 or the exact FW-018 variant.
 Keep [demo data](../tickets/014-schedules-demo.md) separate. Next: establish
 per-run activity evidence; an open row alone is not liveness. No installation,
 activation or release.

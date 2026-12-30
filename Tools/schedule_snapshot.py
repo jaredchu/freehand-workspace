@@ -60,7 +60,34 @@ def watch_database(path, before):
     return image
 
 
-def latest(directory, job_id, now, watch=False):
+def stages(db, job_id, row, now, kind):
+    if db.execute("SELECT type FROM sqlite_schema WHERE name='run_events'").fetchall() != [("table",)]:
+        return []  # legacy writer
+    # Bind all four identity fields before lowering timestamp precision for Swift.
+    rows = db.execute("SELECT stage, recorded_at FROM run_events WHERE job_id=? AND slot=? "
+                      "AND trigger='scheduled' AND started_at=? ORDER BY rowid LIMIT 6",
+                      (job_id, row[0], row[1])).fetchall()
+    sequence = [name for name, _ in rows]
+    if kind == "script":
+        allowed = [["scriptVerified", "scriptSpawned"]]
+    else:
+        prefix = ["promptRead", "sessionCreated", "promptSent"]
+        allowed = [prefix + ["firstTool", "firstText"], prefix + ["firstText", "firstTool"]]
+        if len(sequence) > 1 and not row[4]:
+            return []
+    if not any(sequence == order[:len(sequence)] for order in allowed):
+        return []
+    times = [recorded(at) for _, at in rows]
+    bounds = [recorded(row[1]), *times]
+    if row[2] is not None:
+        bounds.append(recorded(row[2]))
+    if bounds != sorted(bounds):
+        return []
+    # Keep the earlier prefix when a writer advances during the inventory scan.
+    return [{"stage": name, "at": stamp(at)} for name, at in zip(sequence, times) if at <= now]
+
+
+def latest(directory, job_id, now, watch=False, kind="scheduler"):
     """Only inspect a stable, local 0.5.2 ledger; do not create locks or sidecars."""
     path = directory / "runs.sqlite3"
     before = fingerprint(path)
@@ -80,6 +107,12 @@ def latest(directory, job_id, now, watch=False):
         row = db.execute(f"SELECT slot, started_at, finished_at, status{session} FROM runs "
                          "WHERE job_id=? AND trigger='scheduled' ORDER BY started_at DESC, slot DESC LIMIT 1",
                          (job_id,)).fetchone()
+        events = []
+        if row and watch:
+            try:
+                events = stages(db, job_id, row, now, kind)
+            except (ValueError, TypeError, OverflowError, sqlite3.Error):
+                pass  # Optional events must not obscure the authoritative attempt.
     if fingerprint(path) != before:
         raise ValueError
     if row is None:
@@ -91,6 +124,8 @@ def latest(directory, job_id, now, watch=False):
             (status == "running") != (end is None) or not slot <= start <= (end or now) <= now):
         raise ValueError
     result = {"slot": stamp(slot), "started": stamp(start), "finished": stamp(end), "status": status}
+    if events:
+        result["events"] = events
     if watch and row[4]:
         result["sessionRecorded"] = True
     return result
@@ -130,7 +165,7 @@ def observe(engine, entry, now, watch=False):
                 if result in ("published", "held", None):
                     row["history"] = result or "noReceipt"
         else:
-            attempt = latest(source.state_directory, entry.id, now, watch)
+            attempt = latest(source.state_directory, entry.id, now, watch, entry.kind)
             if attempt and entry.kind != "scheduler":
                 attempt.pop("sessionRecorded", None)
             row.update(latest=attempt, history="recorded" if attempt else "noRecord")
@@ -160,7 +195,7 @@ def snapshot(engine, now, watch=False):
 
 
 def installed_snapshot(watch=False):
-    if version("freehand-scheduler") != "0.5.2":
+    if version("freehand-scheduler") not in ("0.5.2", "0.5.2+workspace.1"):
         raise UnsupportedEngine
     from freehand_scheduler import local_script
     return snapshot(local_script, datetime.now(UTC), watch)

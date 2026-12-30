@@ -9,6 +9,8 @@ and verification in each ticket before closing it.
 
 ## In current source
 
+- [FW-018 · Engine events](018-engine-events.md) — headless Python source and
+  optional scheduled script and ACP milestones in Watch.
 - [FW-017 · Watch scheduled attempts](017-watch-schedules.md) — optionally sample
   local schedule history while the sheet is open.
 - [FW-016 · Local Schedules](016-schedules-view.md) — inspect registered timers

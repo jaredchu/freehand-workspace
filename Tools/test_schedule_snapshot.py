@@ -168,6 +168,46 @@ class ProjectionTests(unittest.TestCase):
         return subject.snapshot(self.engine, NOW, watch=True)["jobs"][0]
 
     @unittest.skipUnless(hasattr(sqlite3.Connection, "deserialize"), "no memory image support")
+    def test_watch_events_are_optional_and_match_one_scheduled_attempt(self):
+        self.ledger()
+        when = (NOW - timedelta(days=1)).isoformat(timespec="microseconds")
+        def watch():
+            return subject.snapshot(self.engine, NOW, watch=True)["jobs"][0]["latest"]
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("ALTER TABLE runs ADD COLUMN session_id")
+            self.assertNotIn("events", watch())
+            db.execute("CREATE TABLE run_events(job_id, slot, trigger, started_at, stage, recorded_at)")
+            for job, slot, trigger, start in [("mirror", when, "manual", when), ("other", when, "scheduled", when),
+                                              ("mirror", when, "scheduled", "other"), ("mirror", "old", "scheduled", when)]:
+                db.execute("INSERT INTO run_events VALUES(?,?,?,?,?,?)", (job, slot, trigger, start, "secret", when))
+            for stage in ["scriptVerified", "scriptSpawned"]:
+                db.execute("INSERT INTO run_events VALUES('mirror',?,'scheduled',?,?,?)", (when, when, stage, when))
+            db.commit()
+            self.assertEqual([event["stage"] for event in watch()["events"]], ["scriptVerified", "scriptSpawned"])
+            self.assertNotIn("events", self.row()["latest"])
+            for stage, at in [("secret", when), ("scriptSpawned", when), ("scriptVerified", "invalid"),
+                              ("scriptVerified", NOW.isoformat(timespec="microseconds"))]:
+                db.execute("UPDATE run_events SET stage=?, recorded_at=? WHERE rowid=5",
+                           (stage, at))
+                db.commit()
+                self.assertNotIn("events", watch())
+                self.assertEqual(watch()["status"], "failed")
+
+    @unittest.skipUnless(hasattr(sqlite3.Connection, "deserialize"), "no memory image support")
+    def test_event_after_cutoff_does_not_hide_earlier_stage(self):
+        self.prepare_watch()
+        when = (NOW - timedelta(days=1)).isoformat(timespec="microseconds")
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("CREATE TABLE run_events(job_id, slot, trigger, started_at, stage, recorded_at)")
+            for stage, offset in [("scriptVerified", -1), ("scriptSpawned", 1)]:
+                at = (NOW + timedelta(microseconds=offset)).isoformat(timespec="microseconds")
+                db.execute("INSERT INTO run_events VALUES('mirror',?,'scheduled',?,?,?)", (when, when, stage, at))
+            db.commit()
+        self.assertEqual([e["stage"] for e in self.sample()["latest"]["events"]], ["scriptVerified"])
+        later = subject.snapshot(self.engine, NOW + timedelta(seconds=1), watch=True)["jobs"][0]
+        self.assertEqual([e["stage"] for e in later["latest"]["events"]], ["scriptVerified", "scriptSpawned"])
+
+    @unittest.skipUnless(hasattr(sqlite3.Connection, "deserialize"), "no memory image support")
     def test_watch_script_and_agent_do_not_lock_runner_or_publish_session_ids(self):
         self.prepare_watch()
         self.assertEqual(self.row()["history"], "unknown")  # manual mode still skips active

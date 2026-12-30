@@ -16,14 +16,34 @@ public struct ScheduleSnapshot: Sendable {
         case uncertain = "running"
     }
 
+    public struct Event: Decodable, Sendable {
+        public enum Stage: String, Sendable, Decodable {
+            case scriptVerified, scriptSpawned, promptRead, sessionCreated, promptSent, firstTool, firstText
+        }
+        public let stage: Stage
+        public let at: Int
+    }
+
     public struct Attempt: Decodable, Sendable {
         public let slot, started: Int
         public let finished: Int?
         public let status: Result
         public let sessionRecorded: Bool?
+        public let events: [Event]?
 
-        fileprivate func valid(at time: Int) -> Bool {
-            slot >= 0 && slot <= started && started <= (finished ?? time) && (finished ?? time) <= time
+        fileprivate func valid(at time: Int, kind: Kind) -> Bool {
+            if let events {
+                let names = events.map(\.stage)
+                let allowed: [[Event.Stage]] = kind == .script ? [[.scriptVerified, .scriptSpawned]] : [
+                    [.promptRead, .sessionCreated, .promptSent, .firstTool, .firstText],
+                    [.promptRead, .sessionCreated, .promptSent, .firstText, .firstTool]
+                ]
+                let times = [started] + events.map(\.at) + [finished ?? time]
+                guard events.count <= 5, allowed.contains(where: { $0.starts(with: names) }),
+                      !names.contains(.sessionCreated) || sessionRecorded == true,
+                      times == times.sorted() else { return false }
+            }
+            return slot >= 0 && slot <= started && started <= (finished ?? time) && (finished ?? time) <= time
                 && (status == .uncertain) == (finished == nil)
         }
     }
@@ -75,7 +95,7 @@ public struct ScheduleSnapshot: Sendable {
             if latest?.sessionRecorded != nil && kind != .scheduler { return false }
             if configuration != .matched { return history == .unknown && latest == nil }
             switch history {
-            case .recorded: return kind != .localTimer && latest?.valid(at: time) == true
+            case .recorded: return kind != .localTimer && latest?.valid(at: time, kind: kind) == true
             case .noRecord: return kind != .localTimer && latest == nil
             case .published, .held, .noReceipt: return kind == .localTimer && nominal != nil && latest == nil
             case .unknown: return latest == nil

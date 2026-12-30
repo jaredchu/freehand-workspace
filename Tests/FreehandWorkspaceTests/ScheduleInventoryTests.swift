@@ -66,6 +66,26 @@ final class ScheduleInventoryTests: XCTestCase {
         XCTAssertNotEqual(job.localTime(job.latest?.started), job.localTime(job.nominal))
     }
 
+    func testWatchRejectsMismatchedStageEvidence() throws {
+        let script = row.replacingOccurrences(of: "\"unknown\"", with: """
+            "recorded","latest":{"slot":1778490000,"started":1778490001,"status":"failed","finished":1778490005,
+            "events":[{"stage":"scriptVerified","at":1778490001},{"stage":"scriptSpawned","at":1778490002}]}
+            """)
+        XCTAssertEqual(try snapshot([script]).jobs.first?.latest?.events?.last?.stage, .scriptSpawned)
+        for invalid in ["scriptVerified", "firstText", "unknown"] {
+            XCTAssertThrowsError(try snapshot([script.replacingOccurrences(of: "scriptSpawned", with: invalid)]))
+        }
+        for time in ["1778490000", "1778490006"] {
+            XCTAssertThrowsError(try snapshot([script.replacingOccurrences(of: "1778490002", with: time)]))
+        }
+        let agent = script.replacingOccurrences(of: "scriptVerified", with: "promptRead")
+            .replacingOccurrences(of: "scriptSpawned", with: "sessionCreated")
+            .replacingOccurrences(of: "script", with: "scheduler")
+        XCTAssertThrowsError(try snapshot([agent]))
+        let confirmed = agent.replacingOccurrences(of: "\"events\"", with: "\"sessionRecorded\":true,\"events\"")
+        XCTAssertEqual(try snapshot([confirmed]).jobs.first?.latest?.events?.count, 2)
+    }
+
     func testWatchTimelineAndSelectionAfterCompletion() throws {
         let engine = row.replacingOccurrences(of: "script", with: "scheduler")
             .replacingOccurrences(of: "false", with: "true")

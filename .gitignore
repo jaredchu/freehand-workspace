@@ -2,3 +2,19 @@
 .build/
 .swiftpm/
 DerivedData/
+
+# Local scheduler experiments and Python build products
+__pycache__/
+*.py[cod]
+.venv/
+Scheduler/build/
+Scheduler/dist/
+*.egg-info/
+jobs.toml
+.freehand-scheduler/
+.local-script-state/
+*.sqlite3
+*.sqlite3-*
+*.log
+.env
+.env.*
