@@ -9,10 +9,12 @@ desktop workspace.
 
 ## Next session
 
-**December 30 · [Schedules demo](../tickets/014-schedules-demo.md)** in source
-only. Try the global and per-project lists with `--demo`. Next: exercise a
-read-only inventory contract with synthetic snapshots before connecting any
-engine. Keep local session badges separate from schedule and attempt state.
+**December 30 · [Schedules demo](../tickets/014-schedules-demo.md) and
+[read-only snapshot contract](../tickets/015-schedule-snapshot.md)** in source
+only. The manual 0.5.2 metadata bridge does not feed the app. Keep `--demo`
+fictional and local session badges separate. Next: test rendering partial
+snapshots with a fake source and settle bounded capture, concurrent reads
+and stale-state handling before attaching any live inventory.
 
 **[v0.6.0 source prerelease](release-0.6.0.md), December 29:** The source
 includes question badges and [Finder drops into Live](guide.md#drop-files-into-chat)

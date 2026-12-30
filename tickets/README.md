@@ -7,7 +7,10 @@ See the [project context](../docs/context.md) for existing constraints and
 `FREEHAND_HOME`, disposable projects and synthetic sessions. Record the outcome
 and verification in each ticket before closing it.
 
-## Demo in current source
+## In current source
+
+- [FW-015 · Schedule snapshot](015-schedule-snapshot.md) — manual metadata
+  projection and Swift reader, not wired into the app.
 
 - [FW-014 · Schedules](014-schedules-demo.md) — inspect fictional jobs and
   follow a simulated run without connecting a scheduler.

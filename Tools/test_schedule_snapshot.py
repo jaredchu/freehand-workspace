@@ -1,0 +1,126 @@
+"""Offline projection tests. Run from Tools with Python 3.11+; no engine needed."""
+
+import json
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import schedule_snapshot as subject
+
+NOW = datetime(2026, 5, 12, 9, tzinfo=UTC)
+
+
+class Fixture:
+    class Drift(Exception):
+        pass
+
+    class Unavailable(Exception):
+        pass
+
+    def __init__(self, directory):
+        self.state_directory = directory
+        self.entry = SimpleNamespace(id="mirror", label="alias", kind="script", zone=SimpleNamespace(key="Etc/UTC"),
+                                     weekdays=(0, 1), at=NOW.time(), catch_up=timedelta(minutes=10))
+        self.observations = []
+
+    def load_registry(self):
+        return (self.entry,)
+
+    def probe(self, entry):
+        self.observations.append(entry.label)
+        return SimpleNamespace(loaded=False, disabled=True, running=False, path_ok=None)
+
+    def verify(self, entry):
+        return self
+
+    def last_slot(self, entry, now):
+        return now
+
+    def next_slot(self, entry, now):
+        return now + timedelta(days=6)
+
+
+class ProjectionTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.engine = Fixture(Path(tmp.name))
+        self.db = self.engine.state_directory / "runs.sqlite3"
+
+    def row(self):
+        return subject.snapshot(self.engine, NOW)["jobs"][0]
+
+    def ledger(self, status="failed"):
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("CREATE TABLE runs(job_id, slot, trigger, started_at, finished_at, status, error, report)")
+            for job, trigger, days in [("mirror", "scheduled", 7), ("mirror", "scheduled", 1),
+                                       ("mirror", "manual", 0), ("other", "scheduled", 0)]:
+                when = (NOW - timedelta(days=days)).isoformat(timespec="microseconds")
+                db.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?)", (job, when, trigger, when,
+                           None if status == "running" else when, status, "secret-error", "secret-report"))
+            db.commit()
+
+    def test_scheduled_history_is_distinct_from_nominal_and_omits_payloads(self):
+        self.ledger()
+        before = self.db.read_bytes(), self.db.stat().st_mtime_ns
+        row = self.row()
+        self.assertEqual(row["nominal"] - row["latest"]["slot"], 86400)
+        self.assertEqual(row["latest"]["status"], "failed")
+        self.assertNotIn("secret", json.dumps(row))
+        self.assertEqual(before, (self.db.read_bytes(), self.db.stat().st_mtime_ns))
+        self.assertEqual(list(self.db.parent.iterdir()), [self.db])
+
+    def test_probe_uses_registered_alias_even_if_drifted(self):
+        with patch.object(self.engine, "verify", side_effect=Fixture.Drift("private-path")), \
+                patch.object(subject, "latest", side_effect=AssertionError):
+            row = self.row()
+        self.assertEqual(self.engine.observations, ["alias"])
+        self.assertEqual((row["id"], row["configuration"], row["disabled"], row["loaded"]),
+                         ("mirror", "drift", True, False))
+        self.assertNotIn("private-path", json.dumps(row))
+        self.assertNotIn("alias", json.dumps(row))
+
+    def test_unknown_database_text_and_missing_ledger_are_not_outcomes(self):
+        self.assertEqual(self.row()["history"], "unknown")
+        self.assertFalse(self.db.exists())
+        self.ledger("private-status")
+        row = self.row()
+        self.assertEqual(row["history"], "unknown")
+        self.assertNotIn("private-status", json.dumps(row))
+
+    def test_unstable_or_linked_database_is_not_used(self):
+        self.ledger()
+        with patch.object(subject, "fingerprint", side_effect=[1, 2]):
+            self.assertEqual(self.row()["history"], "unknown")
+        for suffix in ("-wal", "-shm", "-journal"):
+            marker = self.db.with_name(self.db.name + suffix)
+            marker.touch()
+            self.assertEqual(self.row()["history"], "unknown")
+            marker.unlink()
+        self.db.rename(self.db.parent / "real")
+        self.db.symlink_to("real")
+        self.assertEqual(self.row()["history"], "unknown")
+
+    def test_timer_metadata_cannot_create_an_attempt(self):
+        self.engine.entry.kind = "local-timer"
+        with patch.object(self.engine, "report_outcome", create=True, return_value="published"):
+            row = self.row()
+        self.assertNotIn("latest", row)
+        self.assertEqual(row["history"], "published")
+
+    def test_missing_probe_preserves_configuration_without_guessing_state(self):
+        with patch.object(self.engine, "probe", side_effect=OSError):
+            row = self.row()
+        self.assertNotIn("loaded", row)
+        self.assertEqual(row["configuration"], "matched")
+
+    def test_version_or_registry_change_stops_capture(self):
+        with patch.object(subject, "version", return_value="0.5.1"), self.assertRaises(subject.UnsupportedEngine):
+            subject.installed_snapshot()
+        with patch.object(self.engine, "load_registry", side_effect=[(), (self.engine.entry,)]), self.assertRaises(ValueError):
+            self.row()
