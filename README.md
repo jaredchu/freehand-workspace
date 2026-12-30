@@ -57,7 +57,8 @@ read-only, account-wide inventory. [Check the prerequisites](tickets/016-schedul
 for trusted Scheduler 0.5.2. Choose **Read schedules** once while idle, or
 [Watch](tickets/017-watch-schedules.md) to sample scheduled attempts while the
 sheet is open. An open record does not prove a process is still running.
-The [headless engine source](Scheduler/README.md) adds optional [run events](tickets/018-engine-events.md);
+The [headless engine source](Scheduler/README.md) adds [run events](tickets/018-engine-events.md)
+and [runner status](tickets/019-runner-health.md) for new scheduled attempts;
 building Workspace does not install it or change existing timers.
 
 ```sh

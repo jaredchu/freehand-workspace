@@ -9,6 +9,8 @@ and verification in each ticket before closing it.
 
 ## In current source
 
+- [FW-019 · Runner health](019-runner-health.md) — distinguish the scheduled
+  parent process from an open ledger row in Watch.
 - [FW-018 · Engine events](018-engine-events.md) — headless Python source and
   optional scheduled script and ACP milestones in Watch.
 - [FW-017 · Watch scheduled attempts](017-watch-schedules.md) — optionally sample

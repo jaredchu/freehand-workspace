@@ -86,6 +86,36 @@ final class ScheduleInventoryTests: XCTestCase {
         XCTAssertEqual(try snapshot([confirmed]).jobs.first?.latest?.events?.count, 2)
     }
 
+    func testRunnerEvidenceAndReconnect() throws {
+        var list = ScheduleList()
+        func attempt(_ state: String) -> String {
+            row.replacingOccurrences(of: "\"unknown\"", with: """
+                "recorded","latest":{"slot":1778490000,"started":1778490001,"status":"running",
+                "runner":"\(state)","events":[{"stage":"scriptVerified","at":1778490001}]}
+                """)
+        }
+        let present = try snapshot([attempt("present")])
+        list.replace(present, watching: true)
+        list.choose(.running)
+        XCTAssertTrue(list.fresh(at: now.addingTimeInterval(15)))
+        XCTAssertFalse(list.fresh(at: now.addingTimeInterval(16)))
+        for (state, title) in [("present", "Running"), ("suspended", "Unresponsive"),
+                               ("present", "Running"), ("gone", "Interrupted*")] {
+            list.replace(try snapshot([attempt(state)]), watching: true)
+            let selected = try XCTUnwrap(list.selected)
+            XCTAssertEqual(selected.evidence(watching: true), title)
+            XCTAssertEqual(selected.needsAttention, state != "present")
+            XCTAssertEqual(list.filter.includes(selected, watching: true), state == "present")
+            XCTAssertEqual(selected.latest?.status, .uncertain)
+            XCTAssertTrue(selected.openRecord)
+        }
+        XCTAssertThrowsError(try snapshot([attempt("dead")]))
+        let finished = attempt("present").replacingOccurrences(of: "\"running\"", with: "\"failed\",\"finished\":1778490010")
+        XCTAssertThrowsError(try snapshot([finished]))
+        let empty = attempt("present").replacingOccurrences(of: "\"events\"", with: "\"absent\"")
+        XCTAssertThrowsError(try snapshot([empty]))
+    }
+
     func testWatchTimelineAndSelectionAfterCompletion() throws {
         let engine = row.replacingOccurrences(of: "script", with: "scheduler")
             .replacingOccurrences(of: "false", with: "true")
@@ -99,7 +129,7 @@ final class ScheduleInventoryTests: XCTestCase {
         XCTAssertTrue(list.fresh(at: now.addingTimeInterval(15)))
         XCTAssertFalse(list.fresh(at: now.addingTimeInterval(16)))
         XCTAssertEqual(list.selected?.latest?.sessionRecorded, true)
-        XCTAssertEqual(list.selected?.evidence(watching: true), "Open record")
+        XCTAssertEqual(list.selected?.evidence(watching: true), "Unknown")
         XCTAssertTrue(try XCTUnwrap(list.selected).needsAttention)
         let failed = open.replacingOccurrences(of: "\"running\"", with: "\"failed\",\"finished\":1778490040")
         list.replace(try snapshot([failed]), watching: true)

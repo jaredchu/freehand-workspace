@@ -33,9 +33,18 @@ extension ScheduleSnapshot.Job {
 
     var openRecord: Bool { latest?.status == .uncertain }
 
+    var running: Bool { openRecord && latest?.runner == .present }
+
     func evidence(watching: Bool) -> String {
         if watching && history == .unknown { return "Unknown" }
-        if watching && openRecord { return "Open record" }
+        if watching && openRecord {
+            switch latest?.runner {
+            case .present: return "Running"
+            case .suspended: return "Unresponsive"
+            case .gone: return "Interrupted*"
+            case nil: return "Unknown"
+            }
+        }
         return evidenceTitle
     }
 
@@ -43,6 +52,7 @@ extension ScheduleSnapshot.Job {
         if timer == .draft { return false }
         if timer == .conflicting || timer == .unknown || configuration != .matched { return true }
         if history == .unknown { return timer != .enabled }
+        if running { return false }
         return history == .held || latest?.status == .failed || latest?.status == .interrupted || latest?.status == .uncertain
     }
 
@@ -55,7 +65,7 @@ extension ScheduleSnapshot.Job {
     var summary: String { summary(watching: false) }
 
     func summary(watching: Bool) -> String {
-        "\(id), \(timerTitle), configuration \(configuration.rawValue), \(evidence(watching: watching)), \(cadence)"
+        "\(id), timer \(timerTitle), configuration \(configuration.rawValue), \(evidence(watching: watching)), \(cadence)"
     }
 
     func localTime(_ epoch: Int?) -> String {
@@ -70,13 +80,14 @@ extension ScheduleSnapshot.Job {
 
 struct ScheduleList {
     enum Filter: String, CaseIterable {
-        case all = "All", attention = "Needs attention", paused = "Paused", enabled = "Enabled", open = "Open records"
+        case all = "All", attention = "Needs attention", paused = "Paused", enabled = "Enabled", running = "Running", open = "Open records"
         func includes(_ job: ScheduleSnapshot.Job, watching: Bool = false) -> Bool {
             switch self {
             case .all: return true
             case .attention: return job.needsAttention || (watching && job.timer == .enabled && job.history == .unknown)
             case .paused: return job.timer == .paused
             case .enabled: return job.timer == .enabled
+            case .running: return watching && job.running
             case .open: return job.openRecord
             }
         }
@@ -201,7 +212,7 @@ struct ScheduleInventory: View {
             ContentUnavailableView {
                 Label("Inspect registered schedules", systemImage: "calendar.badge.clock")
             } description: {
-                Text("Trust Scheduler 0.5.2 in ~/.local/share/uv/tools/freehand-scheduler before reading across this account. Read schedules once while idle for paused history. Watch checks enabled and paused jobs every 5 seconds after each read, using temporary ledger copies in memory. Neither starts jobs.")
+                Text("Trust Scheduler 0.5.2 or a supported Workspace build in ~/.local/share/uv/tools/freehand-scheduler before reading across this account. Read schedules once while idle for paused history. Watch checks enabled and paused jobs every 5 seconds after each read, using temporary ledger copies in memory. Neither starts jobs.")
                     .frame(maxWidth: 440)
             }
         }
@@ -213,7 +224,7 @@ struct ScheduleInventory: View {
         case ScheduleCapture.Failure.missingResource: return "The packaged schedule reader is missing or changed."
         case ScheduleCapture.Failure.timeout: return "The schedule reader timed out."
         case ScheduleSnapshot.Failure.stale: return "The snapshot is stale or the clock changed. Refresh to check again."
-        case ScheduleSnapshot.Failure.incompatible: return "Incompatible reader or snapshot. Scheduler 0.5.2 is required."
+        case ScheduleSnapshot.Failure.incompatible: return "Incompatible reader or snapshot. Use Scheduler 0.5.2 or a supported Workspace build."
         case ScheduleSnapshot.Failure.invalid: return "The snapshot is incomplete, invalid or too large."
         default: return "The reader could not verify the inventory. The number of schedules is unknown."
         }
@@ -223,7 +234,7 @@ struct ScheduleInventory: View {
         VStack(spacing: 0) {
             HStack {
                 Picker("Filter schedules", selection: Binding(get: { list.filter }, set: { list.choose($0) })) {
-                    ForEach(ScheduleList.Filter.allCases.filter { watching || $0 != .open }, id: \.self) { filter in
+                    ForEach(ScheduleList.Filter.allCases.filter { watching || ($0 != .open && $0 != .running) }, id: \.self) { filter in
                         Text("\(filter.rawValue) (\(list.jobs.filter { filter.includes($0, watching: watching) }.count))")
                     }
                 }.pickerStyle(.segmented).labelsHidden()
@@ -238,11 +249,11 @@ struct ScheduleInventory: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(job.id).font(.headline).lineLimit(2)
                         HStack {
-                            Text(job.timerTitle)
+                            Text(watching && job.openRecord ? "Timer: \(job.timerTitle)" : job.timerTitle)
                             if job.configuration == .drift { Label("Drift", systemImage: "exclamationmark.triangle") }
                             Spacer()
                             Text(job.evidence(watching: watching))
-                                .foregroundStyle(job.openRecord ? Color.orange : Color.primary)
+                                .foregroundStyle(job.running && watching ? Color.green : (job.openRecord ? Color.orange : Color.primary))
                         }.font(.callout)
                         Text(job.cadence).font(.caption).foregroundStyle(.secondary)
                         if !list.filter.includes(job, watching: watching) { Text("Selected · outside filter").italic() }
@@ -281,12 +292,33 @@ private struct ScheduleFacts: View {
     let job: ScheduleSnapshot.Job
     let watching: Bool
 
+    @ViewBuilder private var runnerDetail: some View {
+        switch job.latest?.runner {
+        case .present:
+            Label("Running · runner present", systemImage: "play.circle.fill").foregroundStyle(.green)
+            Text("The scheduler process was present at the last check. Child or AI progress is not verified.")
+        case .suspended:
+            Label("Unresponsive · runner suspended", systemImage: "pause.circle.fill").foregroundStyle(.orange)
+            Text("macOS reported a stopped scheduler process. It may resume. The child may still be active.")
+        case .gone:
+            Label("Interrupted* · runner gone", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text("* Inferred from the missing original runner. No final outcome recorded. The child may still be active.")
+        case nil:
+            Label("Unknown · open record", systemImage: "questionmark.circle")
+            Text("No matching runner evidence. This is not proof of a live or interrupted run.")
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text(job.id).font(.title3.bold()).textSelection(.enabled)
                 if watching && job.timer != .draft {
                     VStack(alignment: .leading, spacing: 8) {
+                        if job.openRecord {
+                            runnerDetail
+                            Divider()
+                        }
                         Text("Latest scheduled attempt").font(.headline)
                         if let attempt = job.latest {
                             Label("Started · \(job.localTime(attempt.started))", systemImage: "play.circle")
@@ -302,7 +334,7 @@ private struct ScheduleFacts: View {
                                       systemImage: attempt.status == .succeeded ? "checkmark.circle" : "exclamationmark.circle")
                                     .foregroundStyle(attempt.status == .succeeded ? Color.green : Color.red)
                             } else {
-                                Label("No finish recorded · activity unconfirmed", systemImage: "clock.badge.questionmark")
+                                Label("No finish recorded", systemImage: "clock.badge.questionmark")
                                     .foregroundStyle(.orange)
                             }
                             Text("Slot · \(job.localTime(attempt.slot))").font(.callout).foregroundStyle(.secondary)

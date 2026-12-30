@@ -24,7 +24,11 @@ public struct ScheduleSnapshot: Sendable {
         public let at: Int
     }
 
+    /// Sampled Python parent, not the child, ACP service or authoritative attempt outcome.
+    public enum Runner: String, Decodable, Sendable { case present, suspended, gone }
+
     public struct Attempt: Decodable, Sendable {
+        public let runner: Runner?
         public let slot, started: Int
         public let finished: Int?
         public let status: Result
@@ -32,6 +36,7 @@ public struct ScheduleSnapshot: Sendable {
         public let events: [Event]?
 
         fileprivate func valid(at time: Int, kind: Kind) -> Bool {
+            if runner != nil && (status != .uncertain || events?.isEmpty != false) { return false }
             if let events {
                 let names = events.map(\.stage)
                 let allowed: [[Event.Stage]] = kind == .script ? [[.scriptVerified, .scriptSpawned]] : [
@@ -122,7 +127,8 @@ public struct ScheduleSnapshot: Sendable {
             throw Failure.invalid
         }
         let age = now.timeIntervalSince1970 - Double(observed)
-        guard (0...60).contains(age) else { throw Failure.stale }
+        let ttl = jobs.contains { $0.latest?.runner != nil } ? 15.0 : 60.0
+        guard (0...ttl).contains(age) else { throw Failure.stale }
         return Self(observed: observed, jobs: jobs)
     }
 }

@@ -87,7 +87,7 @@ def stages(db, job_id, row, now, kind):
     return [{"stage": name, "at": stamp(at)} for name, at in zip(sequence, times) if at <= now]
 
 
-def latest(directory, job_id, now, watch=False, kind="scheduler"):
+def latest(directory, job_id, now, watch=False, kind="scheduler", probe_runner=None):
     """Only inspect a stable, local 0.5.2 ledger; do not create locks or sidecars."""
     path = directory / "runs.sqlite3"
     before = fingerprint(path)
@@ -108,9 +108,12 @@ def latest(directory, job_id, now, watch=False, kind="scheduler"):
                          "WHERE job_id=? AND trigger='scheduled' ORDER BY started_at DESC, slot DESC LIMIT 1",
                          (job_id,)).fetchone()
         events = []
+        runner = None
         if row and watch:
             try:
                 events = stages(db, job_id, row, now, kind)
+                if events and row[3] == "running" and probe_runner is not None:
+                    runner = probe_runner(db, (job_id, row[0], "scheduled", row[1]), before[:2])
             except (ValueError, TypeError, OverflowError, sqlite3.Error):
                 pass  # Optional events must not obscure the authoritative attempt.
     if fingerprint(path) != before:
@@ -126,12 +129,14 @@ def latest(directory, job_id, now, watch=False, kind="scheduler"):
     result = {"slot": stamp(slot), "started": stamp(start), "finished": stamp(end), "status": status}
     if events:
         result["events"] = events
+    if runner in ("present", "suspended", "gone"):
+        result["runner"] = runner
     if watch and row[4]:
         result["sessionRecorded"] = True
     return result
 
 
-def observe(engine, entry, now, watch=False):
+def observe(engine, entry, now, watch=False, probe_runner=None):
     row = {"id": entry.id, "kind": entry.kind, "timezone": entry.zone.key,
            "weekdays": list(entry.weekdays), "at": entry.at.strftime("%H:%M"),
            "graceMinutes": int(entry.catch_up.total_seconds() // 60),
@@ -165,7 +170,7 @@ def observe(engine, entry, now, watch=False):
                 if result in ("published", "held", None):
                     row["history"] = result or "noReceipt"
         else:
-            attempt = latest(source.state_directory, entry.id, now, watch, entry.kind)
+            attempt = latest(source.state_directory, entry.id, now, watch, entry.kind, probe_runner)
             if attempt and entry.kind != "scheduler":
                 attempt.pop("sessionRecorded", None)
             row.update(latest=attempt, history="recorded" if attempt else "noRecord")
@@ -186,19 +191,24 @@ def observe(engine, entry, now, watch=False):
     return row
 
 
-def snapshot(engine, now, watch=False):
+def snapshot(engine, now, watch=False, probe_runner=None):
     entries = engine.load_registry()
-    jobs = [observe(engine, entry, now, watch) for entry in entries]
+    jobs = [observe(engine, entry, now, watch, probe_runner) for entry in entries]
     if entries != engine.load_registry():
         raise ValueError
     return {"schema": 1, "observed": stamp(now), "jobs": jobs}
 
 
 def installed_snapshot(watch=False):
-    if version("freehand-scheduler") not in ("0.5.2", "0.5.2+workspace.1"):
+    engine_version = version("freehand-scheduler")
+    if engine_version not in ("0.5.2", "0.5.2+workspace.1", "0.5.2+workspace.2"):
         raise UnsupportedEngine
     from freehand_scheduler import local_script
-    return snapshot(local_script, datetime.now(UTC), watch)
+    probe = None
+    if watch and engine_version == "0.5.2+workspace.2":
+        from freehand_scheduler.health import sample
+        probe = sample
+    return snapshot(local_script, datetime.now(UTC), watch, probe)
 
 
 if __name__ == "__main__":

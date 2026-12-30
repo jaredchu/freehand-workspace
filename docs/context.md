@@ -9,18 +9,24 @@ desktop workspace.
 
 ## Next session
 
+**December 31 · [Runner health](../tickets/019-runner-health.md).** Source
+`0.5.2+workspace.2` adds sampled macOS parent status to Watch. Suspension,
+resumption and parent loss tested with disposable jobs. No child progress or
+provider responsiveness inferred. Next: isolated packaging and rollback checks
+before any separately approved timer cutover.
+
 **December 30 · [Scheduler source and run events](../tickets/018-engine-events.md).**
 The [headless Python engine](../Scheduler/README.md) and tests are in this
 repository. Watch can display its optional scheduled milestones. This is not
-an installation or a timer cutover. Next: verify liveness, interruption and
-headless packaging with isolated jobs before any deployment.
+an installation or a timer cutover. See FW-019 above for the next gate.
 
 **December 30 · [Watch scheduled attempts](../tickets/017-watch-schedules.md)**
 in source only. Opt into Watch from the account-wide local Schedules sheet
 for sampled attempt milestones. The [manual check](../tickets/016-schedules-view.md)
-still reads paused history only. Both still need trusted uv Scheduler 0.5.2 or the exact FW-018 variant.
-Keep [demo data](../tickets/014-schedules-demo.md) separate. Next: establish
-per-run activity evidence; an open row alone is not liveness. No installation,
+still reads paused history only. Both still need trusted uv Scheduler 0.5.2 or a supported
+Workspace variant (see FW-019).
+Keep [demo data](../tickets/014-schedules-demo.md) separate. An open row
+alone is not liveness. No installation,
 activation or release.
 
 **[v0.6.0 source prerelease](release-0.6.0.md), December 29:** The source

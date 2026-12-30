@@ -5,6 +5,8 @@ import sqlite3
 from datetime import UTC, datetime
 from enum import StrEnum
 
+from . import health
+
 
 class Stage(StrEnum):
     SCRIPT_VERIFIED = "scriptVerified"
@@ -47,6 +49,7 @@ class Milestones:
                     db.execute("BEGIN IMMEDIATE")
                     if not self.seen:
                         db.execute(TABLE)
+                        health.register(db, self.identity)
                     db.execute("INSERT INTO run_events(job_id, slot, trigger, started_at, stage, recorded_at) "
                                "VALUES(?,?,?,?,?,?)", (*self.identity, stage.value, when))
                 self.seen.add(stage)

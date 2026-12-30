@@ -168,6 +168,36 @@ class ProjectionTests(unittest.TestCase):
         return subject.snapshot(self.engine, NOW, watch=True)["jobs"][0]
 
     @unittest.skipUnless(hasattr(sqlite3.Connection, "deserialize"), "no memory image support")
+    def test_only_watch_open_verified_attempts_can_receive_coarse_runner_state(self):
+        self.prepare_watch()
+        when = (NOW - timedelta(days=1)).isoformat(timespec="microseconds")
+        queries = []
+
+        def probe(db, identity, file):
+            self.assertEqual(db.execute('PRAGMA database_list').fetchone()[2], '')
+            self.assertEqual(identity, ('mirror', when, 'scheduled', when))
+            self.assertEqual(file, (self.db.stat().st_dev, self.db.stat().st_ino))
+            queries.append(identity)
+            return 'present' if len(queries) == 1 else 'secret-runner-id'
+
+        def watched():
+            return subject.snapshot(self.engine, NOW, watch=True, probe_runner=probe)['jobs'][0]['latest']
+
+        self.assertNotIn('runner', watched())
+        self.assertFalse(queries)
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute('CREATE TABLE run_events(job_id, slot, trigger, started_at, stage, recorded_at)')
+            db.execute("INSERT INTO run_events VALUES('mirror',?,'scheduled',?,'scriptVerified',?)", (when, when, when))
+            db.commit()
+            self.assertNotIn('runner', self.sample()['latest'])
+            self.assertEqual(watched()['runner'], 'present')
+            self.assertNotIn('runner', watched())
+            db.execute("UPDATE runs SET status='failed', finished_at=started_at")
+            db.commit()
+            self.assertNotIn('runner', watched())
+            self.assertEqual(len(queries), 2)
+
+    @unittest.skipUnless(hasattr(sqlite3.Connection, "deserialize"), "no memory image support")
     def test_watch_events_are_optional_and_match_one_scheduled_attempt(self):
         self.ledger()
         when = (NOW - timedelta(days=1)).isoformat(timespec="microseconds")

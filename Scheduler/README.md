@@ -4,7 +4,8 @@ Headless Python 3.11+ source, imported under the [MIT license](LICENSE) from
 [Freehand Scheduler 0.5.2](https://github.com/jaredchu/freehand-scheduler/tree/ac1b814e27483dc87d17b214afcd2690f5fc023e).
 The package, packaging metadata and seven test modules at source commit
 `94ba5041c2f9f8d7d6081ff1a92b4b4db0b7bb31` matched that tag. Workspace's
-`0.5.2+workspace.1` adds scheduled milestones, their tests and this note.
+`0.5.2+workspace.1` added scheduled milestones. `0.5.2+workspace.2` also
+records optional [runner evidence](../tickets/019-runner-health.md) on macOS.
 The source CLI and Python entry point remain independent of SwiftUI.
 This is not a separate release or a migration of existing installations.
 

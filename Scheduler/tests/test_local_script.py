@@ -11,6 +11,7 @@ import shutil
 import signal
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -20,6 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 from freehand_scheduler import __main__ as cli_main
+from freehand_scheduler import health
 from freehand_scheduler import local_script as ls
 
 REAL_LAUNCHCTL = ls.launchctl
@@ -508,6 +510,59 @@ class LocalScriptCase(unittest.TestCase):
                                 "WHERE e.trigger='scheduled' ORDER BY e.rowid").fetchall()
             self.assertEqual(events, [("scriptVerified",), ("scriptSpawned",)])
             self.assertNotIn("injected", repr(db.execute("SELECT * FROM run_events").fetchall()))
+
+    def test_oversized_owner_inode_does_not_consume_slot(self):
+        with mock.patch.object(health, "_process", return_value=(123, 2)), \
+                mock.patch.object(health, "os", wraps=os) as system:
+            system.getpid.return_value = os.getpid()
+            system.stat.return_value = mock.Mock(st_dev=1, st_ino=2**63)
+            self.assertEqual(self.tick(), 0)
+            system.stat.assert_called_once()
+        self.assertEqual(self.rows(), [("succeeded", None)])
+        self.assertEqual(len(self.out.read_text().splitlines()), 1)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS kernel probe")
+    def test_owner_loss_between_child_cleanup_and_finish_does_not_redispatch(self):
+        # Block only after the real script has completed and its group has been cleaned up.
+        source = """
+from datetime import datetime, UTC
+from pathlib import Path
+import sys, time
+from freehand_scheduler import local_script as ls
+execute = ls.execute_script
+def hold(*args, **kwargs):
+    result = execute(*args, **kwargs)
+    Path(sys.argv[2]).touch()
+    time.sleep(20)
+    return result
+ls.execute_script = hold
+ls.tick(Path(sys.argv[1]), now=datetime(2026, 12, 18, 9, 1, tzinfo=UTC))
+"""
+        ready = self.dir / "ready"
+        path = self.dir / ".local-script-state/fictional-script/runs.sqlite3"
+        with subprocess.Popen([sys.executable, "-B", "-c", source, str(self.config), str(ready)],
+                              cwd=Path(ls.__file__).resolve().parents[1], env={"HOME": str(self.home)}) as runner:
+            try:
+                for _ in range(500):
+                    if ready.exists() or runner.poll() is not None:
+                        break
+                    time.sleep(.01)
+                self.assertTrue(ready.exists())
+                info = path.stat()
+                file = info.st_dev, info.st_ino
+                with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                    identity = db.execute("SELECT job_id,slot,trigger,started_at FROM runs").fetchone()
+                    self.assertEqual(health.sample(db, identity, file), "present")
+                    runner.kill()
+                    runner.wait(timeout=5)
+                    self.assertEqual(health.sample(db, identity, file), "gone")
+            finally:
+                if runner.poll() is None:
+                    runner.kill()
+        self.assertEqual(self.rows()[0][0], "running")
+        self.assertEqual(self.tick(), 0)
+        self.assertEqual(self.rows()[0][0], "interrupted")
+        self.assertEqual(len(self.out.read_text().splitlines()), 1)
 
     def test_script_event_failure_does_not_spend_another_slot(self):
         self.assertEqual(self.tick(), 0)

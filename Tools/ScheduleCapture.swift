@@ -40,7 +40,7 @@ public enum ScheduleCapture {
             guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= 32_768,
                   let data = try? file.read(upToCount: 32_769),
                   SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() ==
-                    "87289fb721b29bd80ac5d7a45ba5553c36f0a0d5020bb6dc6b8c3665703a8310",
+                    "48a6863649b0133fb9f5da9977627c1d4e115e05d1699925bb74a681075da346",
                   let script = String(data: data, encoding: .utf8) else { continue }
             return script
         }

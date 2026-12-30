@@ -8,7 +8,9 @@ projects and profiles. Opening the sheet alone still reads nothing. Keep the
 Neither mode starts a job, changes registration, invokes AI or verifies delivery.
 
 [FW-018](018-engine-events.md) adds optional timestamped milestones from the
-Workspace engine variant. Original 0.5.2 ledgers still use the baseline below.
+Workspace engine variant. [FW-019](019-runner-health.md) adds **Running**
+for sampled runners. An open record without a verified process sample shows
+**Unknown**. Original 0.5.2 has no runner identity.
 
 ## What you see
 
@@ -56,8 +58,8 @@ Run the [offline suites](016-schedules-view.md#verify-offline). Include an
 exclusive writer, uncommitted update, interrupted record, session marker,
 filter exit and stale data. With a fictional sheet capture, check no initial
 request, serial samples, error, reconnect and stop. Do not activate a job to
-test monitoring. Next: design explicit per-run activity events before claiming
-process liveness, missed slots or real-time tool progress. Keep permissions,
+test monitoring. See FW-018 and FW-019 for the subsequent event and
+process checks. Neither proves missed slots or real-time tool progress. Keep permissions,
 installation and migration separate.
 
 **December 30 · development checks.** An offscreen AppKit host injected

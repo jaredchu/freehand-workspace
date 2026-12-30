@@ -4,7 +4,7 @@
 and its offline tests. Independent CLI execution stays possible. No second
 service, registration, deployment, changes to active profiles or archive step.
 The app still needs the trusted local uv runtime described in [FW-016](016-schedules-view.md#operational-boundary).
-The reader accepts 0.5.2 and the exact Workspace source variant
+At FW-018 the reader accepted 0.5.2 and the exact Workspace source variant
 `0.5.2+workspace.1`; opening Workspace does not run or install that variant.
 0.5.2 does not produce the new stages. No backfill.
 
@@ -44,6 +44,6 @@ failed event storage and invalid or mixed attempt metadata. A local SwiftUI
 harness replayed projected fixture rows and showed both Bash milestones and
 five ACP milestones. This was not a live production or real-provider run.
 
-Next: prove fresh run activity and stale/crash recovery with a disposable
-background runner and Workspace closed. Test packaging, rollback and one
+Follow-up: [FW-019](019-runner-health.md) adds sampled process evidence
+and isolated crash/recovery checks with Workspace closed. Test packaging, rollback and one
 owner per timer before any rollout. Keep old installations unchanged.
