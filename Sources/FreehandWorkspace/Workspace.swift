@@ -445,20 +445,38 @@ extension WorkspaceSplit where Status == EmptyView {
 }
 
 struct Workspace: View {
-    @State private var selected: Conversation? = Conversation.examples.first
+    private enum Destination: Hashable {
+        case conversation(Conversation)
+        case schedules(String?)
+    }
+
+    @State private var selected: Destination? = Conversation.examples.first.map(Destination.conversation)
     @State private var query = ""
 
     var body: some View {
         WorkspaceSplit(query: $query) {
             List(selection: $selected) {
+                if query.isEmpty {
+                    Label("Schedules", systemImage: "calendar.badge.clock")
+                        .accessibilityLabel("All sample schedules")
+                        .tag(Destination.schedules(nil))
+                }
                 ForEach(["Harbor", "Orchard"], id: \.self) { project in
                     let matches = Conversation.examples.filter {
                         $0.project == project && (query.isEmpty || $0.id.localizedCaseInsensitiveContains(query))
                     }
                     if !matches.isEmpty {
                         ProjectSection(name: project, count: matches.count, query: query) { limit in
+                            if query.isEmpty {
+                                TreeRow(selected: selected == .schedules(project)) {
+                                    Text("Schedules").lineLimit(1)
+                                }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("\(project) sample schedules")
+                                .tag(Destination.schedules(project))
+                            }
                             ForEach(matches.prefix(limit)) { session in
-                                TreeRow(selected: selected == session) {
+                                TreeRow(selected: selected == .conversation(session)) {
                                     HStack(spacing: 6) {
                                         Text(session.title).lineLimit(1)
                                         Spacer(minLength: 4)
@@ -469,7 +487,7 @@ struct Workspace: View {
                                 .help("\(session.title)\n\(session.turns) turns · sample data")
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("\(session.title), \(session.turns) turns")
-                                .tag(session)
+                                .tag(Destination.conversation(session))
                             }
                         } header: {
                             Text(project).lineLimit(1)
@@ -481,9 +499,12 @@ struct Workspace: View {
         } actions: {
             EmptyView()
         } detail: {
-            if let selected {
-                History(session: selected).id(selected.id)
-            } else {
+            switch selected {
+            case .conversation(let session):
+                History(session: session).id(session.id)
+            case .schedules(let project):
+                ScheduleDemoView(project: project).id(project)
+            case nil:
                 ContentUnavailableView("Select a conversation", systemImage: "terminal")
             }
         }

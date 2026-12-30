@@ -41,6 +41,12 @@ swift run freehand-workspace --demo
 4. Click **Latest** (⌘L) or **Newer** (⌘]), then select Orchard. Its own 13 turns
    should appear.
 
+In current source (not v0.6.0), clear the search and select **Schedules**
+above the projects or inside one. Choose **Running**, then **Play demo**.
+Watch the script fail while the selected row stays visible. Reset the demo
+and select **Morning brief** to follow a fictional AI session. See
+[the Schedules demo](tickets/014-schedules-demo.md) for other examples.
+
 The demo uses generated sessions. It never reads your history or starts Freehand.
 Quit with **⌘Q** before switching to local mode.
 

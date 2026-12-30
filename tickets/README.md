@@ -7,6 +7,11 @@ See the [project context](../docs/context.md) for existing constraints and
 `FREEHAND_HOME`, disposable projects and synthetic sessions. Record the outcome
 and verification in each ticket before closing it.
 
+## Demo in current source
+
+- [FW-014 · Schedules](014-schedules-demo.md) — inspect fictional jobs and
+  follow a simulated run without connecting a scheduler.
+
 ## Released in v0.4.0
 
 - [FW-013 · Scheduler session status](013-scheduler-status.md) — show

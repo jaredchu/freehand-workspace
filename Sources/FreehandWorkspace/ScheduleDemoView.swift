@@ -1,0 +1,201 @@
+import SwiftUI
+
+/// Only reachable from the sample workspace. Playback advances an in-memory clock.
+struct ScheduleDemoView: View {
+    @State private var demo: ScheduleDemo
+
+    init(project: String?) {
+        _demo = State(initialValue: ScheduleDemo(project: project))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Label(demo.project.map { "\($0) schedules" } ?? "Schedules", systemImage: "calendar.badge.clock")
+                    .font(WorkspaceType.title)
+                Spacer()
+                Picker("Simulated source", selection: Binding(get: { demo.source }, set: { demo.simulate($0) })) {
+                    ForEach(ScheduleDemo.Source.allCases, id: \.self) { source in Text(source.rawValue) }
+                }
+                .labelsHidden().fixedSize()
+            }
+            .paneHeaderRow(singleLine: true)
+            Divider()
+            if demo.source == .sample {
+                playback
+                ViewThatFits(in: .horizontal) {
+                    filters.pickerStyle(.segmented).fixedSize()
+                    filters.pickerStyle(.menu)
+                }
+                .padding(.horizontal, 12).padding(.bottom, 10)
+                Divider()
+                GeometryReader { geometry in
+                    let wide = geometry.size.width >= 560
+                    let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+                    layout {
+                        inventory
+                            .frame(width: wide ? 234 : nil, height: wide ? nil : min(170, geometry.size.height * 0.45))
+                        Divider()
+                        if let job = demo.selected {
+                            ScheduleInspection(job: job, second: demo.second).id(job.id)
+                        } else {
+                            ContentUnavailableView("No schedule selected", systemImage: "calendar",
+                                description: Text("Choose another filter or select a schedule."))
+                        }
+                    }
+                }
+            } else {
+                ContentUnavailableView(demo.source.rawValue, systemImage: "exclamationmark.triangle",
+                    description: Text("Schedule count and activity unknown. Choose Sample data to return to the demo."))
+            }
+        }
+        .task(id: demo.playing) {
+            while demo.playing {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard !Task.isCancelled, demo.playing else { return }
+                demo.advance()
+            }
+        }
+    }
+
+    private var playback: some View {
+        HStack(spacing: 8) {
+            Text("12 May · \(demo.clock) ICT").font(WorkspaceType.count)
+            Spacer(minLength: 0)
+            Button { demo.playing.toggle() } label: {
+                Label(demo.playing ? "Pause demo" : "Play demo", systemImage: demo.playing ? "pause.fill" : "play.fill")
+            }
+            .disabled(demo.finished)
+            Button { demo.advance() } label: { Label("Step one second", systemImage: "forward.frame") }
+                .labelStyle(.iconOnly).help("Step one second").disabled(demo.playing || demo.finished)
+            Button { demo.reset() } label: { Label("Reset demo", systemImage: "arrow.counterclockwise") }
+                .labelStyle(.iconOnly).help("Reset demo clock")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    private var filters: some View {
+        let jobs = demo.jobs
+        return Picker("Filter schedules", selection: Binding(get: { demo.filter }, set: { demo.choose($0) })) {
+            ForEach(ScheduleDemo.Filter.allCases, id: \.self) { filter in
+                Text("\(filter.rawValue) (\(jobs.filter(filter.includes).count))")
+            }
+        }.labelsHidden()
+    }
+
+    private var inventory: some View {
+        List(demo.rows, selection: $demo.selection) { job in
+            VStack(alignment: .leading, spacing: 3) {
+                Text(job.name).font(.headline)
+                Text("\(job.projectName) · \(job.kind)").foregroundStyle(.secondary)
+                HStack {
+                    statusLabel(job.status)
+                    Spacer(minLength: 2)
+                    Text(job.cadence).monospacedDigit()
+                }
+                if job.drift { Label("Configuration drift", systemImage: "exclamationmark.triangle") }
+                if !demo.filter.includes(job) { Text("Selected · outside filter").italic() }
+            }
+            .font(.callout).padding(.vertical, 4)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(job.summary + (demo.filter.includes(job) ? "" : ", outside filter"))
+            .tag(job.id)
+        }
+        .listStyle(.inset)
+        .accessibilityLabel("Sample schedules")
+    }
+}
+
+private func statusLabel(_ status: ScheduleDemo.Status) -> some View {
+    let symbol: String
+    let color: Color
+    switch status {
+    case .running: (symbol, color) = ("waveform.path.ecg", .accentColor)
+    case .succeeded: (symbol, color) = ("checkmark.circle", .green)
+    case .failed: (symbol, color) = ("xmark.octagon", .red)
+    case .missed: (symbol, color) = ("clock.badge.exclamationmark", .orange)
+    case .paused: (symbol, color) = ("pause.circle", .secondary)
+    case .uncertain: (symbol, color) = ("questionmark.circle", .orange)
+    case .interrupted: (symbol, color) = ("stop.circle", .orange)
+    }
+    return Label { Text(status.rawValue) } icon: { Image(systemName: symbol).foregroundStyle(color) }
+}
+
+private struct ScheduleInspection: View {
+    let job: ScheduleDemo.Job
+    let second: Int
+    @State private var history = false
+    @State private var showExample = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(job.name).font(.title2.bold())
+                HStack {
+                    statusLabel(job.status).font(.headline)
+                    if job.status == .running { Text("\(second)s elapsed").monospacedDigit() }
+                }
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                    fact("Project", job.projectName + " · " + job.kind)
+                    fact("Timer", job.paused ? "Disabled · unloaded" : "Enabled · loaded")
+                    fact("Configuration", job.drift ? "Drift · mismatch" : "Matches")
+                    fact("Schedule", job.cadence)
+                    fact("Next nominal", job.paused ? "Suppressed" : "13 May · \(job.slot) ICT")
+                }
+                .font(.callout)
+                Divider()
+                if !job.events.isEmpty {
+                    Text(job.hasAttempt ? "Run timeline" : "Slot history").font(.headline)
+                    ForEach(job.events, id: \.time) { event in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(event.time).monospacedDigit().foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(event.title).fontWeight(.medium)
+                                Text(event.detail).foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                Text(job.explanation).padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                if let previous = job.previous { Text("Previous run · \(previous)").font(.callout) }
+                Divider()
+                example
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+        }
+    }
+
+    private func fact(_ name: String, _ value: String) -> some View {
+        GridRow {
+            Text(name).foregroundStyle(.secondary)
+            Text(value)
+        }.accessibilityElement(children: .combine)
+    }
+
+    private var example: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Ask Freehand · example only", systemImage: "sparkles").font(.headline)
+            if job.hasAttempt {
+                Picker("Question scope", selection: $history) {
+                    Text("Run").tag(false)
+                    Text("Schedule").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                .onChange(of: history) { showExample = false }
+            }
+            let compare = history || !job.hasAttempt
+            DisclosureGroup(compare ? "What changed since the last run?" : "What happened in this run?",
+                            isExpanded: $showExample) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if compare { Text(job.previous ?? "No previous attempt available for comparison.") }
+                    Text(job.explanation)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Text("Fictional data. No AI request.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}

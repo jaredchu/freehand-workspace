@@ -9,6 +9,11 @@ desktop workspace.
 
 ## Next session
 
+**December 30 · [Schedules demo](../tickets/014-schedules-demo.md)** in source
+only. Try the global and per-project lists with `--demo`. Next: exercise a
+read-only inventory contract with synthetic snapshots before connecting any
+engine. Keep local session badges separate from schedule and attempt state.
+
 **[v0.6.0 source prerelease](release-0.6.0.md), December 29:** The source
 includes question badges and [Finder drops into Live](guide.md#drop-files-into-chat)
 from `8562d94`. No prebuilt app. Verify a physical Finder drag and F2/F3 in
@@ -124,6 +129,15 @@ project shell shutdown and new-session discovery. Keep automated tests in place.
   not local discovery or resume.
 
 ## Feature backlog
+
+[FW-014 · Schedules demo](../tickets/014-schedules-demo.md) adds fictional
+script and agent timelines, slots without sessions and status filters. The
+December 30 isolated Swift suite passed 252 tests (195 Workspace, 57 Core).
+An offscreen AppKit harness hosted the sample SwiftUI views at 1020×680 and
+760×440. A synthetic down-arrow changed the inspected job; Orchard showed
+four jobs. Playing the Running filter through completion retained the failed
+selection with zero running jobs. Not a physical keyboard, VoiceOver, packaged
+app, actual scheduler or provider check.
 
 [Delete a session](guide.md#delete-a-session) is in local Build 15,
 not in v0.4.0. The native sidebar check used two synthetic sessions
@@ -438,9 +452,9 @@ only one Freehand tab is visible. Sidebar search (⌘F) matches metadata, not me
 within one selected conversation.
 See [limitations](#limitations) before interpreting results.
 
-- `--demo` keeps the original mock-up in
-  [Workspace.swift](../Sources/FreehandWorkspace/Workspace.swift). It shows four
-  generated sessions and never reads or launches Freehand.
+- `--demo` in [Workspace.swift](../Sources/FreehandWorkspace/Workspace.swift)
+  shows four generated sessions and [fictional schedules](../tickets/014-schedules-demo.md).
+  It never reads or launches Freehand.
 - Local mode (default) is in
   [LocalWorkspace.swift](../Sources/FreehandWorkspace/LocalWorkspace.swift). It uses
   `FreehandCore`, a library with no UI that is covered by tests with synthetic fixtures:
