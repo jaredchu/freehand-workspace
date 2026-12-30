@@ -1,0 +1,132 @@
+import XCTest
+import FreehandCore
+@testable import ScheduleBridge
+@testable import FreehandWorkspace
+
+final class ScheduleInventoryTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1778576400)
+    private let row = """
+        {"id":"mirror","kind":"script","timezone":"Etc/UTC","weekdays":[0,1],"at":"09:00",
+         "graceMinutes":10,"configuration":"matched","loaded":false,"disabled":true,
+         "nominal":1778576400,"nextNominal":1779094800,"history":"unknown"}
+        """
+
+    private func snapshot(_ rows: [String]) throws -> ScheduleSnapshot {
+        let json = "{\"schema\":1,\"observed\":1778576400,\"jobs\":[\(rows.joined(separator: ","))]}"
+        return try ScheduleSnapshot.read(Data(json.utf8), now: now)
+    }
+
+    func testDriftCoexistsWithPauseAndPartialEvidence() throws {
+        var list = ScheduleList()
+        let drift = row.replacingOccurrences(of: "matched", with: "drift")
+        let unknown = row.replacingOccurrences(of: "mirror", with: "alias").replacingOccurrences(of: "false", with: "null")
+        list.replace(try snapshot([drift, unknown]))
+        XCTAssertEqual(list.jobs.count, 2)
+        list.choose(.paused)
+        XCTAssertEqual(list.rows.count, 1)
+        XCTAssertTrue(try XCTUnwrap(list.selected).summary.contains("Paused, configuration drift"))
+        list.choose(.attention)
+        XCTAssertEqual(list.rows.count, 2)
+        XCTAssertEqual(list.rows.last?.timerTitle, "Unknown")
+        XCTAssertTrue(list.fresh(at: now.addingTimeInterval(60)))
+        XCTAssertFalse(list.fresh(at: now.addingTimeInterval(61)))
+        XCTAssertFalse(list.fresh(at: now.addingTimeInterval(-1)))
+    }
+
+    func testSelectionSurvivesRefreshWithoutCorruptingCounts() throws {
+        var list = ScheduleList()
+        list.replace(try snapshot([row]))
+        list.choose(.paused)
+        let loaded = row.replacingOccurrences(of: "false", with: "true")
+            .replacingOccurrences(of: "\"disabled\":true", with: "\"disabled\":false,\"pathMatches\":true")
+        let other = row.replacingOccurrences(of: "mirror", with: "other")
+        list.replace(try snapshot([other, loaded]))
+        XCTAssertEqual(list.selected?.id, "mirror")
+        XCTAssertEqual(list.selected?.timerTitle, "Enabled")
+        XCTAssertEqual(list.selected?.evidenceTitle, "Not inspected")
+        XCTAssertEqual(list.rows.count, 2)
+        XCTAssertEqual(list.jobs.filter(list.filter.includes).map(\.id), ["other"])
+        list.replace(try snapshot([other]))
+        XCTAssertEqual(list.selectedID, "other")
+        list.replace(try snapshot([]))
+        XCTAssertNil(list.selectedID)
+    }
+
+    func testHistoricalResultIsNotNominalAndRunningIsUncertain() throws {
+        let history = row.replacingOccurrences(of: "\"unknown\"", with: """
+            "recorded","latest":{"slot":1778490000,"started":1778490001,"status":"running"}
+            """)
+        let jobs = try snapshot([history]).jobs
+        let job = try XCTUnwrap(jobs.first)
+        XCTAssertTrue(job.needsAttention)
+        XCTAssertNil(job.nominalResult)
+        XCTAssertEqual(job.evidenceTitle, "Uncertain")
+        XCTAssertEqual(job.cadence, "Mon, Tue · 09:00 · Etc/UTC")
+        XCTAssertEqual(job.localTime(job.nominal), "12 May 2026 · 09:00:00 +0000")
+        XCTAssertNotEqual(job.localTime(job.latest?.started), job.localTime(job.nominal))
+    }
+
+    @MainActor func testMessagesDoNotExposeRawDiagnostics() {
+        let error = NSError(domain: "secret-path", code: 1, userInfo: [NSLocalizedDescriptionKey: "secret-report"])
+        XCTAssertFalse(ScheduleInventory.message(for: error).contains("secret"))
+        XCTAssertTrue(ScheduleInventory.message(for: ScheduleCapture.Failure.timeout).contains("timed out"))
+    }
+
+    func testRunnerRejectsTimeoutOversizeAndNonzeroExit() throws {
+        let home = NSTemporaryDirectory()
+        let data = try ScheduleCapture.run(executable: "/usr/bin/printf", arguments: ["%s", "test"], home: home)
+        XCTAssertEqual(data, Data("test".utf8))
+        XCTAssertThrowsError(try ScheduleCapture.run(executable: "/bin/sleep", arguments: ["10"], home: home,
+                                                      timeout: .milliseconds(80))) {
+            XCTAssertEqual($0 as? ScheduleCapture.Failure, .timeout)
+        }
+        XCTAssertThrowsError(try ScheduleCapture.run(executable: "/usr/bin/yes", arguments: [], home: home)) {
+            XCTAssertEqual($0 as? ScheduleSnapshot.Failure, .invalid)
+        }
+        XCTAssertThrowsError(try ScheduleCapture.run(executable: "/usr/bin/false", arguments: [], home: home))
+    }
+
+    func testSyntheticTransferFromPython() throws {
+        guard let fixture = ProcessInfo.processInfo.environment["SCHEDULE_TEST_FIXTURE"] else {
+            throw XCTSkip("Opt in with the fictional Python transfer fixture in FW-016.")
+        }
+        let snapshot = try ScheduleSnapshot.read(Data(fixture.utf8), now: now)
+        XCTAssertEqual(snapshot.jobs.map(\.timer), [.paused, .enabled, .conflicting, .unknown, .paused, .draft])
+        XCTAssertEqual(snapshot.jobs.first?.latest?.status, .uncertain)
+        XCTAssertEqual(snapshot.jobs.last?.timerTitle, "Draft")
+        XCTAssertFalse(snapshot.jobs.contains { $0.timer == .enabled && $0.latest != nil })
+    }
+
+    func testBothResourceLayoutsRequireTheReviewedExporter() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Tools/schedule_snapshot.py")
+        let expected = try String(contentsOf: source, encoding: .utf8)
+        XCTAssertThrowsError(try ScheduleCapture.exporter(roots: [root]))
+        for layout in ["Contents/Resources/schedule_snapshot.py", "schedule_snapshot.py"] {
+            let file = root.appendingPathComponent("FreehandWorkspace_ScheduleBridge.bundle").appendingPathComponent(layout)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: source, to: file)
+            XCTAssertEqual(try ScheduleCapture.exporter(roots: [root]), expected)
+            try (expected + "# changed").write(to: file, atomically: true, encoding: .utf8)
+            XCTAssertThrowsError(try ScheduleCapture.exporter(roots: [root]))
+            try FileManager.default.removeItem(at: file)
+            try FileManager.default.createSymbolicLink(at: file, withDestinationURL: source)
+            XCTAssertThrowsError(try ScheduleCapture.exporter(roots: [root]))
+        }
+    }
+
+    func testRunnerCancellation() async {
+        let task = Task.detached {
+            try ScheduleCapture.run(executable: "/bin/sleep", arguments: ["10"], home: NSTemporaryDirectory())
+        }
+        try? await Task.sleep(for: .milliseconds(60))
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Expected cancellation")
+        } catch { XCTAssertTrue(error is CancellationError) }
+    }
+}

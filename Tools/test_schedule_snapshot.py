@@ -119,8 +119,68 @@ class ProjectionTests(unittest.TestCase):
         self.assertNotIn("loaded", row)
         self.assertEqual(row["configuration"], "matched")
 
+    def test_missing_receipt_directory_keeps_timer_observation(self):
+        self.engine.entry.kind = "local-timer"
+        with patch.object(self.engine, "report_outcome", create=True, side_effect=OSError):
+            row = self.row()
+        self.assertEqual(row["history"], "unknown")
+        self.assertTrue(row["disabled"])
+
     def test_version_or_registry_change_stops_capture(self):
         with patch.object(subject, "version", return_value="0.5.1"), self.assertRaises(subject.UnsupportedEngine):
             subject.installed_snapshot()
         with patch.object(self.engine, "load_registry", side_effect=[(), (self.engine.entry,)]), self.assertRaises(ValueError):
             self.row()
+
+    def test_active_or_ambiguous_timers_do_not_open_history(self):
+        for loaded, disabled in [(True, False), (True, True), (False, None), (None, True), (False, False)]:
+            state = SimpleNamespace(loaded=loaded, disabled=disabled, path_ok=None)
+            with patch.object(self.engine, "probe", return_value=state), \
+                    patch.object(subject, "latest", side_effect=AssertionError):
+                self.assertEqual(self.row()["history"], "unknown")
+
+    def test_discard_history_after_status_change(self):
+        self.ledger()
+        paused = self.engine.probe(self.engine.entry)
+        for second in [OSError(), SimpleNamespace(loaded=True, disabled=False, path_ok=True)]:
+            with patch.object(self.engine, "probe", side_effect=[paused, second]):
+                row = self.row()
+                self.assertNotIn("latest", row)
+                self.assertIsNone(row["loaded"])
+                self.assertEqual(row["history"], "unknown")
+
+    def test_running_record_and_unavailable_verification(self):
+        self.ledger("running")
+        self.assertEqual(self.row()["latest"]["status"], "running")
+        with patch.object(self.engine, "verify", side_effect=Fixture.Unavailable), \
+                patch.object(subject, "latest", side_effect=AssertionError):
+            self.assertEqual(self.row()["configuration"], "unknown")
+
+
+def transfer_fixture():
+    """Optional Python-to-Swift fixture. Only temporary, fictional data."""
+    case = ProjectionTests()
+    case.setUp()
+    try:
+        case.ledger("running")
+        engine = case.engine
+        rows = [case.row()]
+        for name, matches in (("enabled", True), ("mismatch", False), ("unverified", None)):
+            engine.entry.id = name
+            state = SimpleNamespace(loaded=True, disabled=False, path_ok=matches)
+            with patch.object(engine, "probe", return_value=state):
+                rows.append(case.row())
+        engine.entry.id = "missing"
+        with patch.object(engine, "verify", side_effect=Fixture.Unavailable):
+            rows.append(case.row())
+        engine.entry.id = "draft"
+        engine.entry.kind = "draft"
+        engine.entry.catch_up = timedelta(0)
+        rows.append(case.row())
+        return {"schema": 1, "observed": int(NOW.timestamp()), "jobs": rows}
+    finally:
+        case.doCleanups()
+
+
+if __name__ == "__main__":
+    print(json.dumps(transfer_fixture()))

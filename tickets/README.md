@@ -9,8 +9,10 @@ and verification in each ticket before closing it.
 
 ## In current source
 
+- [FW-016 · Local Schedules](016-schedules-view.md) — inspect registered timers
+  on demand while idle. No job controls or automatic refresh.
 - [FW-015 · Schedule snapshot](015-schedule-snapshot.md) — manual metadata
-  projection and Swift reader, not wired into the app.
+  projection and Swift reader for FW-016.
 
 - [FW-014 · Schedules](014-schedules-demo.md) — inspect fictional jobs and
   follow a simulated run without connecting a scheduler.

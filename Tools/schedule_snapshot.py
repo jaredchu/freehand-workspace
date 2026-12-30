@@ -93,6 +93,10 @@ def observe(engine, entry, now):
     except (engine.Unavailable, OSError, ValueError):
         return row
     row["configuration"] = "matched"
+    # This bridge is for paused migrations. Never inspect an active or ambiguous
+    # timer's ledger. Recheck after reading, without acquiring a runner lock.
+    if row.get("loaded") is not False or row.get("disabled") is not True:
+        return row
     try:
         if entry.kind == "local-timer":
             if slot is not None:
@@ -104,6 +108,13 @@ def observe(engine, entry, now):
             row.update(latest=attempt, history="recorded" if attempt else "noRecord")
     except (OSError, OverflowError, TypeError, ValueError, sqlite3.Error):
         pass  # Missing, changing or unreadable evidence is not an empty history.
+    try:
+        if engine.probe(entry) == timer:
+            return row
+    except (OSError, ValueError):
+        pass
+    row.pop("latest", None)
+    row.update(history="unknown", loaded=None, disabled=None, pathMatches=None)
     return row
 
 
@@ -128,7 +139,7 @@ if __name__ == "__main__":
     try:
         payload = installed_snapshot()
     except UnsupportedEngine:
-        sys.exit("Unsupported scheduler version")
+        sys.exit(2)  # Distinct from missing or unreadable inventory.
     except Exception:
         sys.exit("Schedule snapshot unavailable")
     print(json.dumps(payload, allow_nan=False))

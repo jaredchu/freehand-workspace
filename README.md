@@ -52,6 +52,11 @@ Quit with **⌘Q** before switching to local mode.
 
 ## Browse and resume local sessions
 
+In current source (not v0.6.0), **Schedules** in the local sidebar opens a
+read-only, account-wide inventory. [Check the prerequisites](tickets/016-schedules-view.md#operational-boundary)
+before choosing **Read schedules**. This first version is for idle, trusted
+installations of Scheduler 0.5.2. It does not start jobs or refresh automatically.
+
 ```sh
 swift run freehand-workspace
 ```

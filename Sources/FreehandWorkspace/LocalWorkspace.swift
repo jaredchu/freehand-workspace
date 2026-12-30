@@ -1117,6 +1117,7 @@ struct LocalHistory: View {
 }
 
 struct LocalWorkspace: View {
+    @State private var showingSchedules = false
     /// Its saves are registered with the controller's guard, which the quit and window-close guards consult directly.
     @StateObject private var store = SessionStore(saveGuard: ResumeController.shared.settingsSaves)
     @ObservedObject private var resume = ResumeController.shared
@@ -1365,6 +1366,15 @@ struct LocalWorkspace: View {
             VStack(spacing: 0) {
                 // Outside the List and its `.id(focusMode)`: a rename survives its row leaving and the List being replaced.
                 renameBar
+                Button { showingSchedules = true } label: {
+                    Label("Schedules", systemImage: "calendar.badge.clock")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14).padding(.vertical, 7).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!resume.canSwitch)
+                .help("Inspect this account’s registered timers without running jobs")
+                .sheet(isPresented: $showingSchedules) { ScheduleInventory() }
                 List(selection: guardedSelection) {
                     ForEach(sections) { section in
                         let project = section.project

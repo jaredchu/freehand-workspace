@@ -1,6 +1,6 @@
 # FW-015 · Read-only schedule snapshot
 
-**Source prototype, not in the app or a release.** Keep [the demo](014-schedules-demo.md)
+**Source prototype, now used by [FW-016](016-schedules-view.md), not a release.** Keep [the demo](014-schedules-demo.md)
 fictional. This is a manual bridge from a trusted, installed Freehand Scheduler
 0.5.2 to [FreehandCore](../Sources/FreehandCore/ScheduleSnapshot.swift), not a
 new agent, polling service or control path. The existing session badges do not
@@ -33,8 +33,10 @@ Use only with trusted local files and a quiescent scheduler. The file checks
 are conservative observations, not a lock, hostile path defense or atomic
 snapshot. Re-reading the registry detects a different parsed inventory at
 completion, not transient changes. Observations may straddle a transition.
-Do not poll active ledgers with this prototype. A future app connection needs
-a bounded runner, freshness on display, and concurrency checks first.
+Do not poll active ledgers. FW-016 adds a bounded manual runner and freshness
+checks. The adapter skips history unless the timer is disabled and unloaded,
+and discards history on a changed second probe. This does not exclude a
+concurrent manual writer.
 
 ## Contract
 

@@ -12,10 +12,12 @@ let package = Package(
     targets: [
         // Session discovery, explicit title and project edits, journal paging and resume preparation. No UI.
         .target(name: "FreehandCore"),
+        .target(name: "ScheduleBridge", dependencies: ["FreehandCore"], path: "Tools",
+                exclude: ["test_schedule_snapshot.py"], resources: [.copy("schedule_snapshot.py")]),
         .executableTarget(name: "FreehandWorkspace",
-                          dependencies: ["FreehandCore", .product(name: "SwiftTerm", package: "SwiftTerm")]),
+                          dependencies: ["FreehandCore", "ScheduleBridge", .product(name: "SwiftTerm", package: "SwiftTerm")]),
         .testTarget(name: "FreehandCoreTests", dependencies: ["FreehandCore"]),
         // Resume flow and a real PTY run with a synthetic `freehand` script.
-        .testTarget(name: "FreehandWorkspaceTests", dependencies: ["FreehandWorkspace", "FreehandCore"])
+        .testTarget(name: "FreehandWorkspaceTests", dependencies: ["FreehandWorkspace", "FreehandCore", "ScheduleBridge"])
     ]
 )
