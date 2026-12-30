@@ -9,6 +9,9 @@ records optional [runner evidence](../tickets/019-runner-health.md) on macOS.
 The source CLI and Python entry point remain independent of SwiftUI.
 This is not a separate release or a migration of existing installations.
 
+For the optional local app bundle and cross-version ledger checks, see
+[Preview packaging](../tickets/020-engine-package.md).
+
 From this directory, in a disposable environment without real profiles:
 
 ```sh

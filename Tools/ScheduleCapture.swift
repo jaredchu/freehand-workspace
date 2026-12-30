@@ -7,17 +7,35 @@ import FreehandCore
 public enum ScheduleCapture {
     public enum Failure: Error { case missingRuntime, missingResource, timeout, failed }
 
+    public static let previewID = "com.jaredchu.FreehandWorkspace.SchedulerPreview"
+    public static var isPreview: Bool { Bundle.main.bundleIdentifier == previewID }
+    static let previewPython = "/opt/homebrew/opt/python@3.14/bin/python3.14"
+
     public static func read(watch: Bool = false) async throws -> ScheduleSnapshot {
         let worker = Task.detached(priority: .userInitiated) {
             let home = FileManager.default.homeDirectoryForCurrentUser.path
-            let python = home + "/.local/share/uv/tools/freehand-scheduler/bin/python3"
-            guard FileManager.default.isExecutableFile(atPath: python) else { throw Failure.missingRuntime }
-            let script = try exporter()
-            let arguments = ["-IB", "-c", script] + (watch ? ["--watch-sample"] : [])
-            let data = try run(executable: python, arguments: arguments, home: home)
+            let data = try capture(home: home, preview: isPreview, resources: Bundle.main.resourceURL, watch: watch)
             return try ScheduleSnapshot.read(data, now: Date())
         }
         return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+    }
+
+    // Preview reads from its own trusted app resources, never the installed uv tool.
+    // -I -S ignores the cwd, environment, user site and system site packages.
+    static func capture(home: String, preview: Bool, resources: URL?, watch: Bool) throws -> Data {
+        let python = preview ? previewPython : home + "/.local/share/uv/tools/freehand-scheduler/bin/python3"
+        guard FileManager.default.isExecutableFile(atPath: python) else { throw Failure.missingRuntime }
+        var arguments: [String]
+        if preview {
+            guard let resources else { throw Failure.missingResource }
+            let engine = resources.appendingPathComponent("Scheduler")
+            let script = try exporter(roots: [resources])
+            arguments = ["-ISB", "-c", "import sys; sys.path.append(sys.argv.pop(1))\n" + script, engine.path]
+        } else {
+            arguments = ["-IB", "-c", try exporter()]
+        }
+        if watch { arguments.append("--watch-sample") }
+        return try run(executable: python, arguments: arguments, home: home)
     }
 
     // Do not use Bundle.module's fatal missing-resource fallback in a repackaged app.

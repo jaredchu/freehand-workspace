@@ -178,6 +178,42 @@ final class ScheduleInventoryTests: XCTestCase {
         XCTAssertFalse(snapshot.jobs.contains { $0.timer == .enabled && $0.latest != nil })
     }
 
+    func testStagedPreviewReaderUsesOnlyTheBundledEngine() throws {
+        guard let path = ProcessInfo.processInfo.environment["WORKSPACE_TEST_PREVIEW"] else {
+            throw XCTSkip("Set WORKSPACE_TEST_PREVIEW to a trusted staged preview app")
+        }
+        let app = try XCTUnwrap(Bundle(path: path))
+        XCTAssertEqual(app.bundleIdentifier, ScheduleCapture.previewID)
+        let resources = try XCTUnwrap(app.resourceURL)
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        let config = home.appendingPathComponent(".config/freehand-scheduler")
+        try fm.createDirectory(at: config, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: home) }
+        let registry = config.appendingPathComponent("registry.toml")
+        let draft = """
+            [[timers]]
+            id = "preview-only"
+            kind = "draft"
+            timezone = "Etc/UTC"
+            weekdays = ["mon"]
+            at = "09:00"
+            """
+        try Data(draft.utf8).write(to: registry)
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: registry.path)
+        for watch in [false, true] {
+            let data = try ScheduleCapture.capture(home: home.path, preview: true, resources: resources, watch: watch)
+            let jobs = try ScheduleSnapshot.read(data, now: Date()).jobs
+            XCTAssertEqual(jobs.map(\.id), ["preview-only"])
+            XCTAssertEqual(jobs.first?.timer, .draft)
+        }
+        let bridge = "FreehandWorkspace_ScheduleBridge.bundle"
+        try fm.copyItem(at: resources.appendingPathComponent(bridge), to: home.appendingPathComponent(bridge))
+        XCTAssertThrowsError(try ScheduleCapture.capture(home: home.path, preview: true, resources: home, watch: true)) {
+            XCTAssertEqual($0 as? ScheduleCapture.Failure, .failed)
+        }
+    }
+
     func testBothResourceLayoutsRequireTheReviewedExporter() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

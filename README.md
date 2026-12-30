@@ -60,6 +60,8 @@ sheet is open. An open record does not prove a process is still running.
 The [headless engine source](Scheduler/README.md) adds [run events](tickets/018-engine-events.md)
 and [runner status](tickets/019-runner-health.md) for new scheduled attempts;
 building Workspace does not install it or change existing timers.
+An optional [local Preview package](tickets/020-engine-package.md) includes
+the engine source for isolated handoff tests and needs Homebrew Python 3.14.
 
 ```sh
 swift run freehand-workspace

@@ -31,7 +31,8 @@ request. **Done** closes the sheet. No scheduled job or AI session is started.
 
 ## Operational boundary
 
-The [capture helper](../Tools/ScheduleCapture.swift) needs the default uv tool
+Except in the [local Preview](020-engine-package.md),
+the [capture helper](../Tools/ScheduleCapture.swift) needs the default uv tool
 installation at `~/.local/share/uv/tools/freehand-scheduler/bin/python3` and
 Scheduler **0.5.2**. No PATH or shell fallback. The installed Python and its
 packages are trusted user-level code, not a sandbox. SwiftPM copies the

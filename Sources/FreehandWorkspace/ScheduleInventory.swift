@@ -212,7 +212,10 @@ struct ScheduleInventory: View {
             ContentUnavailableView {
                 Label("Inspect registered schedules", systemImage: "calendar.badge.clock")
             } description: {
-                Text("Trust Scheduler 0.5.2 or a supported Workspace build in ~/.local/share/uv/tools/freehand-scheduler before reading across this account. Read schedules once while idle for paused history. Watch checks enabled and paused jobs every 5 seconds after each read, using temporary ledger copies in memory. Neither starts jobs.")
+                let runtime = ScheduleCapture.isPreview
+                    ? "Preview uses the bundled Scheduler and Homebrew Python 3.14."
+                    : "Trust Scheduler 0.5.2 or a supported Workspace build in ~/.local/share/uv/tools/freehand-scheduler."
+                Text("\(runtime) Read schedules once while idle for paused history. Watch checks enabled and paused jobs across this account every 5 seconds after each read, using temporary ledger copies in memory. Neither starts jobs.")
                     .frame(maxWidth: 440)
             }
         }
@@ -220,7 +223,9 @@ struct ScheduleInventory: View {
 
     static func message(for error: Error) -> String {
         switch error {
-        case ScheduleCapture.Failure.missingRuntime: return "Scheduler’s uv Python installation was not found."
+        case ScheduleCapture.Failure.missingRuntime:
+            return ScheduleCapture.isPreview ? "Preview needs Homebrew Python 3.14 on Apple silicon."
+                : "Scheduler’s uv Python installation was not found."
         case ScheduleCapture.Failure.missingResource: return "The packaged schedule reader is missing or changed."
         case ScheduleCapture.Failure.timeout: return "The schedule reader timed out."
         case ScheduleSnapshot.Failure.stale: return "The snapshot is stale or the clock changed. Refresh to check again."

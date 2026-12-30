@@ -311,6 +311,20 @@ enabled = true
             ("manual", "succeeded", 0, "fixture-session", "Sample complete"),
         ])
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS scheduled parent identity")
+    def test_scheduled_acp_records_owner_but_manual_does_not(self):
+        cfg = read_config(self.config)
+        with mock.patch.dict("os.environ", {"FREEHAND_HOME": str(self.profile)}):
+            self.assertEqual(execute(cfg, now=self.monday), 0)
+            self.assertEqual(execute(cfg, "sample", now=self.monday), 0)
+        with contextlib.closing(sqlite3.connect(cfg.state_directory / "runs.sqlite3")) as db:
+            scheduled = db.execute("SELECT job_id,slot,trigger,started_at FROM runs "
+                                   "WHERE trigger='scheduled'").fetchall()
+            self.assertEqual(len(scheduled), 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM runs WHERE trigger='manual'").fetchone(), (1,))
+            owners = db.execute("SELECT job_id,slot,trigger,started_at,pid FROM run_owners").fetchall()
+            self.assertEqual(owners, [(*scheduled[0], os.getpid())])
+
     def test_scheduled_write_job_updates_only_listed_documents_once(self):
         paths = ("context.md", "working-notes.md", "weekly-review.md")
         self.config.write_text(self.config.read_text() + "write_files = " + json.dumps(paths) + "\n")

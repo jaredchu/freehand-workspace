@@ -40,13 +40,16 @@ No existing job was enabled, changed or migrated.
 ## Checks and next gate
 
 Run the [offline engine tests](../Scheduler/README.md),
-`python3 -IB -m unittest discover -s Tools` and `swift test` in disposable profiles. The macOS test
-stops, resumes and kills only its own temporary child. Separate isolated checks
+`python3 -IB -m unittest discover -s Tools` and `swift test` in disposable profiles. The macOS tests stop, resume
+and kill a disposable child to verify sampling, and separately kill a disposable
+runner **after** its Bash child exits but before the finish record to verify
+reconciliation without replay. The fake ACP regression verifies that only the
+scheduled attempt gets an owner, not a manual attempt in the same ledger. Separate isolated checks
 used Bash and a fake ACP endpoint with Workspace closed. Watch projection saw
 suspension, resumption, normal completion and a missing parent before locked
 reconciliation; a repeated tick did not redispatch the crashed slot. Replayed
 fixture rows in SwiftUI, not a live provider or installed-app test.
 
-Next: exercise headless packaging and rollback in isolation. Confirm a single
+[Headless packaging and rollback](020-engine-package.md) were exercised in isolation. Confirm a single
 timer owner before any separately authorized cutover. A process check alone
 cannot tell whether work inside a live runner is stalled.

@@ -9,6 +9,8 @@ and verification in each ticket before closing it.
 
 ## In current source
 
+- [FW-020 · Preview package](020-engine-package.md) — stage the app and test
+  headless engine handoff without registration or installation.
 - [FW-019 · Runner health](019-runner-health.md) — distinguish the scheduled
   parent process from an open ledger row in Watch.
 - [FW-018 · Engine events](018-engine-events.md) — headless Python source and
