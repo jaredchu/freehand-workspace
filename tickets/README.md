@@ -9,8 +9,10 @@ and verification in each ticket before closing it.
 
 ## In current source
 
+- [FW-017 · Watch scheduled attempts](017-watch-schedules.md) — optionally sample
+  local schedule history while the sheet is open.
 - [FW-016 · Local Schedules](016-schedules-view.md) — inspect registered timers
-  on demand while idle. No job controls or automatic refresh.
+  on demand while idle. No job controls.
 - [FW-015 · Schedule snapshot](015-schedule-snapshot.md) — manual metadata
   projection and Swift reader for FW-016.
 

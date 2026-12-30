@@ -31,6 +31,14 @@ extension ScheduleSnapshot.Job {
         }
     }
 
+    var openRecord: Bool { latest?.status == .uncertain }
+
+    func evidence(watching: Bool) -> String {
+        if watching && history == .unknown { return "Unknown" }
+        if watching && openRecord { return "Open record" }
+        return evidenceTitle
+    }
+
     var needsAttention: Bool {
         if timer == .draft { return false }
         if timer == .conflicting || timer == .unknown || configuration != .matched { return true }
@@ -44,8 +52,10 @@ extension ScheduleSnapshot.Job {
         return "\(days) · \(at) · \(timezone)"
     }
 
-    var summary: String {
-        "\(id), \(timerTitle), configuration \(configuration.rawValue), \(evidenceTitle), \(cadence)"
+    var summary: String { summary(watching: false) }
+
+    func summary(watching: Bool) -> String {
+        "\(id), \(timerTitle), configuration \(configuration.rawValue), \(evidence(watching: watching)), \(cadence)"
     }
 
     func localTime(_ epoch: Int?) -> String {
@@ -60,37 +70,40 @@ extension ScheduleSnapshot.Job {
 
 struct ScheduleList {
     enum Filter: String, CaseIterable {
-        case all = "All", attention = "Needs attention", paused = "Paused", enabled = "Enabled"
-        func includes(_ job: ScheduleSnapshot.Job) -> Bool {
+        case all = "All", attention = "Needs attention", paused = "Paused", enabled = "Enabled", open = "Open records"
+        func includes(_ job: ScheduleSnapshot.Job, watching: Bool = false) -> Bool {
             switch self {
             case .all: return true
-            case .attention: return job.needsAttention
+            case .attention: return job.needsAttention || (watching && job.timer == .enabled && job.history == .unknown)
             case .paused: return job.timer == .paused
             case .enabled: return job.timer == .enabled
+            case .open: return job.openRecord
             }
         }
     }
 
     private(set) var snapshot: ScheduleSnapshot?
     private(set) var filter = Filter.all
+    private(set) var watching = false
     var selectedID: String?
     var jobs: [ScheduleSnapshot.Job] { snapshot?.jobs ?? [] }
     var selected: ScheduleSnapshot.Job? { jobs.first { $0.id == selectedID } }
-    var rows: [ScheduleSnapshot.Job] { jobs.filter { filter.includes($0) || $0.id == selectedID } }
+    var rows: [ScheduleSnapshot.Job] { jobs.filter { filter.includes($0, watching: watching) || $0.id == selectedID } }
 
     mutating func choose(_ next: Filter) {
         filter = next
-        selectedID = jobs.first(where: next.includes)?.id
+        selectedID = jobs.first { next.includes($0, watching: watching) }?.id
     }
 
-    mutating func replace(_ next: ScheduleSnapshot) {
+    mutating func replace(_ next: ScheduleSnapshot, watching: Bool = false) {
+        self.watching = watching
         snapshot = next
-        if selected == nil { selectedID = jobs.first(where: filter.includes)?.id }
+        if selected == nil { selectedID = jobs.first { filter.includes($0, watching: watching) }?.id }
     }
 
     func fresh(at now: Date) -> Bool {
         guard let snapshot else { return false }
-        return (0...60).contains(now.timeIntervalSince1970 - Double(snapshot.observed))
+        return (0...(watching ? 15.0 : 60.0)).contains(now.timeIntervalSince1970 - Double(snapshot.observed))
     }
 }
 
@@ -99,20 +112,45 @@ struct ScheduleInventory: View {
     @State private var list = ScheduleList()
     @State private var request: UUID?
     @State private var problem: String?
+    @State private var watching = false
+    @State private var reading = false
+    @State private var firstRead = false
     // Injection lets UI checks exercise the same presentation without reading this Mac.
-    var capture: () async throws -> ScheduleSnapshot = { try await ScheduleCapture.read() }
+    var capture: (Bool) async throws -> ScheduleSnapshot = { try await ScheduleCapture.read(watch: $0) }
+
+    private func begin(watch: Bool) {
+        firstRead = true
+        problem = nil
+        watching = watch
+        request = UUID()
+    }
+
+    private func stop() {
+        request = nil
+        watching = false
+        list = ScheduleList()
+        firstRead = false
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Label("Schedules", systemImage: "calendar.badge.clock").font(.title2.bold())
-                Text("Read-only · This account").foregroundStyle(.secondary)
-                Spacer()
-                Button(list.snapshot == nil ? "Read schedules" : "Refresh") {
-                    problem = nil
-                    request = UUID()
-                }.disabled(request != nil)
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                if watching {
+                    Label(reading ? "Checking…" : "Watching", systemImage: "waveform.path.ecg")
+                        .foregroundStyle(.tint)
+                    Spacer()
+                    Button("Stop watching") { stop() }
+                } else {
+                    Text("Read-only · This account").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Watch") { begin(watch: true) }
+                        .help("Sample scheduled attempts every five seconds after each read while this sheet is open")
+                        .disabled(request != nil || reading)
+                    Button(list.snapshot == nil ? "Read schedules" : "Refresh") { begin(watch: false) }
+                        .disabled(request != nil || reading)
+                }
+                Button("Done") { stop(); dismiss() }.keyboardShortcut(.cancelAction)
             }.padding()
             Divider()
             contents.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -120,20 +158,30 @@ struct ScheduleInventory: View {
         .frame(width: 740, height: 520)
         .task(id: request) {
             guard let current = request else { return }
-            do {
-                let snapshot = try await capture()
+            repeat {
                 guard !Task.isCancelled, current == request else { return }
-                list.replace(snapshot)
-            } catch {
-                guard !Task.isCancelled, current == request else { return }
-                problem = Self.message(for: error)
-            }
-            request = nil
+                reading = true
+                do {
+                    let snapshot = try await capture(watching)
+                    reading = false
+                    guard !Task.isCancelled, current == request else { return }
+                    list.replace(snapshot, watching: watching)
+                    firstRead = false
+                } catch {
+                    reading = false
+                    guard !Task.isCancelled, current == request else { return }
+                    stop()
+                    problem = Self.message(for: error)
+                    return
+                }
+                guard watching else { request = nil; return }
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            } while current == request
         }
     }
 
     @ViewBuilder private var contents: some View {
-        if request != nil {
+        if firstRead {
             ProgressView("Reading registered schedules…").frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let problem {
             ContentUnavailableView("Schedule status unavailable", systemImage: "exclamationmark.triangle",
@@ -142,7 +190,7 @@ struct ScheduleInventory: View {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 if !list.fresh(at: context.date) {
                     ContentUnavailableView("Snapshot expired", systemImage: "clock.badge.exclamationmark",
-                        description: Text("Refresh to check current status. Nothing runs automatically."))
+                        description: Text(watching ? "Waiting for a fresh sample…" : "Refresh to check current status."))
                 } else if snapshot.jobs.isEmpty {
                     ContentUnavailableView("No registered schedules", systemImage: "calendar")
                 } else {
@@ -153,7 +201,7 @@ struct ScheduleInventory: View {
             ContentUnavailableView {
                 Label("Inspect registered schedules", systemImage: "calendar.badge.clock")
             } description: {
-                Text("Read across projects and profiles on this Mac account. Continue only if you trust the Scheduler 0.5.2 installation in ~/.local/share/uv/tools/freehand-scheduler and the jobs are idle. Only paused timers are checked for history. No jobs are started.")
+                Text("Trust Scheduler 0.5.2 in ~/.local/share/uv/tools/freehand-scheduler before reading across this account. Read schedules once while idle for paused history. Watch checks enabled and paused jobs every 5 seconds after each read, using temporary ledger copies in memory. Neither starts jobs.")
                     .frame(maxWidth: 440)
             }
         }
@@ -175,12 +223,12 @@ struct ScheduleInventory: View {
         VStack(spacing: 0) {
             HStack {
                 Picker("Filter schedules", selection: Binding(get: { list.filter }, set: { list.choose($0) })) {
-                    ForEach(ScheduleList.Filter.allCases, id: \.self) { filter in
-                        Text("\(filter.rawValue) (\(list.jobs.filter(filter.includes).count))")
+                    ForEach(ScheduleList.Filter.allCases.filter { watching || $0 != .open }, id: \.self) { filter in
+                        Text("\(filter.rawValue) (\(list.jobs.filter { filter.includes($0, watching: watching) }.count))")
                     }
                 }.pickerStyle(.segmented).labelsHidden()
                 Spacer()
-                Text(Date(timeIntervalSince1970: Double(snapshot.observed)), style: .time)
+                Text(Date(timeIntervalSince1970: Double(snapshot.observed)), format: .dateTime.hour().minute().second())
                     .font(.callout).foregroundStyle(.secondary).help("Observed at · Mac local time")
                     .accessibilityLabel("Snapshot time, Mac local time")
             }.padding(12)
@@ -193,19 +241,20 @@ struct ScheduleInventory: View {
                             Text(job.timerTitle)
                             if job.configuration == .drift { Label("Drift", systemImage: "exclamationmark.triangle") }
                             Spacer()
-                            Text(job.evidenceTitle)
+                            Text(job.evidence(watching: watching))
+                                .foregroundStyle(job.openRecord ? Color.orange : Color.primary)
                         }.font(.callout)
                         Text(job.cadence).font(.caption).foregroundStyle(.secondary)
-                        if !list.filter.includes(job) { Text("Selected · outside filter").italic() }
+                        if !list.filter.includes(job, watching: watching) { Text("Selected · outside filter").italic() }
                     }
-                    .padding(.vertical, 4).help(job.summary)
+                    .padding(.vertical, 4).help(job.summary(watching: watching))
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(job.summary + (list.filter.includes(job) ? "" : ", outside filter"))
+                    .accessibilityLabel(job.summary(watching: watching) + (list.filter.includes(job, watching: watching) ? "" : ", outside filter"))
                     .tag(job.id)
                 }.listStyle(.inset).frame(width: 294)
                 Divider()
                 if let job = list.selected {
-                    ScheduleFacts(job: job).id(job.id)
+                    ScheduleFacts(job: job, watching: watching).id(job.id)
                 } else {
                     ContentUnavailableView("No selection", systemImage: "calendar", description: Text("Choose another filter or select a schedule."))
                 }
@@ -216,11 +265,38 @@ struct ScheduleInventory: View {
 
 private struct ScheduleFacts: View {
     let job: ScheduleSnapshot.Job
+    let watching: Bool
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text(job.id).font(.title3.bold()).textSelection(.enabled)
+                if watching && job.timer != .draft {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Latest scheduled attempt").font(.headline)
+                        if let attempt = job.latest {
+                            Label("Started · \(job.localTime(attempt.started))", systemImage: "play.circle")
+                            if attempt.sessionRecorded == true {
+                                Label("Freehand session recorded", systemImage: "bubble.left.and.bubble.right")
+                            }
+                            if let end = attempt.finished {
+                                Label("\(job.evidenceTitle) · \(job.localTime(end))",
+                                      systemImage: attempt.status == .succeeded ? "checkmark.circle" : "exclamationmark.circle")
+                                    .foregroundStyle(attempt.status == .succeeded ? Color.green : Color.red)
+                            } else {
+                                Label("No finish recorded · activity unconfirmed", systemImage: "clock.badge.questionmark")
+                                    .foregroundStyle(.orange)
+                            }
+                            Text("Slot · \(job.localTime(attempt.slot))").font(.callout).foregroundStyle(.secondary)
+                            if job.nominalResult == nil { Text("Not evidence for the last nominal slot.") }
+                        } else {
+                            Text("History · \(job.evidence(watching: true))")
+                            Text("No verified attempt shown. This does not establish a missed run.")
+                        }
+                        Text("Sampled history, not proof of delivery.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    Divider()
+                }
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                     fact("Type", job.kind.rawValue)
                     fact("Timer", job.timerTitle)
@@ -237,7 +313,7 @@ private struct ScheduleFacts: View {
                     }
                 }
                 if job.timer == .paused { Text("Paused. Nominal times are calendar entries, not dispatches.").foregroundStyle(.secondary) }
-                if job.timer != .draft {
+                if !watching && job.timer != .draft {
                     Divider()
                     if let attempt = job.latest {
                         Text("Latest scheduled attempt · \(job.evidenceTitle)").font(.headline)

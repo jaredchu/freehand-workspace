@@ -54,8 +54,9 @@ Quit with **⌘Q** before switching to local mode.
 
 In current source (not v0.6.0), **Schedules** in the local sidebar opens a
 read-only, account-wide inventory. [Check the prerequisites](tickets/016-schedules-view.md#operational-boundary)
-before choosing **Read schedules**. This first version is for idle, trusted
-installations of Scheduler 0.5.2. It does not start jobs or refresh automatically.
+for trusted Scheduler 0.5.2. Choose **Read schedules** once while idle, or
+[Watch](tickets/017-watch-schedules.md) to sample scheduled attempts while the
+sheet is open. An open record does not prove a process is still running.
 
 ```sh
 swift run freehand-workspace

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Version 1 of the manual metadata projection. No I/O, commands or automatic refresh.
+/// Version 1 of the schedule metadata projection. No I/O, commands or automatic refresh.
 public struct ScheduleSnapshot: Sendable {
     public enum Failure: Error { case unavailable, incompatible, invalid, stale }
     public enum Timer: Sendable { case paused, enabled, conflicting, unknown, draft }
@@ -20,6 +20,7 @@ public struct ScheduleSnapshot: Sendable {
         public let slot, started: Int
         public let finished: Int?
         public let status: Result
+        public let sessionRecorded: Bool?
 
         fileprivate func valid(at time: Int) -> Bool {
             slot >= 0 && slot <= started && started <= (finished ?? time) && (finished ?? time) <= time
@@ -71,6 +72,7 @@ public struct ScheduleSnapshot: Sendable {
                     && nominal == nil && nextNominal == nil && configuration == .unknown && history == .unknown && latest == nil
             }
             guard (1...1440).contains(graceMinutes), pathMatches == nil || loaded == true else { return false }
+            if latest?.sessionRecorded != nil && kind != .scheduler { return false }
             if configuration != .matched { return history == .unknown && latest == nil }
             switch history {
             case .recorded: return kind != .localTimer && latest?.valid(at: time) == true

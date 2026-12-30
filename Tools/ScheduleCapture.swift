@@ -7,13 +7,14 @@ import FreehandCore
 public enum ScheduleCapture {
     public enum Failure: Error { case missingRuntime, missingResource, timeout, failed }
 
-    public static func read() async throws -> ScheduleSnapshot {
+    public static func read(watch: Bool = false) async throws -> ScheduleSnapshot {
         let worker = Task.detached(priority: .userInitiated) {
             let home = FileManager.default.homeDirectoryForCurrentUser.path
             let python = home + "/.local/share/uv/tools/freehand-scheduler/bin/python3"
             guard FileManager.default.isExecutableFile(atPath: python) else { throw Failure.missingRuntime }
             let script = try exporter()
-            let data = try run(executable: python, arguments: ["-IB", "-c", script], home: home)
+            let arguments = ["-IB", "-c", script] + (watch ? ["--watch-sample"] : [])
+            let data = try run(executable: python, arguments: arguments, home: home)
             return try ScheduleSnapshot.read(data, now: Date())
         }
         return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
@@ -39,7 +40,7 @@ public enum ScheduleCapture {
             guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= 32_768,
                   let data = try? file.read(upToCount: 32_769),
                   SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() ==
-                    "fe3a1f7d58731ae706bf08f7c6e9f0546effba1193cb1a710719239e532793c5",
+                    "886fa28bb45207bf22780dde1d140ac57e55d6778274d39b2f2275815cd3f60d",
                   let script = String(data: data, encoding: .utf8) else { continue }
             return script
         }

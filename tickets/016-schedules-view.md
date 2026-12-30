@@ -1,7 +1,8 @@
 # FW-016 · Read-only Schedules in local Workspace
 
-**Current source only.** This is a manual, account-wide inventory for paused
-migrations, not live monitoring. It is separate from saved-session badges.
+**Manual mode in current source.** This ticket describes Read schedules and
+Refresh only. For opt-in updates see [Watch](017-watch-schedules.md). The
+account-wide inventory is separate from saved-session badges.
 [The demo](014-schedules-demo.md) remains fictional.
 
 ## Use
@@ -52,8 +53,8 @@ Only verified registrations observed disabled and unloaded qualify for a history
 read. The adapter checks the timer again and discards the history if it changed
 or became unavailable. This is not an atomic snapshot. The [v1 restrictions](015-schedule-snapshot.md)
 still apply. No runner locks, controls, polling of active ledgers or real project
-mapping. A concurrent manual writer is not excluded by launchd state. Keep
-active-history support separate until a concurrency-safe source is available.
+mapping. A concurrent manual writer is not excluded by launchd state.
+Watch uses a separate memory-image path, not this idle reader.
 
 ## Verify offline
 

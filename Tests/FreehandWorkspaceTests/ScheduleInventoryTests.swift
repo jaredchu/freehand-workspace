@@ -45,7 +45,7 @@ final class ScheduleInventoryTests: XCTestCase {
         XCTAssertEqual(list.selected?.timerTitle, "Enabled")
         XCTAssertEqual(list.selected?.evidenceTitle, "Not inspected")
         XCTAssertEqual(list.rows.count, 2)
-        XCTAssertEqual(list.jobs.filter(list.filter.includes).map(\.id), ["other"])
+        XCTAssertEqual(list.jobs.filter { list.filter.includes($0) }.map(\.id), ["other"])
         list.replace(try snapshot([other]))
         XCTAssertEqual(list.selectedID, "other")
         list.replace(try snapshot([]))
@@ -64,6 +64,37 @@ final class ScheduleInventoryTests: XCTestCase {
         XCTAssertEqual(job.cadence, "Mon, Tue · 09:00 · Etc/UTC")
         XCTAssertEqual(job.localTime(job.nominal), "12 May 2026 · 09:00:00 +0000")
         XCTAssertNotEqual(job.localTime(job.latest?.started), job.localTime(job.nominal))
+    }
+
+    func testWatchTimelineAndSelectionAfterCompletion() throws {
+        let engine = row.replacingOccurrences(of: "script", with: "scheduler")
+            .replacingOccurrences(of: "false", with: "true")
+            .replacingOccurrences(of: "\"disabled\":true", with: "\"disabled\":false,\"pathMatches\":true")
+        let open = engine.replacingOccurrences(of: "\"unknown\"", with: """
+            "recorded","latest":{"slot":1778490000,"started":1778490001,"status":"running","sessionRecorded":true}
+            """)
+        var list = ScheduleList()
+        list.replace(try snapshot([open]), watching: true)
+        list.choose(.open)
+        XCTAssertTrue(list.fresh(at: now.addingTimeInterval(15)))
+        XCTAssertFalse(list.fresh(at: now.addingTimeInterval(16)))
+        XCTAssertEqual(list.selected?.latest?.sessionRecorded, true)
+        XCTAssertEqual(list.selected?.evidence(watching: true), "Open record")
+        XCTAssertTrue(try XCTUnwrap(list.selected).needsAttention)
+        let failed = open.replacingOccurrences(of: "\"running\"", with: "\"failed\",\"finished\":1778490040")
+        list.replace(try snapshot([failed]), watching: true)
+        XCTAssertEqual(list.rows.count, 1)
+        XCTAssertEqual(list.selected?.id, "mirror")
+        XCTAssertEqual(list.selected?.latest?.status, .failed)
+        XCTAssertFalse(list.filter.includes(try XCTUnwrap(list.selected)))
+        list.replace(try snapshot([engine]), watching: true)
+        XCTAssertNil(list.selected?.latest)
+        list.choose(.attention)
+        XCTAssertEqual(list.rows.count, 1)
+        XCTAssertEqual(list.selected?.evidence(watching: true), "Unknown")
+        list.replace(try snapshot([open]), watching: true)
+        XCTAssertTrue(try XCTUnwrap(list.selected).openRecord)
+        XCTAssertThrowsError(try snapshot([open.replacingOccurrences(of: "scheduler", with: "script")]))
     }
 
     @MainActor func testMessagesDoNotExposeRawDiagnostics() {

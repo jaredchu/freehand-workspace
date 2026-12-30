@@ -1,5 +1,6 @@
 """Offline projection tests. Run from Tools with Python 3.11+; no engine needed."""
 
+import fcntl
 import json
 import sqlite3
 import tempfile
@@ -155,6 +156,77 @@ class ProjectionTests(unittest.TestCase):
         with patch.object(self.engine, "verify", side_effect=Fixture.Unavailable), \
                 patch.object(subject, "latest", side_effect=AssertionError):
             self.assertEqual(self.row()["configuration"], "unknown")
+
+
+    def prepare_watch(self):
+        self.ledger("running")
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("ALTER TABLE runs ADD COLUMN session_id")
+        self.engine.probe = lambda entry: SimpleNamespace(loaded=True, disabled=False, path_ok=True)
+
+    def sample(self):
+        return subject.snapshot(self.engine, NOW, watch=True)["jobs"][0]
+
+    @unittest.skipUnless(hasattr(sqlite3.Connection, "deserialize"), "no memory image support")
+    def test_watch_script_and_agent_do_not_lock_runner_or_publish_session_ids(self):
+        self.prepare_watch()
+        self.assertEqual(self.row()["history"], "unknown")  # manual mode still skips active
+        with (self.db.parent / "runner.lock").open("a") as lock, closing(sqlite3.connect(self.db, timeout=0)) as db:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            db.execute("BEGIN EXCLUSIVE")
+            with patch.object(sqlite3, "connect", wraps=sqlite3.connect) as connect:
+                self.assertEqual(self.sample()["latest"]["status"], "running")
+                self.assertEqual(connect.call_args.args[0], ":memory:")
+            db.execute("UPDATE runs SET session_id='secret-id'")
+            self.assertEqual(self.sample()["history"], "unknown")  # rollback journal
+            db.commit()
+            self.assertNotIn("sessionRecorded", self.sample()["latest"])
+            self.engine.entry.kind = "scheduler"
+            sample = self.sample()
+            self.assertTrue(sample["latest"]["sessionRecorded"])
+            self.assertNotIn("secret", json.dumps(sample))
+            db.execute("UPDATE runs SET status='interrupted', finished_at=started_at")
+            db.commit()
+            self.assertEqual(self.sample()["latest"]["status"], "interrupted")
+
+    @unittest.skipUnless(hasattr(sqlite3.Connection, "deserialize"), "no memory image support")
+    def test_watch_keeps_registration_and_rechecks_new_milestones_next_sample(self):
+        self.prepare_watch()
+        start, end = self.engine.probe(None), self.engine.probe(None)
+        start.running, end.running = True, False
+        with patch.object(self.engine, "probe", side_effect=[start, end]):
+            row = self.sample()
+            self.assertTrue(row["loaded"])
+            self.assertEqual(row["latest"]["status"], "running")
+        later = NOW + timedelta(microseconds=1)
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("UPDATE runs SET status='succeeded', finished_at=?", (later.isoformat(),))
+            db.commit()
+        self.assertEqual(self.sample()["history"], "unknown")
+        next_row = subject.snapshot(self.engine, later, watch=True)["jobs"][0]
+        self.assertEqual(next_row["latest"]["status"], "succeeded")
+
+    def test_watch_rejects_oversized_wal_or_changing_image(self):
+        self.prepare_watch()
+        original = self.db.read_bytes()
+        with self.db.open("r+b") as file:
+            file.truncate(16 * 1024 * 1024 + 1)
+        self.assertEqual(self.sample()["history"], "unknown")
+        self.db.write_bytes(original[:18] + bytes([2, 2]) + original[20:])
+        self.assertEqual(self.sample()["history"], "unknown")
+        self.db.write_bytes(original)
+        stamp = subject.fingerprint(self.db)
+        with patch.object(subject, "fingerprint", side_effect=[stamp, stamp, None]):
+            self.assertEqual(self.sample()["history"], "unknown")
+
+    def test_watch_skips_ambiguous_or_changed_registration(self):
+        self.prepare_watch()
+        first = self.engine.probe(None)
+        wrong = SimpleNamespace(loaded=True, disabled=False, path_ok=False)
+        with patch.object(self.engine, "probe", return_value=wrong), patch.object(subject, "latest", side_effect=AssertionError):
+            self.assertEqual(self.sample()["history"], "unknown")
+        with patch.object(self.engine, "probe", side_effect=[first, wrong]):
+            self.assertIsNone(self.sample()["loaded"])
 
 
 def transfer_fixture():

@@ -1,4 +1,4 @@
-"""Manual, metadata-only snapshot for Workspace. Not a scheduler entry point."""
+"""Metadata-only snapshot for Workspace. Not a scheduler entry point."""
 
 import json
 import os
@@ -42,19 +42,42 @@ def fingerprint(path):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def latest(directory, job_id, now):
+def watch_database(path, before):
+    # Never ask SQLite to open a live file, even with immutable=1. The runner
+    # must not see a reader lock or an observer-created journal. Only inspect
+    # bounded, stable rollback-mode images inside this short-lived process.
+    if before[2] > 16 * 1024 * 1024 or not hasattr(sqlite3.Connection, "deserialize"):
+        raise ValueError
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (info.st_dev, info.st_ino) != before[:2] or not stat.S_ISREG(info.st_mode):
+            raise ValueError
+        image = stream.read(before[2] + 1)
+    if (len(image) != before[2] or image[:16] != b"SQLite format 3\0" or
+            image[18:20] != b"\x01\x01" or fingerprint(path) != before):
+        raise ValueError
+    return image
+
+
+def latest(directory, job_id, now, watch=False):
     """Only inspect a stable, local 0.5.2 ledger; do not create locks or sidecars."""
     path = directory / "runs.sqlite3"
     before = fingerprint(path)
-    uri = path.as_uri() + "?mode=ro&immutable=1"
+    image = watch_database(path, before) if watch else None
+    uri = ":memory:" if watch else path.as_uri() + "?mode=ro&immutable=1"
     with closing(sqlite3.connect(uri, uri=True, timeout=0)) as db:
+        if watch:
+            db.deserialize(image)
+        db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("PRAGMA temp_store=MEMORY")
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1024 * 1024)
         db.set_progress_handler(lambda: 1, 200_000)
         if db.execute("SELECT type FROM sqlite_schema WHERE name='runs'").fetchall() != [("table",)]:
             raise ValueError
-        row = db.execute("SELECT slot, started_at, finished_at, status FROM runs "
+        session = ", session_id IS NOT NULL AND session_id != ''" if watch else ""
+        row = db.execute(f"SELECT slot, started_at, finished_at, status{session} FROM runs "
                          "WHERE job_id=? AND trigger='scheduled' ORDER BY started_at DESC, slot DESC LIMIT 1",
                          (job_id,)).fetchone()
     if fingerprint(path) != before:
@@ -67,10 +90,13 @@ def latest(directory, job_id, now):
     if (status not in ("running", "failed", "succeeded", "interrupted") or
             (status == "running") != (end is None) or not slot <= start <= (end or now) <= now):
         raise ValueError
-    return {"slot": stamp(slot), "started": stamp(start), "finished": stamp(end), "status": status}
+    result = {"slot": stamp(slot), "started": stamp(start), "finished": stamp(end), "status": status}
+    if watch and row[4]:
+        result["sessionRecorded"] = True
+    return result
 
 
-def observe(engine, entry, now):
+def observe(engine, entry, now, watch=False):
     row = {"id": entry.id, "kind": entry.kind, "timezone": entry.zone.key,
            "weekdays": list(entry.weekdays), "at": entry.at.strftime("%H:%M"),
            "graceMinutes": int(entry.catch_up.total_seconds() // 60),
@@ -93,9 +119,9 @@ def observe(engine, entry, now):
     except (engine.Unavailable, OSError, ValueError):
         return row
     row["configuration"] = "matched"
-    # This bridge is for paused migrations. Never inspect an active or ambiguous
-    # timer's ledger. Recheck after reading, without acquiring a runner lock.
-    if row.get("loaded") is not False or row.get("disabled") is not True:
+    paused = row.get("loaded") is False and row.get("disabled") is True
+    enabled = row.get("loaded") is True and row.get("disabled") is False and row.get("pathMatches") is True
+    if not (paused or (watch and enabled)):
         return row
     try:
         if entry.kind == "local-timer":
@@ -104,12 +130,19 @@ def observe(engine, entry, now):
                 if result in ("published", "held", None):
                     row["history"] = result or "noReceipt"
         else:
-            attempt = latest(source.state_directory, entry.id, now)
+            attempt = latest(source.state_directory, entry.id, now, watch)
+            if attempt and entry.kind != "scheduler":
+                attempt.pop("sessionRecorded", None)
             row.update(latest=attempt, history="recorded" if attempt else "noRecord")
     except (OSError, OverflowError, TypeError, ValueError, sqlite3.Error):
         pass  # Missing, changing or unreadable evidence is not an empty history.
     try:
-        if engine.probe(entry) == timer:
+        after = engine.probe(entry)
+        # A process can finish during a sample without changing registration.
+        if watch:
+            if (after.loaded, after.disabled, after.path_ok) == (timer.loaded, timer.disabled, timer.path_ok):
+                return row
+        elif after == timer:
             return row
     except (OSError, ValueError):
         pass
@@ -118,26 +151,26 @@ def observe(engine, entry, now):
     return row
 
 
-def snapshot(engine, now):
+def snapshot(engine, now, watch=False):
     entries = engine.load_registry()
-    jobs = [observe(engine, entry, now) for entry in entries]
+    jobs = [observe(engine, entry, now, watch) for entry in entries]
     if entries != engine.load_registry():
         raise ValueError
     return {"schema": 1, "observed": stamp(now), "jobs": jobs}
 
 
-def installed_snapshot():
+def installed_snapshot(watch=False):
     if version("freehand-scheduler") != "0.5.2":
         raise UnsupportedEngine
     from freehand_scheduler import local_script
-    return snapshot(local_script, datetime.now(UTC))
+    return snapshot(local_script, datetime.now(UTC), watch)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 1:
-        sys.exit("Snapshot takes no arguments")
+    if sys.argv[1:] not in ([], ["--watch-sample"]):
+        sys.exit("Unsupported observation mode")
     try:
-        payload = installed_snapshot()
+        payload = installed_snapshot(watch=bool(sys.argv[1:]))
     except UnsupportedEngine:
         sys.exit(2)  # Distinct from missing or unreadable inventory.
     except Exception:

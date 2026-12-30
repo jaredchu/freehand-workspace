@@ -9,13 +9,13 @@ desktop workspace.
 
 ## Next session
 
-**December 30 · [Read-only local Schedules](../tickets/016-schedules-view.md)**
-in current source only. The local sidebar opens an account-wide sheet. Explicit
-reads use the packaged [snapshot bridge](../tickets/015-schedule-snapshot.md)
-and the trusted default uv Scheduler 0.5.2 environment. Only paused, verified
-timers qualify for history. Keep [demo data](../tickets/014-schedules-demo.md)
-separate. Next: verify packaging on a clean build and define concurrency-safe
-active-run observations before adding live updates. No release or installation.
+**December 30 · [Watch scheduled attempts](../tickets/017-watch-schedules.md)**
+in source only. Opt into Watch from the account-wide local Schedules sheet
+for sampled attempt milestones. The [manual check](../tickets/016-schedules-view.md)
+still reads paused history only. Both need trusted uv Scheduler 0.5.2.
+Keep [demo data](../tickets/014-schedules-demo.md) separate. Next: establish
+per-run activity evidence; an open row alone is not liveness. No installation,
+activation or release.
 
 **[v0.6.0 source prerelease](release-0.6.0.md), December 29:** The source
 includes question badges and [Finder drops into Live](guide.md#drop-files-into-chat)
