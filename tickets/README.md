@@ -18,8 +18,8 @@ and verification in each ticket before closing it.
   worked with disposable XPC fixtures. [Local-only upgrade tests](022-native-schedules.md#local-identity-and-upgrades)
   found no silent ad hoc draft handoff. A self-signed same-signer upgrade failed
   a [login Keychain read](022-native-schedules.md#login-keychain-upgrade-check)
-  without interaction. Target [Developer ID Application](022-native-schedules.md#developer-id-direction)
-  instead. No enrollment or live runner.
+  without interaction. A [Developer ID Application trial](022-native-schedules.md#developer-id-signing-trial)
+  passed static checks for both roles. No service enrollment or live runner.
 - [FW-021 · Ask Freehand](021-ask-freehand.md) — review a pinned sample
   before asking about a scheduled attempt or a short schedule history.
 - [FW-020 · Preview package](020-engine-package.md) — stage the app and test

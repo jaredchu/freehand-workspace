@@ -249,7 +249,7 @@ remains separate. Two independent tests prepare for a future service:
    macOS 27.3.1. Neither ad hoc Preview binary met either role. Ad hoc fixtures with the
    exact role identifiers also failed the policy despite valid signatures.
    This is not a positive test of a trusted pair. Before sharing data,
-   verify both peers with a non-sensitive handshake. No real service exports an interface. No certificate was provisioned.
+   verify both peers with a non-sensitive handshake. No real service exports an interface. No certificate was provisioned in that rehearsal.
 2. **Grant lifecycle.** [NativeExecution](../Sources/FreehandWorkspace/NativeExecution.swift)
    tests explicit bootstrap, registration of one immutable revision per vault,
    separate time-limited approval, then separate enable. Reopen on each
@@ -349,17 +349,17 @@ an arbitrary replacement pair would let that pair choose its own authority.
 A pinned certificate does not distinguish older builds signed by the same
 key, authenticate the user, protect outbound data before verification, or
 grant execution permission. Test actual service transport and key custody
-separately. No long-lived signing identity has been approved or retained.
+separately. No long-lived self-signed identity was retained.
 
 ## Developer ID direction
 
 **December 31 · Owner decision.** Target **Developer ID Application** for
 both Workspace and its native helper. Stop the self-signed enrollment track.
-The local experiments below remain evidence, not fallback credentials. This
+The local experiments in this ticket remain evidence, not fallback credentials. This
 is a direction change, not proof that a usable identity is installed, approval
 to provision one, or permission to sign, notarize, install or launch jobs.
 
-1. With consent, check for a valid signing identity with its matching private
+1. On a new host, with consent, check for a valid signing identity with its matching private
    key on this Mac. Confirm the intended team independently with the owner;
    do not auto-select the first identity. Apple Development and Developer ID
    Installer are not substitutes for Developer ID Application.
@@ -374,6 +374,51 @@ to provision one, or permission to sign, notarize, install or launch jobs.
    Preserve the original reader and library. Require independent evidence for
    helper key access, recovery and owner approval before dispatch. Do not
    extrapolate from the self-signed experiments. No credentials in Git.
+
+### Developer ID signing trial
+
+**December 31 · Staged only, macOS 27.3.1 arm64.** The signing trial covered the two staged roles. It did not authorize installation, service enrollment,
+notarization or distribution. No team is configured in the source. The
+[Preview builder](../Packaging/stage_preview.py) still signs ad hoc.
+
+- A private host tool generated a signing-only RSA key in the login Keychain.
+  It checked the permanent, sensitive and non-extractable flags. For issuance, a
+  signed request, not the key, went to Apple. The Developer ID Application leaf
+  matched the request public key and the independently confirmed team. The
+  signing key is not a library or execution key. Losing it would require a
+  separate recovery decision; the certificate alone cannot restore it.
+- On this host the certificate and key matched and a code-signing trust
+  evaluation succeeded, yet the valid-identity list omitted the pair and
+  `codesign` could not build a chain for the helper. A temporary
+  Keychain outside the search list did not resolve it. With approval, installing the verified public
+  Developer ID Certification Authority G2 intermediate in the login Keychain
+  restored one valid match. No trust override or new root. On a future setup,
+  skip this step if the exact identity already validates and signs. Do not
+  issue another leaf or change trust settings to resolve a missing intermediate.
+- An isolated Release build from `a1f7808` used the two exact product role IDs
+  in a private copy of the staged layout. The host signed the helper, verified
+  it, updated `ScheduleHelperCDHash`, then signed the outer app. Strict nested
+  verification passed. Both signatures had the expected leaf, team, intermediate,
+  hardened runtime and timestamp. The first check omitted requirement info.
+  A corrected check of the same pair requested both signing and requirement
+  information: no raw or dictionary entitlements. `codesign` with XML output
+  also reported none. Both checks detected an app-sandbox entitlement on a
+  separate ad hoc control, removed after the check.
+- The [existing policy](../Sources/FreehandWorkspace/NativeExecutionIdentity.swift)
+  accepted both static objects for their intended roles with an explicit team
+  supplied only to a private checker. Swapping roles, substituting a different
+  expected team or presenting ad hoc controls with the same IDs failed. This
+  checked the helper hash in the signed plist, not a runtime handshake.
+
+The temporary Keychain was removed. Default Keychain and search list matched
+before and after that temporary test, not a comparison of the entire trial.
+Credential custody details omitted. The signed pair
+and baseline ad hoc controls were retained in private staging outside Git.
+The signed pair was not launched. The [helper probe](../Sources/FreehandWorkspace/NativeHelper.swift)
+still expects Preview IDs. No claim of Gatekeeper acceptance, authenticated
+service transport, silent Keychain upgrades or protection from signed rollback.
+Next, separately approve synthetic tests of real peer identity, upgraded
+readers and rollback. Keep the exact old ad hoc reader and existing data.
 
 ## Local identity and upgrades
 
@@ -506,7 +551,7 @@ The host checked initial absence, successful deletion and absence (−25300)
 again from a separate reader. A preliminary disposable-Keychain control also
 cleaned up on pipe closure without running the reader sequence. Temporary
 signing stores and signed test bundles were removed; the default Keychain
-and search list matched their baselines after cleanup. No permanent signer or trust changes.
+and search list matched their baselines after cleanup. No permanent signer or trust changes in that lab.
 
 **Recovery gate for future updates:** preserve the exact old reader,
 library and key. Prove owner-mediated reopening, cancellation and safe recovery
@@ -644,7 +689,7 @@ one fictional agent and one script in memory. No real timer or AI was used.
 
 ## Proposed next steps
 
-1. Follow the [Developer ID plan](#developer-id-direction). Test access on
+1. After the [signing trial](#developer-id-signing-trial), test access on
    disposable data with explicit owner consent. Test signer custody,
    actual service authentication and helper-only keys separately from drafts: no draft key handoff,
    silent key creation on failed reads or real grants in the probe. Design

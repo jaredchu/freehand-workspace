@@ -32,10 +32,10 @@ verified a disposable pinned XPC pair across rebuilds, not Workspace service
 activation. Owner switched to [Developer ID Application](../tickets/022-native-schedules.md#developer-id-direction)
 for both roles. Stop self-signed enrollment. A self-signed same-signer update
 failed a [login Keychain read](../tickets/022-native-schedules.md#login-keychain-upgrade-check)
-without interaction. Keep the old reader. With consent, check for a usable
-Developer ID identity and confirm the team. Actual service identity,
-execution key isolation and process-tree shutdown remain open. No permanent
-identity or live dispatch.
+without interaction. Keep the old reader. A [Developer ID trial](../tickets/022-native-schedules.md#developer-id-signing-trial)
+verified both staged signatures and static role checks. Static identity checks do not establish a configured service. Next: separately approve peer
+and Keychain upgrade tests. Execution key isolation and process-tree shutdown
+remain open. No installation or live dispatch.
 Keep previous registrations untouched;
 older handoff plans below are historical. No live trials or archive approved.
 
