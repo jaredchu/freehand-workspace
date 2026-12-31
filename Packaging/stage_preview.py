@@ -50,6 +50,10 @@ def stage(scratch: Path, output: Path) -> Path:
     digest = hashlib.sha256(reader.read_bytes()).hexdigest().encode()
     if IDENTIFIER.encode() not in executable or digest not in executable:
         raise ValueError('Missing Preview support or wrong exporter digest; rebuild from clean source')
+    ask = reader.with_name('schedule_ask.py')
+    if (ask.read_bytes() != (ROOT / 'Tools/schedule_ask.py').read_bytes()
+            or hashlib.sha256(ask.read_bytes()).hexdigest().encode() not in executable):
+        raise ValueError('Stale Ask bridge, rebuild first')
     # Never merge with or replace an existing tree. Partial failures stay private.
     output.mkdir(mode=0o700)
     app = output / APP
@@ -58,6 +62,7 @@ def stage(scratch: Path, output: Path) -> Path:
     engine = resources / 'Scheduler'
     copy(release / 'freehand-workspace', contents / 'MacOS/freehand-workspace', True)
     copy(reader, resources / BRIDGE / 'schedule_snapshot.py')
+    copy(ask, resources / BRIDGE / ask.name)
     for module in MODULES:
         rel = Path('freehand_scheduler') / (module + '.py')
         copy(source / rel, engine / rel)

@@ -76,6 +76,20 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(before, (self.db.read_bytes(), self.db.stat().st_mtime_ns))
         self.assertEqual(list(self.db.parent.iterdir()), [self.db])
 
+    def test_previous_only_same_scheduled_job_and_cap(self):
+        self.ledger()
+        self.assertEqual([r['slot'] for r in self.row()['previous']], [int(NOW.timestamp()) - 7 * 86400])
+        with closing(sqlite3.connect(self.db)) as db:
+            for days in range(10, 15):
+                at = (NOW - timedelta(days=days)).isoformat(timespec="microseconds")
+                db.execute('INSERT INTO runs VALUES(?,?,?,?,?,?,?,?)', ('mirror', at, 'scheduled', at, at,
+                           'succeeded', 'secret-error', 'secret-report'))
+            db.commit()
+        self.assertEqual(len(self.row()['previous']), 3)
+        self.assertNotIn('secret', json.dumps(self.row()))
+        with patch.object(self.engine, 'probe', side_effect=[self.engine.probe(self.engine.entry), OSError()]):
+            self.assertNotIn('previous', self.row())
+
     def test_probe_uses_registered_alias_even_if_drifted(self):
         with patch.object(self.engine, "verify", side_effect=Fixture.Drift("private-path")), \
                 patch.object(subject, "latest", side_effect=AssertionError):
@@ -262,7 +276,7 @@ class ProjectionTests(unittest.TestCase):
     @unittest.skipUnless(hasattr(sqlite3.Connection, "deserialize"), "no memory image support")
     def test_watch_keeps_registration_and_rechecks_new_milestones_next_sample(self):
         self.prepare_watch()
-        start, end = self.engine.probe(None), self.engine.probe(None)
+        start, end = self.engine.probe(self.engine.entry), self.engine.probe(None)
         start.running, end.running = True, False
         with patch.object(self.engine, "probe", side_effect=[start, end]):
             row = self.sample()
@@ -291,7 +305,7 @@ class ProjectionTests(unittest.TestCase):
 
     def test_watch_skips_ambiguous_or_changed_registration(self):
         self.prepare_watch()
-        first = self.engine.probe(None)
+        first = self.engine.probe(self.engine.entry)
         wrong = SimpleNamespace(loaded=True, disabled=False, path_ok=False)
         with patch.object(self.engine, "probe", return_value=wrong), patch.object(subject, "latest", side_effect=AssertionError):
             self.assertEqual(self.sample()["history"], "unknown")

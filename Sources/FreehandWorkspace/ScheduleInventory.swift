@@ -120,6 +120,7 @@ struct ScheduleList {
 
 struct ScheduleInventory: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var investigation: Investigation?
     @State private var list = ScheduleList()
     @State private var request: UUID?
     @State private var problem: String?
@@ -167,6 +168,7 @@ struct ScheduleInventory: View {
             contents.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 740, height: 520)
+        .sheet(item: $investigation) { ScheduleAsk(pin: $0) }
         .task(id: request) {
             guard let current = request else { return }
             repeat {
@@ -270,7 +272,19 @@ struct ScheduleInventory: View {
                 }.listStyle(.inset).frame(width: 294)
                 Divider()
                 if let job = list.selected {
-                    ScheduleFacts(job: job, watching: watching).id(job.id)
+                    VStack(spacing: 0) {
+                        ScheduleFacts(job: job, watching: watching).id(job.id)
+                        if job.timer != .draft {
+                            Divider()
+                            HStack {
+                                Text("Pin this sample").foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Ask Freehand…") {
+                                    investigation = Investigation(job: job, observed: snapshot.observed)
+                                }
+                            }.padding(12)
+                        }
+                    }
                 } else {
                     ContentUnavailableView("No selection", systemImage: "calendar", description: Text("Choose another filter or select a schedule."))
                 }

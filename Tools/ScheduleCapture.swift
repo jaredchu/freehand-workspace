@@ -42,10 +42,14 @@ public enum ScheduleCapture {
     // Run the checked bytes, not a path that could be replaced between check and exec.
     static func exporter(roots: [URL?] = [Bundle.main.resourceURL,
                                           Bundle.main.executableURL?.deletingLastPathComponent()]) throws -> String {
+        try checkedScript(roots, "schedule_snapshot.py", "fe4a7ee40eac8aacdf2f4586683d61d5233496daf58cfb28796717b34c49c8dc")
+    }
+
+    private static func checkedScript(_ roots: [URL?], _ name: String, _ digest: String) throws -> String {
         let bundle = "FreehandWorkspace_ScheduleBridge.bundle"
         // Swift Build and the native SwiftPM backend can use different resource layouts.
         let candidates = roots.compactMap { $0 }.flatMap { root in
-            ["Contents/Resources/schedule_snapshot.py", "schedule_snapshot.py"].map {
+            ["Contents/Resources/" + name, name].map {
                 root.appendingPathComponent(bundle).appendingPathComponent($0)
             }
         }
@@ -57,17 +61,39 @@ public enum ScheduleCapture {
             var info = stat()
             guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= 32_768,
                   let data = try? file.read(upToCount: 32_769),
-                  SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() ==
-                    "48a6863649b0133fb9f5da9977627c1d4e115e05d1699925bb74a681075da346",
+                  SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == digest,
                   let script = String(data: data, encoding: .utf8) else { continue }
             return script
         }
         throw Failure.missingResource
     }
 
+    public static let askModel = "gpt-6-astra"
+
+    /// Only called on explicit send. The profile and question never enter argv.
+    public static func ask(instruction: String, text: String) async throws -> String {
+        let worker = Task.detached(priority: .userInitiated) {
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            let profile = try FreehandHome.resolve(environment: ProcessInfo.processInfo.environment, userHome: home)
+            let python = home + "/.local/share/uv/tools/freehand-ai/bin/python3"
+            guard FileManager.default.isExecutableFile(atPath: python) else { throw Failure.missingRuntime }
+            let script = try checkedScript([Bundle.main.resourceURL, Bundle.main.executableURL?.deletingLastPathComponent()],
+                                           "schedule_ask.py", "f263d3cc6a132a96d7f301c988590d856cc64f6817e6a5ae796f12eaf47ff82c")
+            let input = try JSONEncoder().encode(["instruction": instruction, "text": text, "model": askModel])
+            let data = try run(executable: python, arguments: ["-IB", "-c", script], home: home,
+                               timeout: .seconds(90), input: input, profile: profile.path)
+            guard !data.isEmpty, data.count <= 16384, let reply = String(data: data, encoding: .utf8) else {
+                throw Failure.failed
+            }
+            return reply
+        }
+        return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+    }
+
     /// Private child process group, stdout only, no inherited terminal or app descriptors.
     /// Internal parameters allow the runner to be tested without a scheduler installation.
-    static func run(executable: String, arguments: [String], home: String, timeout: Duration = .seconds(12)) throws -> Data {
+    static func run(executable: String, arguments: [String], home: String, timeout: Duration = .seconds(12),
+                    input: Data? = nil, profile: String? = nil) throws -> Data {
         let deadline = ContinuousClock.now + timeout
         try Task.checkCancellation()
         var fds: [Int32] = [-1, -1]
@@ -82,21 +108,66 @@ public enum ScheduleCapture {
         defer { posix_spawn_file_actions_destroy(&actions) }
         guard posix_spawnattr_init(&attrs) == 0 else { throw Failure.failed }
         defer { posix_spawnattr_destroy(&attrs) }
-        guard posix_spawnattr_setflags(&attrs, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP)) == 0,
+        var flags = POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP
+        if input != nil {
+            // Detached macOS workers can block TERM. Ask must receive it even if
+            // cancelled during credential refresh, before the provider call.
+            var mask = sigset_t(), defaults = sigset_t()
+            guard sigemptyset(&mask) == 0, sigemptyset(&defaults) == 0,
+                  sigaddset(&defaults, SIGTERM) == 0,
+                  posix_spawnattr_setsigmask(&attrs, &mask) == 0,
+                  posix_spawnattr_setsigdefault(&attrs, &defaults) == 0 else { throw Failure.failed }
+            flags |= POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
+        }
+        guard posix_spawnattr_setflags(&attrs, Int16(flags)) == 0,
               posix_spawnattr_setpgroup(&attrs, 0) == 0,
               posix_spawn_file_actions_addchdir_np(&actions, "/") == 0,
-              posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) == 0,
               posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0,
               posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO) == 0 else { throw Failure.failed }
+        // Queue bounded, nonblocking stdin before spawn. No temporary prompt file or
+        // blocking writes if the helper exits early. Only the read end enters the child.
+        var stdinPair: [Int32] = [-1, -1]
+        defer { for fd in stdinPair where fd >= 0 { close(fd) } }
+        if let input {
+            var buffer: Int32 = 32_768 // macOS local sockets may default to just 8 KiB.
+            let size = socklen_t(MemoryLayout<Int32>.size)
+            guard !input.isEmpty, input.count <= 16384,
+                  socketpair(AF_UNIX, SOCK_STREAM, 0, &stdinPair) == 0,
+                  stdinPair.allSatisfy({ $0 > STDERR_FILENO && fcntl($0, F_SETFD, FD_CLOEXEC) != -1 }),
+                  setsockopt(stdinPair[0], SOL_SOCKET, SO_RCVBUF, &buffer, size) == 0,
+                  setsockopt(stdinPair[1], SOL_SOCKET, SO_SNDBUF, &buffer, size) == 0,
+                  fcntl(stdinPair[1], F_SETFL, O_NONBLOCK) != -1,
+                  input.withUnsafeBytes({ Darwin.write(stdinPair[1], $0.baseAddress, $0.count) }) == input.count,
+                  shutdown(stdinPair[1], SHUT_WR) == 0,
+                  posix_spawn_file_actions_adddup2(&actions, stdinPair[0], STDIN_FILENO) == 0 else { throw Failure.failed }
+        } else if posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) != 0 {
+            throw Failure.failed
+        }
         let argv = ([executable] + arguments).map { strdup($0) }
-        let env = ["HOME=" + home, "PATH=/usr/bin:/bin", "LC_CTYPE=UTF-8"].map { strdup($0) }
+        var environment = ["HOME=" + home, "PATH=/usr/bin:/bin", "LC_CTYPE=UTF-8"]
+        if let profile { environment.append("FREEHAND_HOME=" + profile) }
+        let env = environment.map { strdup($0) }
         defer { for ptr in argv + env { free(ptr) } }
         var pid: pid_t = 0
+        try Task.checkCancellation()
         guard !(argv + env).contains(nil),
               posix_spawn(&pid, executable, &actions, &attrs, argv + [nil], env + [nil]) == 0 else { throw Failure.failed }
         close(fds[1]); fds[1] = -1
         var reaped = false
         defer {
+            // Ask can be unwinding a temporary request or updating ChatGPT credentials.
+            // Give it bounded cleanup time; retain the immediate stop for snapshots.
+            if !reaped, input != nil {
+                kill(-pid, SIGTERM)
+                for _ in 0..<50 {
+                    let result = waitpid(pid, nil, WNOHANG)
+                    if result == pid || (result == -1 && errno == ECHILD) {
+                        reaped = true
+                        break
+                    }
+                    usleep(10_000)
+                }
+            }
             if !reaped {
                 kill(-pid, SIGKILL)
                 while waitpid(pid, nil, 0) < 0 && errno == EINTR {}

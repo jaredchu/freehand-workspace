@@ -63,6 +63,12 @@ building Workspace does not install it or change existing timers.
 An optional [local Preview package](tickets/020-engine-package.md) includes
 the engine source for isolated handoff tests and needs Homebrew Python 3.14.
 
+[Ask Freehand](tickets/021-ask-freehand.md) pins the selected sample. Review
+one scheduled attempt or up to four outcomes. Only **Send to OpenAI** uses
+the active Freehand profile’s ChatGPT login and quota (uv Freehand 0.2.0,
+including in Preview). Check sharing permissions and keep secrets out of your
+question. No tools or job changes. Closing Ask discards the conversation.
+
 ```sh
 swift run freehand-workspace
 ```

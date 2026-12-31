@@ -13,7 +13,7 @@ let package = Package(
         // Session discovery, explicit title and project edits, journal paging and resume preparation. No UI.
         .target(name: "FreehandCore"),
         .target(name: "ScheduleBridge", dependencies: ["FreehandCore"], path: "Tools",
-                exclude: ["test_schedule_snapshot.py"], resources: [.copy("schedule_snapshot.py")]),
+                exclude: ["test_schedule_snapshot.py", "test_schedule_ask.py"], resources: [.copy("schedule_snapshot.py"), .copy("schedule_ask.py")]),
         .executableTarget(name: "FreehandWorkspace",
                           dependencies: ["FreehandCore", "ScheduleBridge", .product(name: "SwiftTerm", package: "SwiftTerm")]),
         .testTarget(name: "FreehandCoreTests", dependencies: ["FreehandCore"]),

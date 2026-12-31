@@ -64,6 +64,7 @@ public struct ScheduleSnapshot: Sendable {
         public let configuration: Configuration
         public let history: History
         public let latest: Attempt?
+        public let previous: [Attempt]?
 
         public var timer: Timer {
             guard kind != .draft else { return .draft }
@@ -92,6 +93,16 @@ public struct ScheduleSnapshot: Sendable {
                   weekdays.allSatisfy((0...6).contains),
                   nominal.map({ (0...time).contains($0) }) ?? true,
                   nextNominal.map({ $0 > time && $0 <= 253402300799 }) ?? true else { return false }
+            if let previous {
+                guard let latest, previous.count <= 3 else { return false }
+                var last = latest.started, seen: Set<Int> = [latest.slot]
+                for attempt in previous {
+                    guard attempt.valid(at: time, kind: kind), attempt.started <= last,
+                          seen.insert(attempt.slot).inserted, attempt.events == nil,
+                          attempt.runner == nil, attempt.sessionRecorded == nil else { return false }
+                    last = attempt.started
+                }
+            }
             if kind == .draft {
                 return graceMinutes == 0 && loaded == nil && disabled == nil && pathMatches == nil
                     && nominal == nil && nextNominal == nil && configuration == .unknown && history == .unknown && latest == nil

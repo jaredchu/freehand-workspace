@@ -9,6 +9,13 @@ desktop workspace.
 
 ## Next session
 
+**December 31 · [Ask Freehand](../tickets/021-ask-freehand.md).** In local
+Schedules, pin a run or schedule sample and review before each explicit send.
+Text only via trusted uv Freehand 0.2.0, active ChatGPT login and plan quota.
+No tools, automatic analysis, replay or saved investigation. Detached Ask
+helpers now receive cancellation during authentication. Tested offline;
+a live synthetic send needs separate permission. No installation or cutover.
+
 **December 31 · [Preview package](../tickets/020-engine-package.md).**
 Ad hoc local Preview pairs Workspace with its headless Python modules using
 Homebrew Python 3.14. Synthetic offline 0.5.2 upgrade/rollback and bridge checks
@@ -539,8 +546,10 @@ See [limitations](#limitations) before interpreting results.
 
 - Browsing is read-only. **Hide Project** (no confirmation dialog) and **Add Project
   Folder…** are the only actions that change Freehand's `web_projects` in `config.json`.
-  [Pins](#projects-and-new-sessions) live in app preferences. The app makes no network
-  calls and keeps no caches or logs.
+  [Pins](#projects-and-new-sessions) live in app preferences. Browsing is local. In
+  [Ask Freehand](../tickets/021-ask-freehand.md), explicit **Send to OpenAI**
+  sends reviewed text via a helper using the active Freehand ChatGPT login.
+  No persistent investigation history.
   Session folders, `session.json`, `log/` and `journal.jsonl` are opened with
   `O_NOFOLLOW`, so symlinks there are refused. Malformed, mismatched or relative-cwd
   sessions are skipped and counted in the sidebar footer.

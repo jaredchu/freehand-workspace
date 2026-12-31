@@ -87,7 +87,7 @@ def stages(db, job_id, row, now, kind):
     return [{"stage": name, "at": stamp(at)} for name, at in zip(sequence, times) if at <= now]
 
 
-def latest(directory, job_id, now, watch=False, kind="scheduler", probe_runner=None):
+def latest(directory, job_id, now, watch=False, kind="scheduler", probe_runner=None, previous=None):
     """Only inspect a stable, local 0.5.2 ledger; do not create locks or sidecars."""
     path = directory / "runs.sqlite3"
     before = fingerprint(path)
@@ -104,9 +104,10 @@ def latest(directory, job_id, now, watch=False, kind="scheduler", probe_runner=N
         if db.execute("SELECT type FROM sqlite_schema WHERE name='runs'").fetchall() != [("table",)]:
             raise ValueError
         session = ", session_id IS NOT NULL AND session_id != ''" if watch else ""
-        row = db.execute(f"SELECT slot, started_at, finished_at, status{session} FROM runs "
-                         "WHERE job_id=? AND trigger='scheduled' ORDER BY started_at DESC, slot DESC LIMIT 1",
-                         (job_id,)).fetchone()
+        rows = db.execute(f"SELECT slot, started_at, finished_at, status{session} FROM runs "
+                         "WHERE job_id=? AND trigger='scheduled' ORDER BY started_at DESC, slot DESC LIMIT 4",
+                          (job_id,)).fetchall()
+        row = rows[0] if rows else None
         events = []
         runner = None
         if row and watch:
@@ -120,13 +121,20 @@ def latest(directory, job_id, now, watch=False, kind="scheduler", probe_runner=N
         raise ValueError
     if row is None:
         return None
-    slot, start = recorded(row[0]), recorded(row[1])
-    end = recorded(row[2]) if row[2] is not None else None
-    status = row[3]
-    if (status not in ("running", "failed", "succeeded", "interrupted") or
-            (status == "running") != (end is None) or not slot <= start <= (end or now) <= now):
-        raise ValueError
-    result = {"slot": stamp(slot), "started": stamp(start), "finished": stamp(end), "status": status}
+    result = outcome(row, now)
+    if previous is not None:
+        last = result['started']
+        slots = {result['slot']}
+        for older in rows[1:]:
+            try:
+                prior = outcome(older, now)
+            except (TypeError, ValueError, OverflowError):
+                break
+            if prior['started'] > last or prior['slot'] in slots:
+                break
+            previous.append(prior)
+            last = prior['started']
+            slots.add(prior['slot'])
     if events:
         result["events"] = events
     if runner in ("present", "suspended", "gone"):
@@ -134,6 +142,16 @@ def latest(directory, job_id, now, watch=False, kind="scheduler", probe_runner=N
     if watch and row[4]:
         result["sessionRecorded"] = True
     return result
+
+
+def outcome(row, now):
+    slot, start = recorded(row[0]), recorded(row[1])
+    end = recorded(row[2]) if row[2] is not None else None
+    status = row[3]
+    if (status not in ("running", "failed", "succeeded", "interrupted") or
+            (status == "running") != (end is None) or not slot <= start <= (end or now) <= now):
+        raise ValueError
+    return {"slot": stamp(slot), "started": stamp(start), "finished": stamp(end), "status": status}
 
 
 def observe(engine, entry, now, watch=False, probe_runner=None):
@@ -170,7 +188,10 @@ def observe(engine, entry, now, watch=False, probe_runner=None):
                 if result in ("published", "held", None):
                     row["history"] = result or "noReceipt"
         else:
-            attempt = latest(source.state_directory, entry.id, now, watch, entry.kind, probe_runner)
+            previous = []
+            attempt = latest(source.state_directory, entry.id, now, watch, entry.kind, probe_runner, previous)
+            if previous:
+                row['previous'] = previous
             if attempt and entry.kind != "scheduler":
                 attempt.pop("sessionRecorded", None)
             row.update(latest=attempt, history="recorded" if attempt else "noRecord")
@@ -187,6 +208,7 @@ def observe(engine, entry, now, watch=False, probe_runner=None):
     except (OSError, ValueError):
         pass
     row.pop("latest", None)
+    row.pop("previous", None)
     row.update(history="unknown", loaded=None, disabled=None, pathMatches=None)
     return row
 
