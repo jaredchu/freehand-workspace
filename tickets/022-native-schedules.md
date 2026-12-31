@@ -188,6 +188,57 @@ success. In a separate trial abrupt helper exit left the next sample blocked.
 This is not a test of installed Workspace quit, reboot, login, power loss or
 control of descendants. No actual recovery or activation controls are shipped.
 
+## Service coordination
+
+**December 31 · Single-host rehearsal, not a registered service.** The
+[coordinator](../Sources/FreehandWorkspace/NativeServiceCoordinator.swift)
+serializes local requests for one synthetic vault and one existing permit.
+No draft creation, automatic activation, real command channel or UI binding.
+`ready` means a control can be attempted, not that the timer is enabled.
+
+- Reserve admission before suspending. Refuse overlapping wakes, enable and
+  revoke with `busy`, without sampling, queuing or changing the ledger. This
+  is **not** successful revocation or a durable expiry observation. To revoke
+  during a run, explicitly cancel its local handle, wait for the outcome and
+  revoke if still needed. An old handle cannot cancel a later attempt.
+- The service owns completion even if an observer leaves. Reopen the encrypted
+  ledger and match the entire terminal attempt, including the claim, before
+  returning the result. If the worker's finish time reached permit expiry,
+  clear the permit and pause after that check. These are separate writes,
+  not an atomic transaction. A crash between them can leave a terminal record
+  and a stored permit. Recheck permission and time on every admission.
+- An open record alone is not running evidence. A positive sample requires the
+  worker's own child to report `isRunning` for the matching claim and the
+  reloaded attempt to be open and started. A negative sample is not exit
+  evidence. The history projection alone still describes an unresolved result.
+  A failed observation (including a race with file replacement) is unknown.
+  Sample again read-only; never repeat a wake or a write to refresh status.
+- A new coordinator seeing an open record blocks rather than adopting it.
+  If polling expires, keep the exact local handle available for observation
+  and explicit stop. A late result can be inspected; it does not unblock
+  the coordinator. A rejected enable, revoke or wake after reservation also
+  blocks this instance, even for a duplicate enable, unless authorization was
+  denied and a fresh read confirms no permit or pending run (`closed`).
+  A caller already cancelled before admission does not reserve the host.
+  External writers, including
+  another host, are not serialized by this actor. Conflicts can still leave an
+  unresolved attempt. No automatic retry or clock rollback guarantee across
+  restored vaults.
+
+[Tests](../Tests/FreehandWorkspaceTests/NativeServiceCoordinatorTests.swift)
+cover eight concurrent calls, stale cancellation, missing revision, expiry,
+reopening, duplicate enable, cancelled submission, an injected zero polling
+budget and an external expiry write racing completion. The separate
+[probe](../Packaging/NativeServiceProbe.swift) used a private entry point,
+a fresh directory per trial and an in-memory execution key, not Keychain.
+On macOS 27.3.1 an independent reader of a status file exited after the
+running sample while the service process remained alive. In three trials the
+host then verified one successful `/bin/sleep 3` result, cleared permission
+and paused. The runner and reader were separate processes, not an installed
+Workspace quit or an authenticated service connection. The key dies with the
+fixture host. No persistent key recovery, child tree control, signing or
+service registration was exercised here.
+
 ## Preview helper check
 
 **December 31 · Local consistency check only.** In a trusted, staged Preview on
@@ -478,11 +529,17 @@ deleted both items; separate processes confirmed absence.
 Default Keychain and search list matched before and after. Temporary test
 bundles and synthetic libraries were removed. This was not a personal draft
 read, an ACL change, a reboot or a certificate rotation test. Keep the exact
-old reader and library. Do not replace an inaccessible key. Next: rehearse
-an owner-approved handoff using synthetic drafts, a distinct destination,
-verified readback and rollback before touching any existing draft. Keep
-execution authority separate. No production team configuration, independent
-background service, install, notarization or dispatch.
+old reader and library. Do not replace an inaccessible key. No production
+team configuration, independent background service, install, notarization
+or dispatch.
+
+**December 31 · Owner decision after the trial.** Skip building an ad hoc
+library migration tool. After a regular Developer ID build is available,
+propose a fresh disabled draft from the prompt instead. This supersedes the
+proposed handoff rehearsal. Preserve the original reader and data. Use a
+distinct destination rather than treating an inaccessible library as empty.
+Do not assume that the sample was the only draft. No data copy, deletion,
+key change or execution approval follows from this decision.
 
 ## Local identity and upgrades
 
@@ -753,10 +810,10 @@ one fictional agent and one script in memory. No real timer or AI was used.
 
 ## Proposed next steps
 
-1. After the [peer and upgrade trial](#developer-id-peer-and-upgrade-trial),
-   rehearse a synthetic draft handoff and rollback with explicit owner consent.
-   Keep the old reader and library intact. Independently test signer custody,
-   background service authentication and helper-only keys: no draft key handoff to the helper,
+1. Continue from [service coordination](#service-coordination). Design a
+   helper-only execution key provider with explicit provisioning, noninteractive
+   reads and no fallback on denial or loss. Keep signer custody, service
+   authentication and rollback checks separate. No draft key handoff to the helper,
    silent key creation on failed reads or real grants in the probe. Design
    containment and independently verifiable stop evidence for descendants. A fixture
    permit is not an execution grant. Test these before owner controls or

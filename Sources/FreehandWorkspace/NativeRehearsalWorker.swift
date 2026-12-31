@@ -67,6 +67,12 @@ actor NativeRehearsalWorker {
         return try ledger.history(id)
     }
 
+    /// A point observation of our own non-forking child, never a PID lookup.
+    func observedRunning(_ claim: Ledger.Claim) -> Bool {
+        guard !uncertain, let run = active, run.claim == claim else { return false }
+        return run.process.isRunning
+    }
+
     /// Dispatch only the newly returned claim, never a claim read from history.
     /// Reject an already-cancelled submission. After handoff the service owns publication,
     /// not the caller's Swift task. Cancellation of work is a distinct explicit command.

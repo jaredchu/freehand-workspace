@@ -36,9 +36,12 @@ without interaction. Keep the old reader. A [Developer ID trial](../tickets/022-
 verified both staged signatures and static role checks. Static identity checks do not establish a configured service. [Signed test pairs](../tickets/022-native-schedules.md#developer-id-peer-and-upgrade-trial)
 exchanged XPC challenges. An upgraded Developer ID reader reopened a synthetic
 login Keychain draft; neither signed build could silently open the ad hoc
-fixture. Next: rehearse a separate draft handoff and rollback with synthetic
-data. Execution key isolation and process-tree shutdown remain open. No
-installation or live dispatch.
+fixture. Owner chose fresh disabled proposals, not ad hoc library migration.
+Preserve the original reader and data. [Service coordination](../tickets/022-native-schedules.md#service-coordination)
+now serializes one host's fixture admission and checks the live child and
+stored result separately. Next: helper-only execution key provisioning and
+noninteractive reads. Service authentication and process-tree shutdown
+remain open. No installation or live dispatch.
 Keep previous registrations untouched;
 older handoff plans below are historical. No live trials or archive approved.
 
