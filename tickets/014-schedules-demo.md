@@ -133,15 +133,16 @@ for a different ID, not an overwrite.
 **December 31 · synthetic files only.** [Fixture tests](../Tests/FreehandWorkspaceTests/ScheduleJournalDraftTests.swift)
 write invented events to a temporary journal. The existing History reader
 applies rewinds and supplies turn numbers and byte offsets. The fixture
-now [reads the records directly](#bounded-journal-pages), not displayed text. A caption identical to an eligible reply is still excluded. In this
+now [reads the records directly](#bounded-journal-pages), not displayed text.
+A caption identical to an eligible reply is still excluded. In this
 fixture History counts the context-wrapped user line as a second turn even
 though the picker excludes it. Respect that boundary instead of renumbering
 replies after filtering.
 
 - The [picker](../Sources/FreehandWorkspace/ScheduleConversation.swift) passes
   a page check to the editor and its immutable review. The test adapter
-  invalidates the previous page on navigation, checks a separate title file,
-  and checks the journal snapshot, not a copy of its bytes. Even an append requires
+  invalidates the previous page on navigation and checks the metadata and
+  journal snapshots, not a copy of the entire journal. Even an append requires
   reselection. A failed check stays failed. A fresh picker starts empty.
 - Check at handoff, review, around engine validation and before committing
   to memory or replacing the encrypted library. A changed source cannot
@@ -164,7 +165,7 @@ when running `swift test`. Otherwise those tests skip.
 ## Bounded journal pages
 
 **December 31 · synthetic files only.** The [page reader](../Sources/FreehandCore/ScheduleJournal.swift)
-uses the existing History index. Building the index still scans the full
+uses a stricter [History index](#session-lifecycle) for drafts. Building it scans the full
 journal once. Reading a page checks the snapshot before and after, reads
 only indexed candidate offsets and needs no table of expected events. A
 same-length rewrite invalidates the old review; a fresh selection can use
@@ -184,9 +185,43 @@ the new text. A change just before Review gives the reopen warning.
   10,000-turn journal. Byte counts measure record payload requested by the
   reader, not filesystem traffic or time spent indexing.
 
-Before any real History connection, exercise session identity, title changes,
-page replacement and cancellation with synthetic session metadata and reads
-off the UI thread. Do not enable local imports or change timers in this test.
+## Session lifecycle
+
+**December 31 · offline only.** The [loader](../Sources/FreehandWorkspace/ScheduleHistoryLoader.swift)
+is exercised by tests, not connected to local History. The demo still uses
+invented conversations. No setting enables real-session imports.
+
+- [Session checks](../Sources/FreehandCore/ScheduleSession.swift) bind the
+  expected session ID and directory to an explicit test home. Reopen
+  `session.json` under that boundary without following links below it.
+  Check the exact working directory, project, title and interactive flag,
+  rather than a formatted title or project basename. Refuse duplicate
+  metadata keys and unexpected field types.
+- Only draft indexing inspects original top-level keys for ambiguous
+  event kinds and duplicate keys on user records before counting turns. Require unique
+  rewind keys and a plain nonnegative integer `users` within the current
+  turn count. An ordinary History index cannot substitute for this pass.
+  This costs an extra structural check per record on first open.
+- The loader caches one index, not the transcript. Recheck metadata and
+  journal snapshots before reuse. Page reads run in a detached task using
+  History's 30-message ranges, newest page first. Navigation revokes the
+  prior selection immediately. Explicit close clears the cache and cancels
+  pending work. Overlapping same-session requests can reuse the last
+  validated index; a failed or cancelled current read drops it. A request
+  token rejects even a successful read that arrives after close. Cancellation
+  is cooperative, not interruption of an individual filesystem operation.
+- [Lifecycle tests](../Tests/FreehandWorkspaceTests/ScheduleHistoryLoaderTests.swift)
+  hold a completed read across page and session changes, close and caller
+  cancellation. They also test file replacement and reuse of the same index
+  over 20 page changes in a 10,000-turn fixture. The separate draft tests
+  now use full synthetic session metadata and the same cached reader.
+
+Before live use, test the loader and picker together against disposable
+sessions. Wire explicit close and navigation, compare the displayed History
+snapshot with the import snapshot and keep synchronous origin probes off
+the UI thread. Move the probe outside the origin lock and recheck revocation
+under the lock afterward, so a slow probe cannot stall close. The loader's
+last check is not atomic with display or saving.
 
 ## Preview engine check
 

@@ -11,7 +11,7 @@ final class ScheduleJournalTests: XCTestCase {
 
     private func index(_ lines: [String]) throws -> JournalIndex {
         try fixture.session(id, journal: lines)
-        return try JournalReader.index(sessionDirectory: directory)
+        return try ScheduleSession.buildIndex(directory)
     }
 
     private func read(_ source: JournalIndex, _ range: Range<Int>? = nil) throws -> ScheduleJournalPage {
@@ -44,13 +44,57 @@ final class ScheduleJournalTests: XCTestCase {
             #""queued":1"#, #""queued":true"#, #""context_only":"false""#,
             #""truncated":true"#, #""truncated":0"#, #""truncated":null"#,
             #""text":"second""#, #""te\u0078t":"also text""#,
-            #""truncated":true,"truncated":false"#, #""kind":"assistant""#
+            #""truncated":true,"truncated":false"#
         ].map { "{\"kind\":\"assistant\",\"text\":\"blocked\",\($0)}" }
         let source = try index([user("Keep")] + blocked + [assistant("End")])
         XCTAssertEqual(source.entries.count, blocked.count + 2)
         let result = try read(source)
         XCTAssertEqual(result.messages.map(\.text), ["Keep", "End"])
         XCTAssertEqual(result.excluded, blocked.count)
+    }
+
+    func testCancellationDuringStrictIndexScanDoesNotReturnPrefix() throws {
+        try fixture.session(id, journal: Array(repeating: user("Task"), count: 600))
+        var checks = 0
+        XCTAssertThrowsError(try JournalReader.index(sessionDirectory: directory, forSchedule: true) {
+            checks += 1
+            return checks == 2 // first in-scan checkpoint after the initial check
+        }) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(checks, 2)
+    }
+
+    func testAmbiguousUserBeforeRewindRejectsEntireIndex() throws {
+        for userLine in [
+            #"{"kind":"user","text":"Old","text":null}"#,
+            #"{"kind":"user","text":3,"te\u0078t":"Old"}"#,
+            #"{"kind":"user","text":"Old","context_only":true,"context_only":false}"#
+        ] {
+            assertFails(try index([user("First"), userLine, assistant("Old"), rewind(1), user("Replacement")])) {
+                if case .ambiguousRewind = $0 { return true }; return false
+            }
+        }
+    }
+
+    func testControlRecordsCannotHideOrChangeRewinds() throws {
+        for record in [
+            #"{"kind":"rewind","users":1,"users":0}"#,
+            #"{"kind":"rewind","us\u0065rs":0,"users":1}"#,
+            #"{"kind":"rewind","users":0,"kind":"tool_result"}"#,
+            #"{"kind":"metadata","k\u0069nd":"rewind","users":0}"#,
+            #"{"kind":"rewind","users":0.00000000000000000001}"#,
+            #"{"kind":"rewind","users":1.0}"#,
+            #"{"kind":"rewind","users":true}"#,
+            #"{"kind":"rewind","users":99}"#,
+            #"{"kind":"user","text":"ambiguous","queued":true,"queued":false}"#
+        ] {
+            let lines = [user("First"), assistant("Old"), record, user("New")]
+            assertFails(try index(lines)) { if case .ambiguousRewind = $0 { return true }; return false }
+        }
+        let checked = try index([user("First"), assistant("Old"), rewind(0), user("New")])
+        XCTAssertEqual(try read(checked).messages.map(\.text), ["New"])
+        let ordinary = try JournalReader.index(sessionDirectory: directory)
+        XCTAssertEqual(ordinary.entries, checked.entries)
+        XCTAssertThrowsError(try read(ordinary), "No bypass via an unchecked History index")
     }
 
     func testRejectInvalidPagesAndIncompleteIndexes() throws {
@@ -62,7 +106,7 @@ final class ScheduleJournalTests: XCTestCase {
         XCTAssertThrowsError(try read(source)) { XCTAssertEqual($0 as? ScheduleJournalPage.Failure, .pageTooLarge) }
         for tail in ["{broken", "not-json\n"] {
             try fixture.writeJournal(id, user("Start") + "\n" + tail)
-            let invalid = try JournalReader.index(sessionDirectory: directory)
+            let invalid = try ScheduleSession.buildIndex(directory)
             XCTAssertThrowsError(try read(invalid)) { XCTAssertEqual($0 as? ScheduleJournalPage.Failure, .incompleteIndex) }
         }
     }
@@ -95,7 +139,7 @@ final class ScheduleJournalTests: XCTestCase {
         try await Task.detached {
             let clock = ContinuousClock()
             let start = clock.now
-            let source = try JournalReader.index(sessionDirectory: path)
+            let source = try ScheduleSession.buildIndex(path)
             let indexed = clock.now
             XCTAssertEqual(source.turnCount, 10_000)
             let range = 19_960..<20_000

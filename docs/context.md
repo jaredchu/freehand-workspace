@@ -9,12 +9,12 @@ desktop workspace.
 
 ## Next session
 
-**December 31 · [Bounded journal pages](../tickets/014-schedules-demo.md#bounded-journal-pages).**
-The synthetic draft adapter reads candidate JSONL records by History offset,
-without a side table or full-file rereads. [Source checks](../tickets/014-schedules-demo.md#journal-changes)
-continue through saving; saved drafts stand alone. The app still uses only
-generated conversations for this flow. Next: test off-main reads, session
-identity and page lifecycle with synthetic metadata. No live import or timer changes.
+**December 31 · [Session lifecycle](../tickets/014-schedules-demo.md#session-lifecycle).**
+Synthetic session tests now check identity, ambiguous rewinds, index reuse,
+background paging and cancellation. [Bounded page reads](../tickets/014-schedules-demo.md#bounded-journal-pages)
+and [draft checks](../tickets/014-schedules-demo.md#journal-changes) share
+metadata and journal snapshots. Next: exercise the loader with the picker
+and displayed History snapshot on disposable inputs. No live import or timer changes.
 
 **December 31 · [Mixed content](../tickets/014-schedules-demo.md#mixed-content).**
 The Orchard release demo offers three independently selectable messages

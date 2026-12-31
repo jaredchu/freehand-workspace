@@ -21,6 +21,7 @@ public struct JournalIndex: Sendable, Equatable {
     /// The file ended without a newline (likely a write in progress); that tail was ignored.
     public let incompleteTail: Bool
     package let snapshot: FileSnapshot
+    let scheduleChecked: Bool
 
     /// Visible non-queued prompts start a new turn. Replies and queued follow-ups share
     /// its number. Use the first entry for that number, excluding the turn-zero prelude.
@@ -37,7 +38,7 @@ public struct JournalIndex: Sendable, Equatable {
     }
 
     public static let empty = JournalIndex(entries: [], turnCount: 0, skippedLines: 0, incompleteTail: false,
-                                           snapshot: FileSnapshot(stat()))
+                                           snapshot: FileSnapshot(stat()), scheduleChecked: false)
 }
 
 /// Identity, size and nanosecond modification and status-change times of the indexed journal.
@@ -87,6 +88,12 @@ public enum JournalReader {
     /// dropped; memory grows with the number of kept entries, not with text size.
     public static func index(sessionDirectory: String, maxLineBytes: Int = defaultMaxLineBytes,
                              isCancelled: () -> Bool = { false }) throws -> JournalIndex {
+        try index(sessionDirectory: sessionDirectory, maxLineBytes: maxLineBytes,
+                  forSchedule: false, isCancelled: isCancelled)
+    }
+
+    static func index(sessionDirectory: String, maxLineBytes: Int = defaultMaxLineBytes,
+                      forSchedule: Bool, isCancelled: () -> Bool) throws -> JournalIndex {
         if isCancelled() { throw CancellationError() }
         let opened: (fd: Int32, info: stat)
         do {
@@ -122,6 +129,10 @@ public enum JournalReader {
                 skipPossiblePrompt()
                 return
             }
+            if forSchedule {
+                try ScheduleSession.checkIndexRecord(data, fields: fields, kind: kind,
+                                                     offset: line.offset, turns: userStarts.count)
+            }
             switch kind {
             case "user", "assistant":
                 // Freehand maps context-only events to shared context: never shown, never a turn.
@@ -153,7 +164,7 @@ public enum JournalReader {
         try verify(snapshot, sessionDirectory: sessionDirectory)
 
         return JournalIndex(entries: entries, turnCount: userStarts.count, skippedLines: skipped, incompleteTail: tail,
-                            snapshot: snapshot)
+                            snapshot: snapshot, scheduleChecked: forSchedule)
     }
 
     /// Appends can include a rewind, so offsets are valid only for the original snapshot. The

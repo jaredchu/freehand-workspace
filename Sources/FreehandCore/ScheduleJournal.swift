@@ -19,7 +19,7 @@ package struct ScheduleJournalPage: Sendable {
     static func read(_ index: JournalIndex, range: Range<Int>, sessionDirectory: String,
                      beforeFinalCheck: () throws -> Void) throws -> Self {
         try Task.checkCancellation()
-        guard !index.incompleteTail, index.skippedLines == 0 else { throw Failure.incompleteIndex }
+        guard index.scheduleChecked, !index.incompleteTail, index.skippedLines == 0 else { throw Failure.incompleteIndex }
         guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= index.entries.count else {
             throw Failure.invalidRange
         }

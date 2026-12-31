@@ -7,15 +7,29 @@ import FreehandCore
 private final class FixturePage {
     let directory: URL
     var file: URL { directory.appendingPathComponent("log/journal.jsonl") }
-    var title: URL { directory.appendingPathComponent("title") }
+    let home: FreehandHome
+    let session: LocalSession
+    var metadata: URL { directory.appendingPathComponent("session.json") }
+    var cache: ScheduleSession?
     private var active: ScheduleConversation.Origin?
 
     init(_ root: URL) throws {
-        directory = root.appendingPathComponent("sessions/fictional")
+        home = FreehandHome(path: root.path)
+        let id = "20261231-101010-abc123"
+        directory = URL(fileURLWithPath: home.sessionDirectory(id))
+        session = LocalSession(id: id, cwd: root.path, project: Conversation.releaseBuild.project,
+                               title: Conversation.releaseBuild.title, interactive: true,
+                               lastActivity: nil, directory: directory.path)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(Conversation.releaseBuild.title.utf8).write(to: title)
+        try rename(Conversation.releaseBuild.title)
         try Data().write(to: file)
         for event in Conversation.releaseBuild.sampleEvents(at: 1) { try append(event) }
+    }
+
+    func rename(_ title: String) throws {
+        let fields: [String: Any] = ["id": session.id, "cwd": session.cwd, "project": Conversation.releaseBuild.project,
+                                     "title": title, "interactive": true]
+        try JSONSerialization.data(withJSONObject: fields).write(to: metadata, options: .atomic)
     }
 
     func append(_ event: ScheduleSampleEvent) throws {
@@ -33,19 +47,17 @@ private final class FixturePage {
     // turn even though the picker offers no text for it. Keep original turn numbers.
     func open(turns: ClosedRange<Int> = 1...2) throws -> ScheduleConversation {
         active?.invalidate()
-        let path = directory.path, name = title
-        let label = try Data(contentsOf: name)
-        let index = try JournalReader.index(sessionDirectory: path)
+        let source = try ScheduleSession.open(home: home, session: session, cached: cache)
+        cache = source
+        let index = source.index
         guard let start = index.promptPosition(turn: turns.lowerBound) else { throw WorkspaceError.journalChanged }
         let end = index.promptPosition(turn: turns.upperBound + 1) ?? index.entries.count
-        let result = try ScheduleJournalPage.read(index, range: start..<end, sessionDirectory: path)
+        let result = try source.read(start..<end)
         let records = result.messages.map { row in
             (row.turn, ScheduleSampleEvent(kind: row.role.rawValue, text: row.text, queued: row.queued))
         }
-        let snapshot = index.snapshot
-        let origin = ScheduleConversation.Origin {
-            JournalReader.isCurrent(snapshot, sessionDirectory: path) && (try? Data(contentsOf: name)) == label
-        }
+        let stamp = source.stamp
+        let origin = ScheduleConversation.Origin { stamp.current }
         guard origin.current else { throw WorkspaceError.journalChanged }
         active = origin
         return ScheduleConversation(.releaseBuild, records: records, origin: origin, alreadyExcluded: result.excluded)
@@ -136,10 +148,9 @@ final class ScheduleJournalDraftTests: XCTestCase {
 
     func testRenameThenRestoreCannotReviveInvalidatedEditor() throws {
         let editor = try XCTUnwrap(selected().editor)
-        let title = try Data(contentsOf: page.title)
-        try Data("Renamed".utf8).write(to: page.title)
+        try page.rename("Renamed")
         XCTAssertNil(book.review(editor.initial, in: editor, now: clock))
-        try title.write(to: page.title)
+        try page.rename(Conversation.releaseBuild.title)
         XCTAssertFalse(editor.current)
         XCTAssertNotNil(try selected().editor)
     }
