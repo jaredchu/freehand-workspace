@@ -16,6 +16,87 @@ final class ScheduleInventoryTests: XCTestCase {
         return try ScheduleSnapshot.read(Data(json.utf8), now: now)
     }
 
+    func testReturningToProjectsNeverSelectsAReplacementRun() {
+        let parked = ParkedProject(run: 11, shell: 30, unmatched: false)
+        XCTAssertEqual(parked.destination(runs: [11], shells: [30]), .terminal(11))
+        // Even the same CLI session gets a new serial when launched again.
+        XCTAssertEqual(parked.destination(runs: [12], shells: []), .history)
+        XCTAssertEqual(parked.destination(runs: [12], shells: [30]), .shell(30))
+        let fresh = ParkedProject(run: 11, shell: nil, unmatched: true)
+        XCTAssertEqual(fresh.destination(runs: [12], shells: []), .empty)
+        let lone = ParkedProject(run: nil, shell: 30, unmatched: false)
+        XCTAssertEqual(lone.destination(runs: [], shells: [30]), .shell(30))
+        XCTAssertEqual(lone.destination(runs: [], shells: [31]), .history)
+    }
+
+    @MainActor func testScheduleTabSearchAndFiltersShareDetailWithoutReadingAgain() async throws {
+        let second = row.replacingOccurrences(of: "mirror", with: "archive")
+        let sample = try snapshot([row, second])
+        var calls = 0
+        let inventory = ScheduleInventory { _ in calls += 1; return sample }
+        XCTAssertEqual(WorkspaceTab.allCases, [.projects, .schedules])
+        await inventory.read(inventory.request)
+        XCTAssertEqual(calls, 0)
+        inventory.begin(watch: false)
+        await inventory.read(inventory.request)
+        XCTAssertEqual(inventory.list.selectedID, "mirror")
+        inventory.query = "ARCH"
+        XCTAssertEqual(inventory.rows.map(\.id), ["archive"])
+        inventory.select("mirror") // stale sidebar event
+        XCTAssertEqual(inventory.list.selectedID, "archive")
+        inventory.choose(.enabled)
+        XCTAssertNil(inventory.list.selected)
+        inventory.choose(.paused)
+        XCTAssertEqual(inventory.list.selected?.id, "archive")
+        inventory.query = ""
+        XCTAssertEqual(inventory.rows.count, 2)
+        inventory.select("mirror")
+        XCTAssertEqual(inventory.list.selected?.id, "mirror")
+        XCTAssertEqual(calls, 1)
+        inventory.stop()
+        XCTAssertNil(inventory.list.snapshot)
+    }
+
+    @MainActor func testLeavingSchedulesRejectsLateWatchAndDoesNotRestartOnReturn() async throws {
+        let sample = try snapshot([row])
+        var pending: CheckedContinuation<ScheduleSnapshot, Never>?
+        var calls = 0
+        let inventory = ScheduleInventory { watching in
+            calls += 1
+            if watching { return await withCheckedContinuation { pending = $0 } }
+            return sample
+        }
+        inventory.begin(watch: true)
+        let request = try XCTUnwrap(inventory.request)
+        let task = Task { await inventory.read(request) }
+        while pending == nil { await Task.yield() }
+        inventory.stop()
+        inventory.begin(watch: false) // no overlapping reads
+        XCTAssertNil(inventory.request)
+        pending?.resume(returning: sample)
+        await task.value
+        await inventory.read(inventory.request)
+        XCTAssertFalse(inventory.watching)
+        XCTAssertFalse(inventory.reading)
+        XCTAssertNil(inventory.list.snapshot)
+        XCTAssertEqual(calls, 1)
+        inventory.begin(watch: false)
+        await inventory.read(request) // stale task cannot consume the next request
+        XCTAssertEqual(calls, 1)
+        await inventory.read(inventory.request)
+        XCTAssertEqual(inventory.list.selectedID, "mirror")
+        XCTAssertEqual(calls, 2)
+    }
+
+    func testDemoSidebarSearchWithinScope() {
+        let all = ScheduleDemo(project: nil)
+        XCTAssertEqual(all.rows(matching: "Morning").map(\.id), ["brief"])
+        XCTAssertEqual(all.rows(matching: "harbor").count, 4)
+        let orchard = ScheduleDemo(project: "Orchard")
+        XCTAssertTrue(orchard.rows(matching: "Harbor").isEmpty)
+        XCTAssertEqual(orchard.rows(matching: "").count, 4)
+    }
+
     func testDriftCoexistsWithPauseAndPartialEvidence() throws {
         var list = ScheduleList()
         let drift = row.replacingOccurrences(of: "matched", with: "drift")

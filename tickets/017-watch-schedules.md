@@ -2,7 +2,7 @@
 
 **Current source, not the installed app or v0.6.0.** In local Workspace open
 **Schedules → Watch** to follow this account's registered timers, across
-projects and profiles. Opening the sheet alone still reads nothing. Keep the
+projects and profiles. Opening the tab alone still reads nothing. Keep the
 [trusted local installation and packaging requirements](016-schedules-view.md#operational-boundary).
 **Read schedules** and **Refresh** remain [one-shot idle checks](016-schedules-view.md).
 Neither mode starts a job, changes registration, invokes AI or verifies delivery.
@@ -15,8 +15,8 @@ for sampled runners. An open record without a verified process sample shows
 ## What you see
 
 - Watch reads immediately, then waits five seconds **after** each capture. No
-  overlapping reads within a sheet. **Stop watching** clears the list, not the
-  jobs. Closing the sheet cancels the task. Failed capture stops observation
+  overlapping reads within a window. **Stop watching** clears the list, not the
+  jobs. Leaving the tab cancels the task. Failed capture stops observation
   and hides results; choose Watch again to reconnect. A sample older than 15
   seconds is hidden while waiting for fresh evidence. The idle view keeps 60s.
 - **Open records** means a scheduled attempt with a start but no recorded

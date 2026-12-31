@@ -2,17 +2,11 @@ import SwiftUI
 
 /// Only reachable from the sample workspace. Playback advances an in-memory clock.
 struct ScheduleDemoView: View {
-    @State private var demo: ScheduleDemo
+    @Binding var demo: ScheduleDemo
 
     @State private var route: ScheduleDraftView.Route?
-    private let drafts: ScheduleDraftBook
-    private let prepare: ScheduleDemo.Prepare
-
-    init(project: String?, drafts: ScheduleDraftBook, prepare: @escaping ScheduleDemo.Prepare = { ScheduleDemo.SampleSession($0) }) {
-        self.drafts = drafts
-        self.prepare = prepare
-        _demo = State(initialValue: ScheduleDemo(project: project))
-    }
+    let drafts: ScheduleDraftBook
+    var prepare: ScheduleDemo.Prepare = { ScheduleDemo.SampleSession($0) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,26 +36,12 @@ struct ScheduleDemoView: View {
                     }
                 }.padding(.horizontal, 12).padding(.top, 8)
                 playback
-                ViewThatFits(in: .horizontal) {
-                    filters.pickerStyle(.segmented).fixedSize()
-                    filters.pickerStyle(.menu)
-                }
-                .padding(.horizontal, 12).padding(.bottom, 10)
                 Divider()
-                GeometryReader { geometry in
-                    let wide = geometry.size.width >= 560
-                    let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
-                    layout {
-                        inventory
-                            .frame(width: wide ? 234 : nil, height: wide ? nil : min(170, geometry.size.height * 0.45))
-                        Divider()
-                        if let job = demo.selected {
-                            ScheduleInspection(job: job, demo: $demo, prepare: prepare).id(job.id)
-                        } else {
-                            ContentUnavailableView("No schedule selected", systemImage: "calendar",
-                                description: Text("Choose another filter or select a schedule."))
-                        }
-                    }
+                if let job = demo.selected {
+                    ScheduleInspection(job: job, demo: $demo, prepare: prepare).id(job.id)
+                } else {
+                    ContentUnavailableView("No schedule selected", systemImage: "calendar",
+                        description: Text("Choose another filter or select a schedule."))
                 }
             } else {
                 ContentUnavailableView(demo.source.rawValue, systemImage: "exclamationmark.triangle",
@@ -102,6 +82,39 @@ struct ScheduleDemoView: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
     }
+}
+
+extension ScheduleDemo {
+    func rows(matching query: String) -> [Job] {
+        rows.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
+            || $0.projectName.localizedCaseInsensitiveContains(query) }
+    }
+}
+
+struct ScheduleDemoSidebar: View {
+    @Binding var demo: ScheduleDemo
+    let query: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Project", selection: Binding(get: { demo.project }, set: {
+                demo = ScheduleDemo(project: $0)
+            })) {
+                Text("All projects").tag(String?.none)
+                ForEach(["Harbor", "Orchard"], id: \.self) { Text($0).tag(Optional($0)) }
+            }
+            .disabled(demo.changing)
+            .padding(.horizontal, 12).padding(.bottom, 6)
+            if demo.source == .sample {
+                filters.pickerStyle(.menu).padding(.horizontal, 12).padding(.bottom, 8)
+                Divider()
+                inventory
+            } else {
+                Text(demo.source.rawValue).foregroundStyle(.secondary).padding()
+                Spacer()
+            }
+        }
+    }
 
     private var filters: some View {
         let jobs = demo.jobs
@@ -113,14 +126,22 @@ struct ScheduleDemoView: View {
     }
 
     private var inventory: some View {
-        List(demo.rows, selection: $demo.selection) { job in
+        let rows = demo.rows(matching: query)
+        let selection = Binding(get: { demo.selection }, set: { if let id = $0 { demo.selection = id } })
+        return List(rows, selection: selection) { job in
             VStack(alignment: .leading, spacing: 3) {
                 Text(job.name).font(.headline)
                 Text("\(job.projectName) · \(job.kind)").foregroundStyle(.secondary)
-                HStack {
-                    statusLabel(job.status)
-                    Spacer(minLength: 2)
-                    Text(job.cadence).monospacedDigit()
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        statusLabel(job.status).fixedSize()
+                        Spacer(minLength: 2)
+                        Text(job.cadence).monospacedDigit().fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        statusLabel(job.status)
+                        Text(job.cadence).monospacedDigit()
+                    }
                 }
                 if job.timer != .active {
                     let icon = job.timer == .pending ? "hourglass" : "exclamationmark.circle"
@@ -134,7 +155,8 @@ struct ScheduleDemoView: View {
             .accessibilityLabel(job.summary + (demo.filter.includes(job) ? "" : ", outside filter"))
             .tag(job.id)
         }
-        .listStyle(.inset)
+        .listStyle(.sidebar)
+        .overlay { if rows.isEmpty { Text("No matching schedules").foregroundStyle(.secondary) } }
         .accessibilityLabel("Sample schedules")
     }
 }

@@ -7,12 +7,21 @@ account-wide inventory is separate from saved-session badges.
 
 ## Use
 
-In local mode, open **Schedules** above the project list. Opening the sheet
+In local mode, choose the **Schedules** tab beside **Projects**. Opening it
 does not request an inventory. Choose **Read schedules** only while jobs are
 idle and you trust this Mac account's Scheduler installation, registry and
 local files. The registry can include other Freehand profiles and projects,
 including projects not visible in the sidebar. **Refresh** makes one more
-request. **Done** closes the sheet. No scheduled job or AI session is started.
+request. No scheduled job or AI session is started.
+
+The sidebar shows jobs; the right pane shows filters, status, timing and
+**Ask Freehand**. Use ⌘F to narrow job IDs without changing the Projects
+search. Filter totals count the whole sample, not just search results. Return
+to **Projects** to stop Watch and clear the sample. This does not stop any
+terminal or job. Activity navigation returns to Projects too. History stays
+mounted but inactive, so the current page and Find survive a tab round trip.
+Returning to a running terminal restores that run, not a replacement session.
+Opening sidebar search is explicit; restoring a tab must not steal focus.
 
 - **All**, **Needs attention**, **Paused** and **Enabled** count matching IDs.
   They overlap. A paused timer with drift is in two filters. Attention includes
@@ -69,7 +78,7 @@ SCHEDULE_TEST_FIXTURE="$(cd Tools && python3 -B test_schedule_snapshot.py)" swif
 
 This [test suite](../Tests/FreehandWorkspaceTests/ScheduleInventoryTests.swift)
 uses synthetic rows and disposable process checks. Verify first-read, refresh,
-failure and expiry in [the sheet](../Sources/FreehandWorkspace/ScheduleInventory.swift)
+failure and expiry in [the inventory](../Sources/FreehandWorkspace/ScheduleInventory.swift)
 with an injected capture before any operator-authorized local comparison.
 
 December 30 source checks (Swift 6.4.4): the isolated suite passed 265 Swift

@@ -1137,8 +1137,69 @@ struct LocalHistory: View {
     }
 }
 
+/// Restore by run serial, not session ID. A surviving companion shell is a fallback,
+/// but a new session without a known History must never fall through to an older one.
+struct ParkedProject {
+    let run: UInt64?
+    let shell: UInt64?
+    let unmatched: Bool
+
+    enum Destination: Equatable {
+        case terminal(UInt64), shell(UInt64), history, empty
+    }
+
+    func destination(runs: [UInt64], shells: [UInt64]) -> Destination {
+        if let run, runs.contains(run) { return .terminal(run) }
+        if let shell, shells.contains(shell) { return .shell(shell) }
+        return unmatched ? .empty : .history
+    }
+}
+
 struct LocalWorkspace: View {
-    @State private var showingSchedules = false
+    @State private var tab = WorkspaceTab.projects
+    @State private var inventory = ScheduleInventory()
+    @State private var parked: ParkedProject?
+    @State private var investigation: Investigation?
+
+    private var canChangeTab: Bool { resume.canSwitch && resume.exitReturn == nil }
+
+    private func changeTab(_ next: WorkspaceTab) {
+        guard next != tab, canChangeTab else { return }
+        if next == .schedules {
+            let entry = resume.selected
+            let companion = entry.flatMap { resume.shell(for: $0) }
+            let shell = resume.shownShell ?? (companion?.visible == true ? companion?.id : nil)
+            let target = ParkedProject(run: entry?.serial, shell: shell,
+                                       unmatched: entry?.isNew == true && shownNewSession.found == nil)
+            // Detach rather than obscure a live terminal. Unread activity must accrue while away.
+            guard resume.select(nil) else { return }
+            parked = entry != nil || shell != nil ? target : nil
+            tab = .schedules
+        } else {
+            let target = parked
+            showProjects()
+            guard let target else { return }
+            let destination = target.destination(runs: resume.terminals.map(\.serial), shells: resume.runningShells.map(\.id))
+            if case .terminal(let serial) = destination {
+                if let entry = resume.terminals.first(where: { $0.serial == serial }) { selectTab(entry, focus: true) }
+                return
+            }
+            if target.unmatched {
+                selection = nil
+                followed = nil
+                unmatchedExit = true
+            }
+            if case .shell(let id) = destination { resume.selectShell(id) }
+        }
+    }
+
+    private func showProjects() {
+        guard tab != .projects else { return }
+        inventory.stop()
+        parked = nil
+        tab = .projects
+    }
+
     /// Its saves are registered with the controller's guard, which the quit and window-close guards consult directly.
     @StateObject private var store = SessionStore(saveGuard: ResumeController.shared.settingsSaves)
     @ObservedObject private var resume = ResumeController.shared
@@ -1185,6 +1246,7 @@ struct LocalWorkspace: View {
     private func openScheduled(_ choice: ScheduledActivity.ID) {
         guard scheduledItems.contains(where: { $0.id == choice }), resume.select(nil) else { return }
         // Even if already showing this session, load the latest page (it may have finished since opening).
+        showProjects()
         historyVisit &+= 1
         selection = choice.ref
         followed = nil
@@ -1234,9 +1296,9 @@ struct LocalWorkspace: View {
         return shown.tab == nil ? selection : shown.found
     }
 
-    /// The sidebar selection while the detail column shows its History rather than a terminal, a lone shell or a return.
+    /// The mounted History, including one temporarily hidden by Schedules. Never mount one behind a parked terminal.
     private var historyRef: LocalSession.Ref? {
-        resume.shownLoneShell == nil && resume.selected == nil && resume.exitReturn == nil ? selection : nil
+        parked == nil && resume.shownLoneShell == nil && resume.selected == nil && resume.exitReturn == nil ? selection : nil
     }
 
     /// Selection cannot change while a resume is being checked or handed off, a stop is being
@@ -1246,7 +1308,7 @@ struct LocalWorkspace: View {
         Binding(get: { sidebarSelection }, set: { ref in
             // Replacing a filtered table can echo its selection. That is not navigation:
             // reselecting a live session would steal focus from Rename or switch History to Live.
-            guard resume.canSwitch, ref != sidebarSelection else { return }
+            guard tab == .projects, resume.canSwitch, ref != sidebarSelection else { return }
             if ref == nil, focusMode || resume.selected?.isNew == true || resume.shownShell != nil || resume.exitReturn != nil { return }
             // A held History's row left the table during an automatic reload; that is not the user deselecting it.
             if ref == nil, store.preview(for: selection)?.held == true { return }
@@ -1279,7 +1341,9 @@ struct LocalWorkspace: View {
     /// Activity (toolbar or Workspace menu): shows the conversation or shell without touching the search or launching.
     /// The controller validates the entry before navigating; the sidebar follows only a successful choice.
     private func chooseActivity(_ target: ActivityItem.Target) {
-        guard resume.choose(target), let entry = resume.selected else { return }  // a lone shell keeps History behind it
+        guard resume.choose(target) else { return }
+        showProjects()
+        guard let entry = resume.selected else { return }  // a lone shell keeps History behind it
         followSidebar(entry)
     }
 
@@ -1353,6 +1417,7 @@ struct LocalWorkspace: View {
 
     var body: some View {
         workspace
+            .sheet(item: $investigation) { ScheduleAsk(pin: $0) }
             .onChange(of: scheduledItems, initial: true) { _, items in
                 if resume.scheduledActivity != items { resume.scheduledActivity = items }
             }
@@ -1381,59 +1446,102 @@ struct LocalWorkspace: View {
             }
     }
 
-    private var workspace: some View {
-        WorkspaceSplit(query: $query, localToolbar: true) {
-            let sections = sidebarSections()
-            VStack(spacing: 0) {
-                // Outside the List and its `.id(focusMode)`: a rename survives its row leaving and the List being replaced.
-                renameBar
-                Button { showingSchedules = true } label: {
-                    Label("Schedules", systemImage: "calendar.badge.clock")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14).padding(.vertical, 7).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!resume.canSwitch)
-                .help("Inspect this account’s registered timers without running jobs")
-                .sheet(isPresented: $showingSchedules) { ScheduleInventory() }
-                List(selection: guardedSelection) {
-                    ForEach(sections) { section in
-                        let project = section.project
-                        ProjectSection(name: project.name, count: section.rest.count, query: query, paged: !focusMode) { limit in
-                            // Newest new session first; once its created session is found and listed, that row takes its place.
-                            ForEach(section.top) { row in
-                                if let session = row.session {
-                                    sessionRow(session, in: section.folder).tag(session.ref)
-                                } else {
-                                    newSessionRow(row.tab)
-                                }
-                            }
-                            ForEach(section.rest.prefix(limit)) { session in
+    private var projectSidebar: some View {
+        let sections = sidebarSections()
+        return VStack(spacing: 0) {
+            // Outside the List and its `.id(focusMode)`: a rename survives its row leaving and the List being replaced.
+            renameBar
+            List(selection: guardedSelection) {
+                ForEach(sections) { section in
+                    let project = section.project
+                    ProjectSection(name: project.name, count: section.rest.count, query: query, paged: !focusMode) { limit in
+                        // Newest new session first; once its created session is found and listed, that row takes its place.
+                        ForEach(section.top) { row in
+                            if let session = row.session {
                                 sessionRow(session, in: section.folder).tag(session.ref)
+                            } else {
+                                newSessionRow(row.tab)
                             }
-                            if !focusMode && project.sessions.isEmpty && section.hasNoTabs {
-                                emptyProjectRow(project)
-                            }
-                        } header: {
-                            projectHeader(project)
                         }
+                        ForEach(section.rest.prefix(limit)) { session in
+                            sessionRow(session, in: section.folder).tag(session.ref)
+                        }
+                        if !focusMode && project.sessions.isEmpty && section.hasNoTabs {
+                            emptyProjectRow(project)
+                        }
+                    } header: {
+                        projectHeader(project)
                     }
                 }
-                // Like entering Search, switch tables instead of reconciling paged and unpaged rows in
-                // one AppKit selection callback. The detail column and its selection keep their identities.
-                .id(focusMode)
-                .disabled(!resume.canSwitch)
-                .overlay { sidebarOverlay(isEmpty: sections.isEmpty) }
-                .safeAreaInset(edge: .bottom) { footer(focusRows: focusMode ? sections.reduce(0) { $0 + $1.top.count + $1.rest.count } : nil) }
+            }
+            // Like entering Search, switch tables instead of reconciling paged and unpaged rows in
+            // one AppKit selection callback. The detail column and its selection keep their identities.
+            .id(focusMode)
+            .disabled(!resume.canSwitch)
+            .overlay { sidebarOverlay(isEmpty: sections.isEmpty) }
+            .safeAreaInset(edge: .bottom) { footer(focusRows: focusMode ? sections.reduce(0) { $0 + $1.top.count + $1.rest.count } : nil) }
+        }
+    }
+
+    @ViewBuilder private var projectDetail: some View {
+        if let shell = resume.shownLoneShell {
+            LoneShellPane(shell: shell, controller: resume)
+        } else if let entry = resume.selected {
+            terminalDetail(entry)
+        } else if resume.exitReturn != nil {
+            // Briefly, while a new session's saved conversation is confirmed; never another conversation.
+            ProgressView("Finding the saved conversation…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let home = store.home, let shown = store.preview(for: historyRef) {
+            let session = shown.session
+            let live = resume.tab(forSession: session.id, in: store.projectInfo(session.cwd))
+            // Keep the page on rename and on automatic reloads (another terminal's exit, sync). Reload when other
+            // metadata changes, or when a Refresh the user asked for finds a newer journal.
+            LocalHistory(session: session, home: home, resume: resume,
+                         reserved: resume.reservation(matching: store.info(session.cwd)) != nil,
+                         live: live, held: shown.held || tab != .projects, showLive: { if let live { selectTab(live) } }, pin: $pin,
+                         unreadResult: unreadResult(for: session.id)) { run in
+                guard tab == .projects, historyRef == session.ref, store.preview(for: historyRef)?.held == false,
+                      scheduled[session.id] == run else { return }
+                scheduledReads?.acknowledge(run, sessionID: session.id)
+            }
+                .id(store.historyIdentity(session))
+                .id(historyVisit)
+                // An automatic reload omitted it (`SessionStore.heldPreview`): stay mounted, so its page and Find
+                // survive until it is listed again, but show, announce and accept nothing meanwhile.
+                .projectPane(active: !shown.held && tab == .projects)
+                .overlay {
+                    if shown.held && tab == .projects {
+                        ProgressView("Checking the saved conversation…")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+        } else if tab == .projects {
+            ContentUnavailableView("Select a conversation", systemImage: "terminal",
+                                   description: unmatchedExit ? Text("Freehand has exited. Its saved conversation could not be identified for certain, so choose it in the sidebar.") : nil)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var workspace: some View {
+        WorkspaceSplit(tab: Binding(get: { tab }, set: changeTab),
+                       query: tab == .projects ? $query : $inventory.query,
+                       canSwitch: canChangeTab, localToolbar: true) {
+            if tab == .projects {
+                projectSidebar
+            } else {
+                ScheduleSidebar(inventory: inventory)
             }
         } actions: {
-            Button { addProjectFolder() } label: { Label("Add Project Folder…", systemImage: "folder.badge.plus") }
-                // Held until config.json has been read, and while another hide or add is being saved.
-                .disabled(!store.canChangeSettings || !resume.canSwitch)
-                .help("Add an existing folder to Freehand's project list (config.json web_projects.added), or show a hidden one again. It is not pinned, and nothing in the folder changes.")
-            Button { store.refresh(explicit: true) } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                .keyboardShortcut("r").disabled(store.phase == .loading || resume.isBusy || store.settingsBusy)
-                .help("Reload the session list (⌘R)")
+            if tab == .projects {
+                Button { addProjectFolder() } label: { Label("Add Project Folder…", systemImage: "folder.badge.plus") }
+                    // Held until config.json has been read, and while another hide or add is being saved.
+                    .disabled(!store.canChangeSettings || !resume.canSwitch)
+                    .help("Add an existing folder to Freehand's project list (config.json web_projects.added), or show a hidden one again. It is not pinned, and nothing in the folder changes.")
+                Button { store.refresh(explicit: true) } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                    .keyboardShortcut("r").disabled(store.phase == .loading || resume.isBusy || store.settingsBusy)
+                    .help("Reload the session list (⌘R)")
+            }
         } status: {
             // In the toolbar row, so it stays available with the sidebar collapsed, filtered or a project hidden.
             ActivityControl(controller: resume, choose: chooseActivity)
@@ -1441,45 +1549,11 @@ struct LocalWorkspace: View {
             VStack(spacing: 0) {
                 // In the detail column, so they stay visible with the sidebar collapsed; never alerts.
                 notices
-                if let shell = resume.shownLoneShell {
-                    LoneShellPane(shell: shell, controller: resume)
-                } else if let entry = resume.selected {
-                    terminalDetail(entry)
-                } else if resume.exitReturn != nil {
-                    // Briefly, while a new session's saved conversation is confirmed; never another conversation.
-                    ProgressView("Finding the saved conversation…")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let home = store.home, let shown = store.preview(for: selection) {
-                    let session = shown.session
-                    let live = resume.tab(forSession: session.id, in: store.projectInfo(session.cwd))
-                    // Keep the page on rename and on automatic reloads (another terminal's exit, sync). Reload when other
-                    // metadata changes, or when a Refresh the user asked for finds a newer journal.
-                    LocalHistory(session: session, home: home, resume: resume,
-                                 reserved: resume.reservation(matching: store.info(session.cwd)) != nil,
-                                 live: live, held: shown.held, showLive: { if let live { selectTab(live) } }, pin: $pin,
-                                 unreadResult: unreadResult(for: session.id)) { run in
-                        guard historyRef == session.ref, store.preview(for: historyRef)?.held == false,
-                              scheduled[session.id] == run else { return }
-                        scheduledReads?.acknowledge(run, sessionID: session.id)
+                ZStack {
+                    projectDetail
+                    if tab == .schedules {
+                        ScheduleDetail(inventory: inventory, investigation: $investigation)
                     }
-                        .id(store.historyIdentity(session))
-                        .id(historyVisit)
-                        // An automatic reload omitted it (`SessionStore.heldPreview`): stay mounted, so its page and Find
-                        // survive until it is listed again, but show, announce and accept nothing meanwhile.
-                        .opacity(shown.held ? 0 : 1)
-                        .allowsHitTesting(!shown.held)
-                        .disabled(shown.held)
-                        .accessibilityHidden(shown.held)
-                        .overlay {
-                            if shown.held {
-                                ProgressView("Checking the saved conversation…")
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }
-                        }
-                } else {
-                    ContentUnavailableView("Select a conversation", systemImage: "terminal",
-                                           description: unmatchedExit ? Text("Freehand has exited. Its saved conversation could not be identified for certain, so choose it in the sidebar.") : nil)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             // Mounted with the detail column, so End Terminal… works for any shell, shown or not.
@@ -1494,7 +1568,12 @@ struct LocalWorkspace: View {
         .onChange(of: historyRef, initial: true) { _, ref in store.showPreview(ref) }
         .onChange(of: store.commits) { applyExitReturn() }
         .onChange(of: selection) { if selection != nil { unmatchedExit = false } }
-        .onChange(of: resume.selectedID) { if resume.selectedID != nil { unmatchedExit = false } }
+        .onChange(of: resume.selectedID) {
+            if resume.selectedID != nil {
+                showProjects()
+                unmatchedExit = false
+            }
+        }
         // A previous-session action starts from the footer, not a selected history row.
         // Follow only a committed launch, never a failed preflight or menu preview.
         .onChange(of: resume.selectedID) {

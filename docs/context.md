@@ -9,6 +9,13 @@ desktop workspace.
 
 ## Next session
 
+**December 31 · [Sidebar tabs](../tickets/016-schedules-view.md#use).**
+Projects and Schedules are peers in the left sidebar. The job list replaces
+project rows and the selected job uses the detail pane, not a modal. Switching
+back stops Watch and clears the sample. No automatic inventory read. Project
+scope in [the demo](../tickets/014-schedules-demo.md#try-it) stays fictional.
+Check navigation in a staged Preview before any installed build change.
+
 **December 31 · [Session lifecycle](../tickets/014-schedules-demo.md#session-lifecycle).**
 Synthetic session tests now check identity, ambiguous rewinds, index reuse,
 background paging and cancellation. [Bounded page reads](../tickets/014-schedules-demo.md#bounded-journal-pages)
@@ -88,7 +95,7 @@ repository. Watch can display its optional scheduled milestones. This is not
 an installation or a timer cutover. See FW-019 above for the next gate.
 
 **December 30 · [Watch scheduled attempts](../tickets/017-watch-schedules.md)**
-in source only. Opt into Watch from the account-wide local Schedules sheet
+in source only. Opt into Watch from the account-wide local Schedules tab
 for sampled attempt milestones. The [manual check](../tickets/016-schedules-view.md)
 still reads paused history only. Both still need (outside Preview) trusted uv Scheduler 0.5.2 or a supported
 Workspace variant (see FW-019).

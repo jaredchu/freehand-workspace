@@ -286,9 +286,8 @@ enum SidebarTree {
     static let bandPadding: CGFloat = 6
     static let guideX: CGFloat = 14
     static let indent: CGFloat = 36
-    static let columnMin: CGFloat = 230
-    /// Keep Activity usable beside the local toolbar controls at minimum width.
-    static let localColumnMin: CGFloat = 260
+    /// Keep tabs and Activity stable as the trailing toolbar buttons change.
+    static let columnMin: CGFloat = 260
     static let columnIdeal: CGFloat = 290
 }
 
@@ -360,20 +359,39 @@ private struct SidebarSelectionStyle: NSViewRepresentable {
     func updateNSView(_ view: Marker, context: Context) {}
 }
 
+enum WorkspaceTab: String, CaseIterable {
+    case projects = "Projects", schedules = "Schedules"
+}
+
+extension View {
+    /// Keep a History's page, scroll position and Find state while browsing schedules.
+    func projectPane(active: Bool) -> some View {
+        opacity(active ? 1 : 0)
+            .allowsHitTesting(active)
+            .disabled(!active)
+            .accessibilityHidden(!active)
+    }
+}
+
 /// Keep the window title for the Window menu, but use the sidebar for navigation and search. The toolbar row (above the
 /// sidebar, or above the detail with the sidebar collapsed) holds `status` after the window buttons and `actions` last.
 struct WorkspaceSplit<Sidebar: View, Actions: View, Status: View, Detail: View>: View {
+    @Binding var tab: WorkspaceTab
     @Binding var query: String
+    let canSwitch: Bool
     @ViewBuilder let sidebar: () -> Sidebar
     @ViewBuilder let actions: () -> Actions
     @ViewBuilder let status: () -> Status
     @ViewBuilder let detail: () -> Detail
     let localToolbar: Bool
 
-    init(query: Binding<String>, localToolbar: Bool = false, @ViewBuilder sidebar: @escaping () -> Sidebar,
+    init(tab: Binding<WorkspaceTab>, query: Binding<String>, canSwitch: Bool = true,
+         localToolbar: Bool = false, @ViewBuilder sidebar: @escaping () -> Sidebar,
          @ViewBuilder actions: @escaping () -> Actions,
          @ViewBuilder status: @escaping () -> Status, @ViewBuilder detail: @escaping () -> Detail) {
+        _tab = tab
         _query = query
+        self.canSwitch = canSwitch
         self.localToolbar = localToolbar
         self.sidebar = sidebar
         self.actions = actions
@@ -381,12 +399,13 @@ struct WorkspaceSplit<Sidebar: View, Actions: View, Status: View, Detail: View>:
         self.detail = detail
     }
     @State private var columns: NavigationSplitViewVisibility = .all
-    @State private var searching = false
-    @FocusState private var searchFocused: Bool
+    @State private var searches: Set<WorkspaceTab> = []
+    @FocusState private var focusedSearch: WorkspaceTab?
 
     private func closeSearch() {
         query = ""
-        searching = false
+        focusedSearch = nil
+        searches.remove(tab)
     }
 
     private struct ToolIcon: LabelStyle {
@@ -414,11 +433,11 @@ struct WorkspaceSplit<Sidebar: View, Actions: View, Status: View, Detail: View>:
                 .help("Toggle Sidebar (⌃⌘S)")
             Button {
                 columns = .all
-                searching = true
-                searchFocused = true
+                searches.insert(tab)
+                focusedSearch = tab
             } label: { Label("Search", systemImage: "magnifyingglass") }
                 .keyboardShortcut("f")
-                .help("Search projects and sessions (⌘F)")
+                .help(tab == .projects ? "Search projects and sessions (⌘F)" : "Search schedules (⌘F)")
             actions()
         }
         .labelStyle(ToolIcon())
@@ -434,24 +453,31 @@ struct WorkspaceSplit<Sidebar: View, Actions: View, Status: View, Detail: View>:
         NavigationSplitView(columnVisibility: $columns) {
             VStack(spacing: 0) {
                 if columns != .detailOnly { controls }
-                if searching {
+                Picker("Sidebar", selection: $tab) {
+                    ForEach(WorkspaceTab.allCases, id: \.self) { Text($0.rawValue) }
+                }
+                .pickerStyle(.segmented).labelsHidden().controlSize(.large)
+                .disabled(!canSwitch)
+                .padding(.horizontal, 12).padding(.bottom, 10)
+                if searches.contains(tab) {
                     HStack {
-                        TextField("Project or title", text: $query)
+                        TextField(tab == .projects ? "Project or title" : "Search schedules", text: $query)
                             .textFieldStyle(.roundedBorder)
-                            .focused($searchFocused)
-                            .onAppear { searchFocused = true }
+                            .focused($focusedSearch, equals: tab)
                             .onExitCommand(perform: closeSearch)
                         Button(action: closeSearch) { Label("Close Search", systemImage: "xmark.circle.fill") }
                             .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
                             .help("Close Search (Esc)")
                     }
                     .padding(.horizontal, 12).padding(.bottom, 4)
+                    .id(tab)
                 }
                 // Switch tables only when entering or leaving filtered results, not on every keystroke.
                 sidebar().id(query.isEmpty)
             }
             .ignoresSafeArea(.container, edges: .top)
-            .navigationSplitViewColumnWidth(min: localToolbar ? SidebarTree.localColumnMin : SidebarTree.columnMin,
+            .frame(minWidth: SidebarTree.columnMin)
+            .navigationSplitViewColumnWidth(min: SidebarTree.columnMin,
                                            ideal: SidebarTree.columnIdeal)
             .toolbar(removing: .sidebarToggle)
         } detail: {
@@ -461,84 +487,88 @@ struct WorkspaceSplit<Sidebar: View, Actions: View, Status: View, Detail: View>:
             }
             .ignoresSafeArea(.container, edges: .top)
         }
+        .onChange(of: tab) { focusedSearch = nil }
         .toolbar(.hidden, for: .windowToolbar)
         .ignoresSafeArea(.container, edges: .top)
     }
 }
 
-extension WorkspaceSplit where Status == EmptyView {
-    init(query: Binding<String>, @ViewBuilder sidebar: @escaping () -> Sidebar, @ViewBuilder actions: @escaping () -> Actions,
-         @ViewBuilder detail: @escaping () -> Detail) {
-        self.init(query: query, sidebar: sidebar, actions: actions, status: { EmptyView() }, detail: detail)
-    }
-}
-
 struct Workspace: View {
-    private enum Destination: Hashable {
-        case conversation(Conversation)
-        case schedules(String?)
-    }
-
     @State private var drafts = ScheduleDraftBook()
-    @State private var selected: Destination? = Conversation.examples.first.map(Destination.conversation)
+    @State private var tab = WorkspaceTab.projects
+    @State private var selected = Conversation.examples.first
     @State private var query = ""
+    @State private var scheduleQuery = ""
+    @State private var demo = ScheduleDemo(project: nil)
 
     var body: some View {
-        WorkspaceSplit(query: $query) {
-            List(selection: $selected) {
-                if query.isEmpty {
-                    Label("Schedules", systemImage: "calendar.badge.clock")
-                        .accessibilityLabel("All sample schedules")
-                        .tag(Destination.schedules(nil))
-                }
-                ForEach(["Harbor", "Orchard"], id: \.self) { project in
-                    let matches = Conversation.examples.filter {
-                        $0.project == project && (query.isEmpty || $0.id.localizedCaseInsensitiveContains(query))
-                    }
-                    if !matches.isEmpty {
-                        ProjectSection(name: project, count: matches.count, query: query) { limit in
-                            if query.isEmpty {
-                                TreeRow(selected: selected == .schedules(project)) {
-                                    Text("Schedules").lineLimit(1)
-                                }
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel("\(project) sample schedules")
-                                .tag(Destination.schedules(project))
-                            }
-                            ForEach(matches.prefix(limit)) { session in
-                                TreeRow(selected: selected == .conversation(session)) {
-                                    HStack(spacing: 6) {
-                                        Text(session.title).lineLimit(1)
-                                        Spacer(minLength: 4)
-                                        Text(Self.shortTurns(session.turns))
-                                            .font(WorkspaceType.count).foregroundStyle(.secondary).fixedSize()
-                                    }
-                                }
-                                .help("\(session.title)\n\(session.turns) turns · sample data")
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel("\(session.title), \(session.turns) turns")
-                                .tag(Destination.conversation(session))
-                            }
-                        } header: {
-                            Text(project).lineLimit(1)
-                                .accessibilityLabel("Project \(project)")
-                        }
-                    }
-                }
+        WorkspaceSplit(tab: $tab, query: tab == .projects ? $query : $scheduleQuery) {
+            if tab == .projects {
+                projects
+            } else {
+                ScheduleDemoSidebar(demo: $demo, query: scheduleQuery)
             }
         } actions: {
             EmptyView()
+        } status: {
+            EmptyView()
         } detail: {
-            switch selected {
-            case .conversation(let session):
-                History(session: session, drafts: drafts).id(session.id)
-            case .schedules(let project):
-                ScheduleDemoView(project: project, drafts: drafts).id(project)
-            case nil:
-                ContentUnavailableView("Select a conversation", systemImage: "terminal")
+            ZStack {
+                if let selected {
+                    History(session: selected, drafts: drafts).id(selected.id)
+                        .projectPane(active: tab == .projects)
+                } else if tab == .projects {
+                    ContentUnavailableView("Select a conversation", systemImage: "terminal")
+                }
+                if tab == .schedules {
+                    ScheduleDemoView(demo: $demo, drafts: drafts)
+                }
             }
         }
+        .onChange(of: scheduleQuery) { syncSearch() }
+        .onChange(of: demo.project) { syncSearch() }
+        .onChange(of: demo.filter) { syncSearch() }
+        .onChange(of: tab) {
+            demo.playing = false
+            demo.cancelReview()
+        }
         .frame(minWidth: 760, minHeight: 440)
+    }
+
+    private func syncSearch() {
+        let matches = demo.rows(matching: scheduleQuery)
+        if !matches.contains(where: { $0.id == demo.selection }) { demo.selection = matches.first?.id }
+    }
+
+    private var projects: some View {
+        List(selection: $selected) {
+            ForEach(["Harbor", "Orchard"], id: \.self) { project in
+                let matches = Conversation.examples.filter {
+                    $0.project == project && (query.isEmpty || $0.id.localizedCaseInsensitiveContains(query))
+                }
+                if !matches.isEmpty {
+                    ProjectSection(name: project, count: matches.count, query: query) { limit in
+                        ForEach(matches.prefix(limit)) { session in
+                            TreeRow(selected: selected == session) {
+                                HStack(spacing: 6) {
+                                    Text(session.title).lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text(Self.shortTurns(session.turns))
+                                        .font(WorkspaceType.count).foregroundStyle(.secondary).fixedSize()
+                                }
+                            }
+                            .help("\(session.title)\n\(session.turns) turns · sample data")
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(session.title), \(session.turns) turns")
+                            .tag(session)
+                        }
+                    } header: {
+                        Text(project).lineLimit(1)
+                            .accessibilityLabel("Project \(project)")
+                    }
+                }
+            }
+        }
     }
 
     /// "42 turns", "10k turns": short enough for one sidebar line; the exact count is in the tooltip.

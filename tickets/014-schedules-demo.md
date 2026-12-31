@@ -6,9 +6,9 @@ timer simulation, not the installed timer inventory. The existing
 
 ## Try it
 
-[Run the demo](../README.md#try-the-demo). With an empty search, choose
-**Schedules** above the projects (ten jobs) or under Harbor or Orchard (four
-jobs each). The two unassigned jobs appear only in the global list.
+[Run the demo](../README.md#try-the-demo). Choose **Schedules** beside **Projects**.
+In the sidebar choose **All projects** (ten jobs), Harbor or Orchard (four
+jobs each). Search by job or project with ⌘F. The two unassigned jobs appear only in the global list.
 Choosing a different scope opens a fresh clock at 09:00:03 ICT on May 12.
 
 - Select **Running** and keep **Mirror assets** selected. **Play demo** moves
