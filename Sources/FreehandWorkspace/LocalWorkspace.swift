@@ -1174,6 +1174,7 @@ struct LocalWorkspace: View {
             // Detach rather than obscure a live terminal. Unread activity must accrue while away.
             guard resume.select(nil) else { return }
             parked = entry != nil || shell != nil ? target : nil
+            inventory.returnToSchedules()
             tab = .schedules
         } else {
             let target = parked
@@ -1195,7 +1196,7 @@ struct LocalWorkspace: View {
 
     private func showProjects() {
         guard tab != .projects else { return }
-        inventory.stop()
+        inventory.leaveSchedules()
         parked = nil
         tab = .projects
     }
@@ -1416,12 +1417,17 @@ struct LocalWorkspace: View {
     }
 
     var body: some View {
+        let request = inventory.request
         workspace
+            .task(id: request) { await inventory.read(request) }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+                if let window = note.object as? NSWindow, window === resume.window { inventory.stop() }
+            }
             .sheet(item: $investigation) { ScheduleAsk(pin: $0) }
             .onChange(of: scheduledItems, initial: true) { _, items in
                 if resume.scheduledActivity != items { resume.scheduledActivity = items }
             }
-            .onDisappear { resume.scheduledActivity = [] }
+            .onDisappear { inventory.stop(); resume.scheduledActivity = [] }
             .onReceive(resume.openScheduled) { openScheduled($0) }
             .onReceive(resume.reviewScheduled) { if resume.canSwitch { pendingReview = $0 } }
             .alert("Mark all scheduled results as reviewed?", isPresented: Binding(
@@ -1450,6 +1456,15 @@ struct LocalWorkspace: View {
         let sections = sidebarSections()
         return VStack(spacing: 0) {
             // Outside the List and its `.id(focusMode)`: a rename survives its row leaving and the List being replaced.
+            if inventory.watching {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let counts = inventory.counts(at: Date())
+                    WatchStrip(title: counts == nil ? "Waiting for sample…" : "Watching schedules",
+                               counts: counts, stop: inventory.stop)
+                }
+            } else if inventory.problem != nil {
+                WatchStrip(title: "Watch unavailable", counts: nil, stop: inventory.stop)
+            }
             renameBar
             List(selection: guardedSelection) {
                 ForEach(sections) { section in

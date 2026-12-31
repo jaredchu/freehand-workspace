@@ -9,12 +9,14 @@ desktop workspace.
 
 ## Next session
 
-**December 31 · [Sidebar tabs](../tickets/016-schedules-view.md#use).**
-Projects and Schedules are peers in the left sidebar. The job list replaces
-project rows and the selected job uses the detail pane, not a modal. Switching
-back stops Watch and clears the sample. No automatic inventory read. Project
-scope in [the demo](../tickets/014-schedules-demo.md#try-it) stays fictional.
-Check navigation in a staged Preview before any installed build change.
+**December 31 · [Monitoring](../tickets/017-watch-schedules.md#overview-and-background-watch).**
+[Projects and Schedules](../tickets/016-schedules-view.md#use) are peers.
+The owner tried the sidebar Preview and prioritized visibility. In source,
+Overview and the run timeline use one explicit read or Watch. Switching back
+stops Watch by default; Watch in Projects keeps the same observer until stop,
+failure or close. Try [demo playback](../tickets/014-schedules-demo.md#try-it)
+in Preview next. Real timers, AI, installation and personal History trials
+remain outside this synthetic check.
 
 **December 31 · [Session lifecycle](../tickets/014-schedules-demo.md#session-lifecycle).**
 Synthetic session tests now check identity, ambiguous rewinds, index reuse,

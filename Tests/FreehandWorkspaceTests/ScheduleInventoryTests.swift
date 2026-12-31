@@ -39,7 +39,8 @@ final class ScheduleInventoryTests: XCTestCase {
         XCTAssertEqual(calls, 0)
         inventory.begin(watch: false)
         await inventory.read(inventory.request)
-        XCTAssertEqual(inventory.list.selectedID, "mirror")
+        XCTAssertTrue(inventory.showingOverview)
+        XCTAssertNil(inventory.list.selectedID)
         inventory.query = "ARCH"
         XCTAssertEqual(inventory.rows.map(\.id), ["archive"])
         inventory.select("mirror") // stale sidebar event
@@ -53,6 +54,10 @@ final class ScheduleInventoryTests: XCTestCase {
         inventory.select("mirror")
         XCTAssertEqual(inventory.list.selected?.id, "mirror")
         XCTAssertEqual(calls, 1)
+        inventory.overview()
+        XCTAssertTrue(inventory.showingOverview)
+        XCTAssertNil(inventory.list.selected)
+        XCTAssertEqual(inventory.rows.count, 2)
         inventory.stop()
         XCTAssertNil(inventory.list.snapshot)
     }
@@ -70,7 +75,7 @@ final class ScheduleInventoryTests: XCTestCase {
         let request = try XCTUnwrap(inventory.request)
         let task = Task { await inventory.read(request) }
         while pending == nil { await Task.yield() }
-        inventory.stop()
+        inventory.leaveSchedules()
         inventory.begin(watch: false) // no overlapping reads
         XCTAssertNil(inventory.request)
         pending?.resume(returning: sample)
@@ -84,8 +89,113 @@ final class ScheduleInventoryTests: XCTestCase {
         await inventory.read(request) // stale task cannot consume the next request
         XCTAssertEqual(calls, 1)
         await inventory.read(inventory.request)
-        XCTAssertEqual(inventory.list.selectedID, "mirror")
+        XCTAssertTrue(inventory.showingOverview)
+        XCTAssertNil(inventory.list.selectedID)
         XCTAssertEqual(calls, 2)
+    }
+
+    private var live: String {
+        row.replacingOccurrences(of: "\"unknown\"", with: """
+            "recorded","latest":{"slot":1778576300,"started":1778576352,"status":"running",
+            "runner":"present","events":[{"stage":"scriptVerified","at":1778576354},{"stage":"scriptSpawned","at":1778576355}]}
+            """)
+    }
+
+    func testOverviewKeepsTimerAndActivityIndependentAndSortsVerifiedSlots() throws {
+        let active = row.replacingOccurrences(of: "mirror", with: "agent")
+            .replacingOccurrences(of: "\"loaded\":false,\"disabled\":true", with: "\"loaded\":true,\"disabled\":false,\"pathMatches\":true")
+        let soon = active.replacingOccurrences(of: "agent", with: "early").replacingOccurrences(of: "1779094800", with: "1778576500")
+        let drift = soon.replacingOccurrences(of: "early", with: "drift").replacingOccurrences(of: "matched", with: "drift")
+        let unknown = live.replacingOccurrences(of: "mirror", with: "waiting").replacingOccurrences(of: "present", with: "suspended")
+        var list = ScheduleList()
+        list.replace(try snapshot([row]))
+        XCTAssertFalse(ScheduleOverview(list: list).sampled)
+        list.replace(try snapshot([active, drift, soon, live, unknown]), watching: true)
+        let overview = ScheduleOverview(list: list)
+        XCTAssertEqual(overview.enabled, 3)
+        XCTAssertEqual(overview.paused, 2)
+        XCTAssertEqual(overview.running.map(\.id), ["mirror"])
+        XCTAssertEqual(overview.running.first?.status, ScheduleOverview.duration(48))
+        XCTAssertTrue(overview.running.first?.detail.contains("Bash process started") == true)
+        XCTAssertEqual(overview.attention.map(\.id), ["agent", "drift", "early", "waiting"])
+        XCTAssertEqual(overview.upcoming.map(\.id), ["early", "agent"])
+    }
+
+    @MainActor func testBackgroundWatchKeepsOneRequestAndCountsOnlyNewObservedResults() async throws {
+        let open = try snapshot([live])
+        let closed = try snapshot([live.replacingOccurrences(of: "\"status\":\"running\"", with: "\"status\":\"failed\",\"finished\":1778576400")
+            .replacingOccurrences(of: "\"runner\":\"present\",", with: "")])
+        var calls = 0
+        let inventory = ScheduleInventory { watch in
+            XCTAssertTrue(watch)
+            calls += 1
+            return calls == 1 ? open : closed
+        }
+        inventory.begin(watch: true)
+        let request = inventory.request
+        await inventory.read(request) {
+            XCTAssertEqual(inventory.request, request)
+            if calls == 1 {
+                inventory.select("mirror")
+                inventory.background = true
+                inventory.leaveSchedules()
+                XCTAssertEqual(inventory.counts(at: now), "1 running · 0 attention")
+                XCTAssertNil(inventory.counts(at: now.addingTimeInterval(16)))
+                inventory.begin(watch: true)
+            } else if calls == 2 {
+                XCTAssertEqual(inventory.counts(at: now), "0 running · 1 attention · 1 new")
+                inventory.returnToSchedules()
+                XCTAssertEqual(inventory.list.selected?.latest?.status, .failed)
+                inventory.leaveSchedules()
+            } else {
+                XCTAssertEqual(inventory.counts(at: now), "0 running · 1 attention")
+                inventory.stop()
+            }
+        }
+        XCTAssertEqual(calls, 3)
+        XCTAssertFalse(inventory.background)
+        XCTAssertNil(inventory.request)
+        XCTAssertNil(inventory.counts(at: now))
+    }
+
+    @MainActor func testBackgroundFailureHidesPreviousSampleAndRequiresOptInAgain() async throws {
+        let sample = try snapshot([live])
+        var calls = 0
+        let inventory = ScheduleInventory { _ in
+            calls += 1
+            guard calls == 1 else { throw ScheduleSnapshot.Failure.invalid }
+            return sample
+        }
+        inventory.begin(watch: true)
+        inventory.background = true
+        await inventory.read(inventory.request) { inventory.leaveSchedules() }
+        XCTAssertNotNil(inventory.problem)
+        XCTAssertFalse(inventory.background)
+        XCTAssertNil(inventory.list.snapshot)
+        XCTAssertNil(inventory.counts(at: now))
+        XCTAssertFalse(inventory.watching)
+        XCTAssertEqual(calls, 2)
+    }
+
+    func testSampleDashboardPlaybackAndProjectScope() {
+        var demo = ScheduleDemo(project: nil)
+        demo.overview()
+        XCTAssertNil(demo.selected)
+        XCTAssertEqual(ScheduleOverview(demo: demo).running.count, 2)
+        demo.playing = true
+        demo.leaveSchedules()
+        XCTAssertFalse(demo.playing)
+        demo.playing = true
+        demo.background = true
+        demo.leaveSchedules()
+        XCTAssertTrue(demo.playing)
+        for _ in 0..<8 { demo.advance() }
+        XCTAssertFalse(demo.playing)
+        let summary = ScheduleOverview(demo: demo)
+        XCTAssertTrue(summary.running.isEmpty)
+        XCTAssertTrue(summary.attention.contains { $0.id == "mirror" })
+        XCTAssertFalse(summary.attention.contains { $0.id == "brief" })
+        XCTAssertEqual(ScheduleOverview(demo: ScheduleDemo(project: "Harbor")).running.map(\.id), ["mirror"])
     }
 
     func testDemoSidebarSearchWithinScope() {

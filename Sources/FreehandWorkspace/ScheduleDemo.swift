@@ -160,6 +160,17 @@ struct ScheduleDemo {
         }
     }
     var playing = false
+    var background = false
+
+    mutating func overview() {
+        choose(.all)
+        selection = nil
+    }
+
+    mutating func leaveSchedules() {
+        if !background { playing = false }
+        cancelReview()
+    }
 
     init(project: String?) {
         self.project = project

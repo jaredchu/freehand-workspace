@@ -118,7 +118,7 @@ struct ScheduleList {
     }
 }
 
-/// One model per window. The detail owns the task, even when the sidebar is collapsed.
+/// One model per window. The workspace owns the task, even when the sidebar is collapsed.
 @MainActor @Observable final class ScheduleInventory {
     private(set) var list = ScheduleList()
     private(set) var request: UUID?
@@ -126,11 +126,19 @@ struct ScheduleList {
     private(set) var watching = false
     private(set) var reading = false
     private(set) var firstRead = false
+    var background = false
+    private(set) var showingOverview = true
+    private(set) var newResults: Set<String> = []
+    private var inProjects = false
     var query = "" {
-        didSet { alignSelection() }
+        didSet {
+            if !query.isEmpty { showingOverview = false }
+            alignSelection()
+        }
     }
 
     private func alignSelection() {
+        if showingOverview { list.selectedID = nil; return }
         let visible = rows
         if !visible.contains(where: { $0.id == list.selectedID }) { list.selectedID = visible.first?.id }
     }
@@ -145,13 +153,55 @@ struct ScheduleList {
     }
 
     func choose(_ filter: ScheduleList.Filter) {
+        showingOverview = false
         list.choose(filter)
         list.selectedID = rows.first?.id
     }
 
     func select(_ id: String?) {
         guard let id, rows.contains(where: { $0.id == id }) else { return }
+        showingOverview = false
         list.selectedID = id
+    }
+
+    func overview() {
+        showingOverview = true
+        query = ""
+        list.choose(.all)
+        list.selectedID = nil
+    }
+
+    func leaveSchedules() {
+        guard watching && background else { stop(); return }
+        inProjects = true
+    }
+
+    func returnToSchedules() {
+        inProjects = false
+        newResults.removeAll()
+    }
+
+    func counts(at now: Date) -> String? {
+        guard watching, !firstRead, list.fresh(at: now) else { return nil }
+        let running = list.jobs.filter(\.running).count
+        let attention = list.jobs.filter { ScheduleList.Filter.attention.includes($0, watching: true) }.count
+        return "\(running) running · \(attention) attention" + (newResults.isEmpty ? "" : " · \(newResults.count) new")
+    }
+
+    private func accept(_ snapshot: ScheduleSnapshot) {
+        // Compare adjacent observations, never count first sight of an old result as new.
+        if inProjects, list.watching, let prior = list.snapshot {
+            for job in snapshot.jobs {
+                guard let finish = job.latest?.finished, finish >= prior.observed,
+                      let old = prior.jobs.first(where: { $0.id == job.id && $0.kind == job.kind }),
+                      old.history == .recorded || old.history == .noRecord,
+                      old.latest?.finished != finish || old.latest?.slot != job.latest?.slot else { continue }
+                newResults.insert(job.id)
+            }
+        }
+        list.replace(snapshot, watching: watching)
+        alignSelection()
+        firstRead = false
     }
 
     func begin(watch: Bool) {
@@ -164,13 +214,16 @@ struct ScheduleList {
 
     func stop() {
         request = nil
+        background = false
+        returnToSchedules()
+        showingOverview = query.isEmpty
         watching = false
         list = ScheduleList()
         firstRead = false
         problem = nil
     }
 
-    func read(_ current: UUID?) async {
+    func read(_ current: UUID?, wait: () async throws -> Void = { try await Task.sleep(for: .seconds(5)) }) async {
         guard let current else { return }
         repeat {
             guard !Task.isCancelled, current == request, !reading else { return }
@@ -179,9 +232,7 @@ struct ScheduleList {
                 let snapshot = try await capture(watching)
                 reading = false
                 guard !Task.isCancelled, current == request else { return }
-                list.replace(snapshot, watching: watching)
-                alignSelection()
-                firstRead = false
+                accept(snapshot)
             } catch {
                 reading = false
                 guard !Task.isCancelled, current == request else { return }
@@ -190,7 +241,7 @@ struct ScheduleList {
                 return
             }
             guard watching else { request = nil; return }
-            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            do { try await wait() } catch { return }
         } while current == request
     }
 
@@ -239,7 +290,8 @@ struct ScheduleSidebar: View {
         let rows = inventory.rows
         return VStack(spacing: 0) {
             HStack {
-                Text("Schedules").font(.headline)
+                Button("Overview", systemImage: "square.grid.2x2", action: inventory.overview)
+                    .buttonStyle(.plain).font(.headline).foregroundStyle(inventory.showingOverview ? Color.accentColor : .primary)
                 Spacer()
                 Text("\(rows.count) shown").font(.callout).foregroundStyle(.secondary)
             }.padding(.horizontal, 16).padding(.bottom, 8)
@@ -287,14 +339,19 @@ struct ScheduleDetail: View {
                     Button("Stop watching") { inventory.stop() }
                 } else if inventory.list.snapshot != nil {
                     Button("Watch") { inventory.begin(watch: true) }
-                        .help("Sample scheduled attempts every five seconds after each read while on this tab")
+                        .help("Sample scheduled attempts every five seconds after each read")
                         .disabled(request != nil || inventory.reading)
                     Button("Refresh") { inventory.begin(watch: false) }
                         .disabled(request != nil || inventory.reading)
                 }
             }.paneHeaderRow(singleLine: true)
             HStack {
-                Text("Read-only · This account")
+                if inventory.watching {
+                    Toggle("Watch in Projects", isOn: Bindable(inventory).background)
+                        .help("Keep sampling while in Projects until stopped or the workspace closes")
+                } else {
+                    Text("Read-only · This account")
+                }
                 Spacer()
                 if !inventory.firstRead, let snapshot = inventory.list.snapshot {
                     Text(Date(timeIntervalSince1970: Double(snapshot.observed)), format: .dateTime.hour().minute().second())
@@ -304,8 +361,6 @@ struct ScheduleDetail: View {
             Divider()
             contents.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task(id: request) { await inventory.read(request) }
-        .onDisappear { inventory.stop() }
     }
 
     @ViewBuilder private var contents: some View {
@@ -324,9 +379,15 @@ struct ScheduleDetail: View {
                     ContentUnavailableView("No registered schedules", systemImage: "calendar")
                 } else {
                     VStack(spacing: 0) {
-                        ViewThatFits(in: .horizontal) {
-                            filters.pickerStyle(.segmented).fixedSize()
-                            filters.pickerStyle(.menu)
+                        HStack {
+                            if !inventory.showingOverview {
+                                Button("Overview", systemImage: "chevron.left", action: inventory.overview)
+                            }
+                            Spacer()
+                            ViewThatFits(in: .horizontal) {
+                                filters.pickerStyle(.segmented).fixedSize()
+                                filters.pickerStyle(.menu).fixedSize()
+                            }
                         }.padding(.horizontal, 16).padding(.vertical, 8)
                         Divider()
                         selection(snapshot)
@@ -361,9 +422,11 @@ struct ScheduleDetail: View {
 
     @ViewBuilder private func selection(_ snapshot: ScheduleSnapshot) -> some View {
         let list = inventory.list
-        if let job = list.selected {
+        if inventory.showingOverview {
+            ScheduleDashboard(summary: ScheduleOverview(list: list)) { inventory.select($0) }
+        } else if let job = list.selected {
             VStack(spacing: 0) {
-                ScheduleFacts(job: job, watching: list.watching).id(job.id)
+                ScheduleFacts(job: job, watching: list.watching, observed: snapshot.observed).id(job.id)
                 if job.timer != .draft {
                     Divider()
                     HStack {
@@ -381,7 +444,7 @@ struct ScheduleDetail: View {
     }
 }
 
-private extension ScheduleSnapshot.Event.Stage {
+extension ScheduleSnapshot.Event.Stage {
     var milestone: String {
         switch self {
         case .scriptVerified: "Script digest verified"
@@ -398,6 +461,7 @@ private extension ScheduleSnapshot.Event.Stage {
 private struct ScheduleFacts: View {
     let job: ScheduleSnapshot.Job
     let watching: Bool
+    let observed: Int
 
     @ViewBuilder private var runnerDetail: some View {
         switch job.latest?.runner {
@@ -433,23 +497,27 @@ private struct ScheduleFacts: View {
                             runnerDetail
                             Divider()
                         }
-                        Text("Latest scheduled attempt").font(.headline)
+                        Text("Run timeline · latest scheduled attempt").font(.headline)
                         if let attempt = job.latest {
-                            Label("Started · \(job.localTime(attempt.started))", systemImage: "play.circle")
+                            RunMilestone(time: job.localTime(attempt.started), title: "Started", symbol: "play.circle.fill")
                             ForEach(attempt.events ?? [], id: \.stage) { event in
-                                Label("\(event.stage.milestone) · \(job.localTime(event.at))", systemImage: "circle.fill")
-                                    .font(.callout)
+                                RunMilestone(time: job.localTime(event.at), title: event.stage.milestone)
                             }
                             if attempt.sessionRecorded == true && attempt.events?.contains(where: { $0.stage == .sessionCreated }) != true {
-                                Label("Freehand session recorded", systemImage: "bubble.left.and.bubble.right")
+                                Label("Freehand session recorded · time unknown", systemImage: "bubble.left.and.bubble.right")
                             }
                             if let end = attempt.finished {
-                                Label("\(job.evidenceTitle) · \(job.localTime(end))",
-                                      systemImage: attempt.status == .succeeded ? "checkmark.circle" : "exclamationmark.circle")
-                                    .foregroundStyle(attempt.status == .succeeded ? Color.green : Color.red)
+                                let success = attempt.status == .succeeded
+                                RunMilestone(time: job.localTime(end), title: job.evidenceTitle,
+                                             detail: ScheduleOverview.duration(end - attempt.started),
+                                             color: success ? .green : .red,
+                                             symbol: success ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                            } else if job.running {
+                                RunMilestone(time: job.localTime(observed), title: "Runner present at check",
+                                             detail: "\(ScheduleOverview.duration(observed - attempt.started)) since start · no finish recorded",
+                                             color: .green, symbol: "waveform.path.ecg")
                             } else {
-                                Label("No finish recorded", systemImage: "clock.badge.questionmark")
-                                    .foregroundStyle(.orange)
+                                Label("No finish recorded", systemImage: "clock.badge.questionmark").foregroundStyle(.orange)
                             }
                             Text("Slot · \(job.localTime(attempt.slot))").font(.callout).foregroundStyle(.secondary)
                             if job.nominalResult == nil { Text("Not evidence for the last nominal slot.") }

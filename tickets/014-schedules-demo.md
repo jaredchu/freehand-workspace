@@ -11,6 +11,11 @@ In the sidebar choose **All projects** (ten jobs), Harbor or Orchard (four
 jobs each). Search by job or project with ⌘F. The two unassigned jobs appear only in the global list.
 Choosing a different scope opens a fresh clock at 09:00:03 ICT on May 12.
 
+- The initial **Overview** shows two running jobs. Select a row for the
+  timeline. **Overview** restores the dashboard for that scope and clears
+  job search and filters. Enable **Play in Projects** before playback to
+  keep the sample clock advancing when switching tabs. The Projects sidebar
+  shows sample counts during playback only. No local reader is involved.
 - Select **Running** and keep **Mirror assets** selected. **Play demo** moves
   both running fixtures forward. You can also advance one second at a time.
   The script reports four copies, then eight, then fails. Its row stays

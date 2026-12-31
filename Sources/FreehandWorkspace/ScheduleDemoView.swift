@@ -3,6 +3,7 @@ import SwiftUI
 /// Only reachable from the sample workspace. Playback advances an in-memory clock.
 struct ScheduleDemoView: View {
     @Binding var demo: ScheduleDemo
+    @Binding var query: String
 
     @State private var route: ScheduleDraftView.Route?
     let drafts: ScheduleDraftBook
@@ -39,6 +40,8 @@ struct ScheduleDemoView: View {
                 Divider()
                 if let job = demo.selected {
                     ScheduleInspection(job: job, demo: $demo, prepare: prepare).id(job.id)
+                } else if demo.filter == .all && query.isEmpty {
+                    ScheduleDashboard(summary: ScheduleOverview(demo: demo)) { demo.selection = $0 }
                 } else {
                     ContentUnavailableView("No schedule selected", systemImage: "calendar",
                         description: Text("Choose another filter or select a schedule."))
@@ -52,13 +55,6 @@ struct ScheduleDemoView: View {
             ScheduleDraftView(book: drafts, project: demo.project,
                               now: ScheduleDraft.demoDate.addingTimeInterval(Double(demo.second)), route: route)
         }
-        .task(id: demo.playing) {
-            while demo.playing {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                guard !Task.isCancelled, demo.playing else { return }
-                demo.advance()
-            }
-        }
     }
 
     private func open(_ editor: ScheduleDraftBook.Editor?) {
@@ -69,7 +65,11 @@ struct ScheduleDemoView: View {
 
     private var playback: some View {
         HStack(spacing: 8) {
-            Text("12 May · \(demo.clock) ICT").font(WorkspaceType.count)
+            if demo.selection != nil || demo.filter != .all || !query.isEmpty {
+                Button("Overview", systemImage: "chevron.left") { query = ""; demo.overview() }
+            }
+            Text(demo.clock).font(WorkspaceType.count).help("12 May · ICT")
+            Toggle("Play in Projects", isOn: $demo.background)
             Spacer(minLength: 0)
             Button { demo.playing.toggle() } label: {
                 Label(demo.playing ? "Pause demo" : "Play demo", systemImage: demo.playing ? "pause.fill" : "play.fill")
@@ -204,14 +204,11 @@ private struct ScheduleInspection: View {
                 if !job.events.isEmpty {
                     Text(job.hasAttempt ? "Run timeline" : "Slot history").font(.headline)
                     ForEach(job.events, id: \.time) { event in
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(event.time).monospacedDigit().foregroundStyle(.secondary)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(event.title).fontWeight(.medium)
-                                Text(event.detail).foregroundStyle(.secondary)
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
+                        let last = job.events.last?.time == event.time
+                        let issue = last && job.status.needsAttention
+                        RunMilestone(time: event.time, title: event.title, detail: event.detail,
+                                     color: issue ? .orange : .accentColor,
+                                     symbol: issue ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                     }
                 }
                 Text(job.explanation).padding(10).frame(maxWidth: .infinity, alignment: .leading)

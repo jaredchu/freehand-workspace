@@ -42,7 +42,8 @@ swift run freehand-workspace --demo
    should appear.
 
 In current source (not v0.6.0), select the **Schedules** tab beside **Projects**
-in the left sidebar. Choose all projects or a sample project, then select
+in the left sidebar. Try **Play demo** on Overview, then reset. Choose
+all projects or a sample project, then select
 **Running** and **Play demo**.
 Watch the script fail while the selected row stays visible. Reset the demo
 and select **Morning brief** to follow a fictional AI session. For timer
@@ -80,11 +81,12 @@ Quit with **⌘Q** before switching to local mode.
 
 In current source (not v0.6.0), **Projects** and **Schedules** are tabs at
 the top of the local sidebar. **Schedules** lists read-only, account-wide
-results on the left and the selected job on the right. Each tab keeps its
+results on the left and Overview or a selected job on the right. Each tab keeps its
 own ⌘F search. [Check the prerequisites](tickets/016-schedules-view.md#operational-boundary)
 for trusted Scheduler 0.5.2. Choose **Read schedules** once while idle, or
-[Watch](tickets/017-watch-schedules.md) to sample scheduled attempts while the
-tab is open. Returning to Projects stops Watch and clears the sample. An open record does not prove a process is still running.
+[Watch](tickets/017-watch-schedules.md) to follow a run timeline. Returning to
+Projects stops Watch unless you enable [Watch in Projects](tickets/017-watch-schedules.md#overview-and-background-watch).
+An open record does not prove a process is still running.
 The [headless engine source](Scheduler/README.md) adds [run events](tickets/018-engine-events.md)
 and [runner status](tickets/019-runner-health.md) for new scheduled attempts;
 building Workspace does not install it or change existing timers.

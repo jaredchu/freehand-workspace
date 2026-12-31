@@ -12,11 +12,38 @@ Workspace engine variant. [FW-019](019-runner-health.md) adds **Running**
 for sampled runners. An open record without a verified process sample shows
 **Unknown**. Original 0.5.2 has no runner identity.
 
+## Overview and background Watch
+
+**December 31 · current source.** After the first successful nonempty read
+without search, Overview shows the whole sample. Select a row to inspect it;
+**Overview** clears the filter, search and selection. Counts overlap. A dash
+for Running in manual mode means not sampled. In Watch, zero means no
+**confirmed** runners, not that all work has stopped. Upcoming shows at most
+five enabled, matching jobs with known next nominal times, ordered by instant
+at capture. Those calendar slots are not dispatches.
+
+Select **Watch in Projects** during Watch to keep the same reader active
+across tab switches, including while the app is hidden. The Projects sidebar
+shows running and attention counts and a Stop button. **New** counts distinct
+jobs with a changed finish observed while away, compared with adjacent
+samples of known attempt history. First observations and unknown history are
+not counted. Returning to Schedules clears this temporary indicator; it does
+not mark saved session results as reviewed. No new background service or
+persistent preference. Stop, failure or closing the workspace clears the
+sample and the opt-in. This does not cancel any job.
+
+The run timeline shows timestamps from the latest scheduled attempt. For a
+verified present runner the elapsed label ends at observation, not wall-clock
+now. Neither this nor a recorded tool start implies ongoing child progress.
+Only the fictional [demo](014-schedules-demo.md#try-it) simulates progress;
+the local reader has no session ID to deep-link into a conversation.
+
 ## What you see
 
 - Watch reads immediately, then waits five seconds **after** each capture. No
   overlapping reads within a window. **Stop watching** clears the list, not the
-  jobs. Leaving the tab cancels the task. Failed capture stops observation
+  jobs. Leaving the tab cancels the task unless **Watch in Projects** is on.
+  Failed capture stops observation
   and hides results; choose Watch again to reconnect. A sample older than 15
   seconds is hidden while waiting for fresh evidence. The idle view keeps 60s.
 - **Open records** means a scheduled attempt with a start but no recorded

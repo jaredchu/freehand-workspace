@@ -14,10 +14,12 @@ local files. The registry can include other Freehand profiles and projects,
 including projects not visible in the sidebar. **Refresh** makes one more
 request. No scheduled job or AI session is started.
 
-The sidebar shows jobs; the right pane shows filters, status, timing and
+The sidebar shows jobs; the right pane starts on [Overview](017-watch-schedules.md#overview-and-background-watch)
+when unfiltered. Select a job to see status, timing and
 **Ask Freehand**. Use ⌘F to narrow job IDs without changing the Projects
 search. Filter totals count the whole sample, not just search results. Return
-to **Projects** to stop Watch and clear the sample. This does not stop any
+to **Projects** to clear the sample unless you explicitly chose **Watch in
+Projects**. This does not stop any
 terminal or job. Activity navigation returns to Projects too. History stays
 mounted but inactive, so the current page and Find survive a tab round trip.
 Returning to a running terminal restores that run, not a replacement session.

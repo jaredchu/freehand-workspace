@@ -499,12 +499,24 @@ struct Workspace: View {
     @State private var selected = Conversation.examples.first
     @State private var query = ""
     @State private var scheduleQuery = ""
-    @State private var demo = ScheduleDemo(project: nil)
+    @State private var demo: ScheduleDemo = {
+        var sample = ScheduleDemo(project: nil)
+        sample.overview()
+        return sample
+    }()
 
     var body: some View {
         WorkspaceSplit(tab: $tab, query: tab == .projects ? $query : $scheduleQuery) {
             if tab == .projects {
-                projects
+                VStack(spacing: 0) {
+                    if demo.background && demo.playing {
+                        let summary = ScheduleOverview(demo: demo)
+                        WatchStrip(title: "Sample playback", counts: "\(summary.running.count) running · \(summary.attention.count) attention") {
+                            demo.playing = false
+                        }
+                    }
+                    projects
+                }
             } else {
                 ScheduleDemoSidebar(demo: $demo, query: scheduleQuery)
             }
@@ -521,21 +533,26 @@ struct Workspace: View {
                     ContentUnavailableView("Select a conversation", systemImage: "terminal")
                 }
                 if tab == .schedules {
-                    ScheduleDemoView(demo: $demo, drafts: drafts)
+                    ScheduleDemoView(demo: $demo, query: $scheduleQuery, drafts: drafts)
                 }
             }
         }
         .onChange(of: scheduleQuery) { syncSearch() }
         .onChange(of: demo.project) { syncSearch() }
         .onChange(of: demo.filter) { syncSearch() }
-        .onChange(of: tab) {
-            demo.playing = false
-            demo.cancelReview()
+        .onChange(of: tab) { if tab == .projects { demo.leaveSchedules() } }
+        .task(id: demo.playing) {
+            while demo.playing {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard !Task.isCancelled, demo.playing else { return }
+                demo.advance()
+            }
         }
         .frame(minWidth: 760, minHeight: 440)
     }
 
     private func syncSearch() {
+        if scheduleQuery.isEmpty && demo.filter == .all && demo.selection == nil { return }
         let matches = demo.rows(matching: scheduleQuery)
         if !matches.contains(where: { $0.id == demo.selection }) { demo.selection = matches.first?.id }
     }
