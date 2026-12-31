@@ -7,28 +7,39 @@ import FreehandCore
 public enum ScheduleCapture {
     public enum Failure: Error { case missingRuntime, missingResource, timeout, failed }
 
+    static let workspaceID = "com.jaredchu.FreehandWorkspace"
     public static let previewID = "com.jaredchu.FreehandWorkspace.SchedulerPreview"
     public static var isPreview: Bool { Bundle.main.bundleIdentifier == previewID }
-    static let previewPython = "/opt/homebrew/opt/python@3.14/bin/python3.14"
+
+    // Select by identity, not file presence: a damaged app must not fall back to uv.
+    static func usesPackagedReader(_ identifier: String?) -> Bool {
+        identifier == workspaceID || identifier == previewID
+    }
+    public static var hasPackagedReader: Bool { usesPackagedReader(Bundle.main.bundleIdentifier) }
+    static let packagedPython = "/opt/homebrew/opt/python@3.14/bin/python3.14"
 
     public static func read(watch: Bool = false) async throws -> ScheduleSnapshot {
         let worker = Task.detached(priority: .userInitiated) {
             let home = FileManager.default.homeDirectoryForCurrentUser.path
-            let data = try capture(home: home, preview: isPreview, resources: Bundle.main.resourceURL, watch: watch)
+            let data = try capture(home: home, bundle: .main, watch: watch)
             return try ScheduleSnapshot.read(data, now: Date())
         }
         return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
     }
 
-    // Preview reads from its own trusted app resources, never the installed uv tool.
+    // Both local apps read from trusted app resources, never the installed uv tool.
     // -I -S ignores the cwd, environment, user site and system site packages.
-    static func capture(home: String, preview: Bool, resources: URL?, watch: Bool) throws -> Data {
-        let python = preview ? previewPython : home + "/.local/share/uv/tools/freehand-scheduler/bin/python3"
+    static func capture(home: String, bundle: Bundle, watch: Bool) throws -> Data {
+        let packaged = usesPackagedReader(bundle.bundleIdentifier)
+        let python = packaged ? packagedPython : home + "/.local/share/uv/tools/freehand-scheduler/bin/python3"
         guard FileManager.default.isExecutableFile(atPath: python) else { throw Failure.missingRuntime }
         var arguments: [String]
-        if preview {
-            guard let resources else { throw Failure.missingResource }
+        if packaged {
+            guard let resources = bundle.resourceURL else { throw Failure.missingResource }
             let engine = resources.appendingPathComponent("Scheduler")
+            guard FileManager.default.fileExists(atPath: engine.appendingPathComponent("freehand_scheduler/__init__.py").path) else {
+                throw Failure.missingResource
+            }
             let script = try exporter(roots: [resources])
             arguments = ["-ISB", "-c", "import sys; sys.path.append(sys.argv.pop(1))\n" + script, engine.path]
         } else {
@@ -78,7 +89,7 @@ public enum ScheduleCapture {
     static func checkDraft(_ input: Data, resources: URL) throws -> Data {
         let engine = resources.appendingPathComponent("Scheduler")
         let check = "import sys; sys.path.append(sys.argv[1]); from freehand_scheduler.draft import main; main()"
-        return try run(executable: previewPython, arguments: ["-ISB", "-c", check, engine.path],
+        return try run(executable: packagedPython, arguments: ["-ISB", "-c", check, engine.path],
                        home: "/__workspace_sample__", timeout: .seconds(5), input: input)
     }
 

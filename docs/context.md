@@ -9,6 +9,8 @@ desktop workspace.
 
 ## Next session
 
+[Local installation record omitted.]
+
 **December 31 · [Monitoring](../tickets/017-watch-schedules.md#overview-and-background-watch).**
 [Projects and Schedules](../tickets/016-schedules-view.md#use) are peers.
 The owner tried the sidebar Preview and prioritized visibility. In source,
@@ -82,7 +84,7 @@ or cutover. No further live tests approved. A crash cannot recall a request.
 **December 31 · [Preview package](../tickets/020-engine-package.md).**
 Ad hoc local Preview pairs Workspace with its headless Python modules using
 Homebrew Python 3.14. Synthetic offline 0.5.2 upgrade/rollback and bridge checks
-passed. Ordinary builds retain uv. No installation or timer changes. A real
+passed. Unbundled SwiftPM builds retain uv. No timer changes. A real
 single-owner handoff remains untested and requires separate permission.
 
 **December 31 · [Runner health](../tickets/019-runner-health.md).** Source
@@ -99,8 +101,8 @@ an installation or a timer cutover. See FW-019 above for the next gate.
 **December 30 · [Watch scheduled attempts](../tickets/017-watch-schedules.md)**
 in source only. Opt into Watch from the account-wide local Schedules tab
 for sampled attempt milestones. The [manual check](../tickets/016-schedules-view.md)
-still reads paused history only. Both still need (outside Preview) trusted uv Scheduler 0.5.2 or a supported
-Workspace variant (see FW-019).
+still reads paused history only. Outside packaged Workspace and Preview, both need
+trusted uv Scheduler 0.5.2 or a supported Workspace variant (see FW-019).
 Keep [demo data](../tickets/014-schedules-demo.md) separate. An open row
 alone is not liveness. No installation,
 activation or release.

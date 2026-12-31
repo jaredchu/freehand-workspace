@@ -4,10 +4,9 @@
 creates a separate `Freehand Workspace Preview.app` with an ad hoc signature,
 not a release, installer, self-contained Python distribution or timer service.
 It carries the optimized Swift executable, reviewed exporter, license notices
-and `0.5.2+workspace.2` Python modules. Only the Preview identifier selects
-this engine. It needs trusted Apple silicon Homebrew Python 3.14 at the path
+and `0.5.2+workspace.2` Python modules. The packaged reader needs trusted Apple silicon Homebrew Python 3.14 at the path
 below with SQLite deserialization support. It does not search PATH or fall
-back to uv. Ordinary builds still use [the uv reader](016-schedules-view.md#operational-boundary).
+back to uv. Unbundled SwiftPM builds still use [the uv reader](016-schedules-view.md#operational-boundary).
 
 Use trusted sources, a **fresh** private directory and a trusted, unmodified
 SwiftPM build. Ad hoc signing checks consistency, not authorship or isolation.
@@ -24,7 +23,35 @@ parse synthetic, disabled inputs. The generated TOML is not written to disk.
 Opening Schedules does not register, start, replace or retire any scheduler. Existing
 writers do not gain events or runner health just because a new reader exists.
 
+## Local Workspace
+
+Local Build 22 uses the same Scheduler modules and bridge resources as
+Preview for **Read schedules** and **Watch**. This is a local app update,
+not a release or a change of timer owner. For the two exact app identifiers
+`com.jaredchu.FreehandWorkspace` and `com.jaredchu.FreehandWorkspace.SchedulerPreview`,
+package `Scheduler` and `FreehandWorkspace_ScheduleBridge.bundle` in
+`Contents/Resources` before signing. Include the licenses. Use the matching
+Release binary. Neither app falls back to uv on a missing reader or engine.
+A trusted bundle, protected parent directories and the same external Homebrew
+Python are required. The regular app does not acquire Preview draft storage
+or validation. Ask still uses the separate Freehand installation on explicit send.
+
+Test the local reader by adding `WORKSPACE_TEST_APP` pointing to the staged
+main app alongside `WORKSPACE_TEST_PREVIEW` below. The bridge tests use the
+bundle IDs and resources against a disposable draft; the signed local app was
+separately launched with `--demo`. Neither check is an installed live run.
+Build 21 was restored to a private test location. Disposable installs checked
+normal replacement, changed app refusal, early and late reopening, keeping
+the old app on immediate restart and swapping back on a simulated failure.
+
 ## Offline checks
+
+**December 31 rehearsal caveat:** the legacy module loop in `rehearse.py`
+requests `draft.py`, which the pinned 0.5.2 release does not contain. The
+Build 22 check used a private script copy excluding `draft` alongside `events`
+and `health` **only when reconstructing 0.5.2**. All packaged modules were
+still compared. Fix that loop and rerun the unmodified command below before
+retiring this workaround. The current unmodified rehearsal fails at extraction.
 
 From the repository root on macOS with Swift 6.2+, use a private disposable
 `LAB` (absolute canonical path, owned by you, mode 0700) and `OLD` pointing

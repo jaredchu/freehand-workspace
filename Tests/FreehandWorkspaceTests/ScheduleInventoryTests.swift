@@ -369,12 +369,30 @@ final class ScheduleInventoryTests: XCTestCase {
         XCTAssertFalse(snapshot.jobs.contains { $0.timer == .enabled && $0.latest != nil })
     }
 
+    func testPackagedReaderSelectionDoesNotDependOnResourceAvailability() {
+        XCTAssertTrue(ScheduleCapture.usesPackagedReader("com.jaredchu.FreehandWorkspace"))
+        XCTAssertTrue(ScheduleCapture.usesPackagedReader("com.jaredchu.FreehandWorkspace.SchedulerPreview"))
+        XCTAssertFalse(ScheduleCapture.usesPackagedReader("com.jaredchu.FreehandWorkspace.Tests"))
+        XCTAssertFalse(ScheduleCapture.usesPackagedReader(nil))
+    }
+
+    func testStagedLocalAppUsesOnlyTheBundledEngine() throws {
+        guard let path = ProcessInfo.processInfo.environment["WORKSPACE_TEST_APP"] else {
+            throw XCTSkip("Set WORKSPACE_TEST_APP to a trusted staged Workspace app")
+        }
+        try checkPackagedReader(path, identifier: ScheduleCapture.workspaceID)
+    }
+
     func testStagedPreviewReaderUsesOnlyTheBundledEngine() throws {
         guard let path = ProcessInfo.processInfo.environment["WORKSPACE_TEST_PREVIEW"] else {
             throw XCTSkip("Set WORKSPACE_TEST_PREVIEW to a trusted staged preview app")
         }
+        try checkPackagedReader(path, identifier: ScheduleCapture.previewID)
+    }
+
+    private func checkPackagedReader(_ path: String, identifier: String) throws {
         let app = try XCTUnwrap(Bundle(path: path))
-        XCTAssertEqual(app.bundleIdentifier, ScheduleCapture.previewID)
+        XCTAssertEqual(app.bundleIdentifier, identifier)
         let resources = try XCTUnwrap(app.resourceURL)
         let fm = FileManager.default
         let home = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
@@ -393,15 +411,23 @@ final class ScheduleInventoryTests: XCTestCase {
         try Data(draft.utf8).write(to: registry)
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: registry.path)
         for watch in [false, true] {
-            let data = try ScheduleCapture.capture(home: home.path, preview: true, resources: resources, watch: watch)
+            let data = try ScheduleCapture.capture(home: home.path, bundle: app, watch: watch)
             let jobs = try ScheduleSnapshot.read(data, now: Date()).jobs
             XCTAssertEqual(jobs.map(\.id), ["preview-only"])
             XCTAssertEqual(jobs.first?.timer, .draft)
         }
         let bridge = "FreehandWorkspace_ScheduleBridge.bundle"
-        try fm.copyItem(at: resources.appendingPathComponent(bridge), to: home.appendingPathComponent(bridge))
-        XCTAssertThrowsError(try ScheduleCapture.capture(home: home.path, preview: true, resources: home, watch: true)) {
-            XCTAssertEqual($0 as? ScheduleCapture.Failure, .failed)
+        let broken = home.appendingPathComponent("Broken.app")
+        let contents = broken.appendingPathComponent("Contents")
+        let root = contents.appendingPathComponent("Resources")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try fm.copyItem(at: app.bundleURL.appendingPathComponent("Contents/Info.plist"),
+                        to: contents.appendingPathComponent("Info.plist"))
+        try fm.copyItem(at: resources.appendingPathComponent(bridge), to: root.appendingPathComponent(bridge))
+        let missingEngine = try XCTUnwrap(Bundle(url: broken))
+        XCTAssertEqual(missingEngine.bundleIdentifier, identifier)
+        XCTAssertThrowsError(try ScheduleCapture.capture(home: home.path, bundle: missingEngine, watch: true)) {
+            XCTAssertEqual($0 as? ScheduleCapture.Failure, .missingResource)
         }
     }
 

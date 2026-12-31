@@ -248,7 +248,7 @@ struct ScheduleList {
     nonisolated static func message(for error: Error) -> String {
         switch error {
         case ScheduleCapture.Failure.missingRuntime:
-            return ScheduleCapture.isPreview ? "Preview needs Homebrew Python 3.14 on Apple silicon."
+            return ScheduleCapture.hasPackagedReader ? "Workspace needs Homebrew Python 3.14 on Apple silicon."
                 : "Scheduler’s uv Python installation was not found."
         case ScheduleCapture.Failure.missingResource: return "The packaged schedule reader is missing or changed."
         case ScheduleCapture.Failure.timeout: return "The schedule reader timed out."
@@ -398,8 +398,8 @@ struct ScheduleDetail: View {
             ContentUnavailableView {
                 Label("Inspect registered schedules", systemImage: "calendar.badge.clock")
             } description: {
-                let runtime = ScheduleCapture.isPreview
-                    ? "Preview uses the bundled Scheduler and Homebrew Python 3.14."
+                let runtime = ScheduleCapture.hasPackagedReader
+                    ? "Workspace uses the bundled Scheduler and Homebrew Python 3.14."
                     : "Trust Scheduler 0.5.2 or a supported Workspace build in ~/.local/share/uv/tools/freehand-scheduler."
                 VStack(spacing: 10) {
                     Text("Choose Read schedules while jobs are idle to see paused history. Watch samples enabled and paused jobs every five seconds after each read. Neither starts jobs.")

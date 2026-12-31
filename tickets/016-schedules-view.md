@@ -42,7 +42,7 @@ Opening sidebar search is explicit; restoring a tab must not steal focus.
 
 ## Operational boundary
 
-Except in the [local Preview](020-engine-package.md),
+Except in [packaged Workspace and Preview](020-engine-package.md#local-workspace),
 the [capture helper](../Tools/ScheduleCapture.swift) needs the default uv tool
 installation at `~/.local/share/uv/tools/freehand-scheduler/bin/python3` and
 Scheduler **0.5.2**. No PATH or shell fallback. The installed Python and its
@@ -54,7 +54,8 @@ is for the installed Scheduler, not the Swift toolchain. Missing or changed
 reader bytes fail closed. Review any script change before
 updating its SHA-256 in `ScheduleCapture.swift`.
 
-The app passes the verified code via `-IB -c` with no job arguments. The
+The uv path passes the verified code via `-IB -c` with no job arguments.
+Packaged apps use `-ISB -c` with their own Scheduler resource path. The
 child has a minimal environment, no terminal, discarded stderr, a 128 KiB
 stdout cap and a 12-second execution budget. Cancellation, timeout and overflow
 stop the private process group. Only complete successful output is decoded.
