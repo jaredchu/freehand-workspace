@@ -49,7 +49,7 @@ struct ScheduleDraftStore {
             next.library.drafts.append(draft)
         }
         let clear = try JSONEncoder().encode(next.library)
-        next.file = try file.saving(clear, beforePublish: beforePublish) { review.editor.origin?.current != false }
+        next.file = try file.saving(clear, beforePublish: beforePublish, valid: { review.editor.origin?.current != false })
         return next
     }
 }
@@ -57,10 +57,20 @@ struct ScheduleDraftStore {
 /// Same publication safeguards, distinct directories and authenticated formats.
 struct EncryptedDraftFile {
     enum Domain {
-        case sample, native
-        var folder: String { self == .sample ? "workspace-preview-drafts" : "workspace-native-drafts" }
+        case sample, native, rehearsal
+        var folder: String {
+            switch self {
+            case .sample: return "workspace-preview-drafts"
+            case .native: return "workspace-native-drafts"
+            case .rehearsal: return "workspace-run-rehearsal"
+            }
+        }
         var header: Data {
-            Data((self == .sample ? "Workspace disabled samples v1\n" : "Workspace native disabled drafts v1\n").utf8)
+            switch self {
+            case .sample: return Data("Workspace disabled samples v1\n".utf8)
+            case .native: return Data("Workspace native disabled drafts v1\n".utf8)
+            case .rehearsal: return Data("Workspace simulated claims v1\n".utf8)
+            }
         }
     }
     private let domain: Domain
@@ -130,17 +140,19 @@ struct EncryptedDraftFile {
         return (file, try AES.GCM.open(box, using: key, authenticating: domain.header))
     }
 
-    func saving(_ clear: Data, beforePublish: () throws -> Void = {}, valid: () -> Bool = { true }) throws -> Self {
+    func saving(_ clear: Data, beforePublish: () throws -> Void = {},
+                afterRename: () -> Void = {}, valid: () -> Bool = { true }) throws -> Self {
         var next = self
         guard let sealed = try AES.GCM.seal(clear, using: key, authenticating: domain.header).combined,
               sealed.count + salt.count <= Self.limit else { throw Failure.size }
         let data = salt + sealed
-        try publish(data, valid: valid, beforePublish: beforePublish)
+        try publish(data, valid: valid, beforePublish: beforePublish, afterRename: afterRename)
         next.revision = SHA256.hash(data: data)
         return next
     }
 
-    private func publish(_ data: Data, valid: () -> Bool, beforePublish: () throws -> Void) throws {
+    private func publish(_ data: Data, valid: () -> Bool, beforePublish: () throws -> Void,
+                         afterRename: () -> Void) throws {
         let (dir, info) = try Self.directory(path, domain)
         defer { close(dir) }
         guard device == info.st_dev, inode == info.st_ino, flock(dir, LOCK_EX | LOCK_NB) == 0 else {
@@ -167,6 +179,7 @@ struct EncryptedDraftFile {
         guard valid() else { throw Failure.validation }
         guard renameatx_np(dir, temp, dir, Self.filename, flags) == 0 else { throw Failure.unavailable }
         published = true
+        afterRename()
         guard fsync(dir) == 0, (try? Self.readLibrary(fresh)) == data else { throw Failure.uncertain }
     }
 }

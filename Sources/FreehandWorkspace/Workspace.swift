@@ -595,6 +595,17 @@ struct Workspace: View {
 }
 
 @main
+enum WorkspaceEntry {
+    @MainActor static func main() {
+        let args = Array(CommandLine.arguments.dropFirst())
+        if args.first == "schedules" {
+            NativeScheduleCLI.run(Array(args.dropFirst()))
+        } else {
+            FreehandWorkspace.main()
+        }
+    }
+}
+
 struct FreehandWorkspace: App {
     // `--demo` shows the generated sample sessions; otherwise local Freehand sessions are read.
     private let demo = CommandLine.arguments.dropFirst().contains("--demo")

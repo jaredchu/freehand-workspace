@@ -13,8 +13,11 @@ desktop workspace.
 Owner chose Swift, AI by default and independent scripts. Recreate selected
 automations as new disabled drafts, not a Python timer migration. The Swift
 calendar, [local encrypted library and editor](../tickets/022-native-schedules.md#local-disabled-drafts)
-are in source, not a release. Next: synthetic slot ownership and restart tests
-before any runner. Keep previous registrations untouched;
+are in source, not a release. Owner prefers [prompt-first CLI](../tickets/022-native-schedules.md#prompt-first-cli)
+with Workspace for review and monitoring; the form is secondary. Source now
+includes proposal intake and an [offline claim ledger](../tickets/022-native-schedules.md#offline-runner-kernel).
+Next: define separately approved execution snapshots, owner recovery and
+runtime isolation before any real runner. Keep previous registrations untouched;
 older handoff plans below are historical. No live trials or archive approved.
 
 **December 31 · [Failure diagnostics](../tickets/016-schedules-view.md#diagnostics)**

@@ -83,7 +83,9 @@ Quit with **⌘Q** before switching to local mode.
 In current source (not v0.6.0), **Projects** and **Schedules** are tabs at
 the top of the local sidebar. **Schedules** lists read-only, account-wide
 results on the left and Overview or a selected job on the right. Each tab keeps its
-own ⌘F search. To plan a **disabled** agent or script, choose **New schedule…**
+own ⌘F search. Ask your assistant to [propose a disabled schedule](tickets/022-native-schedules.md#prompt-first-cli)
+through the native CLI, then review it in the separate local window. No chat
+integration is installed automatically. For manual fallback choose **New schedule…**
 or **Drafts…** without reading registered schedules. The [native draft library](tickets/022-native-schedules.md#local-disabled-drafts)
 requires a separate passphrase, not Python. Nothing is registered or run.
 
