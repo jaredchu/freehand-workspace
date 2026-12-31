@@ -11,6 +11,11 @@ desktop workspace.
 
 [Local installation record omitted.]
 
+The signed app opened in isolated demo mode. Both app identities passed read
+and Watch checks on a fixture. All 371 Swift tests passed. A Build 21 rollback
+copy restored and matched the previous app. No automatic relaunch or schedule
+resumption. Check Overview manually before any separately approved live trial.
+
 **December 31 · [Monitoring](../tickets/017-watch-schedules.md#overview-and-background-watch).**
 [Projects and Schedules](../tickets/016-schedules-view.md#use) are peers.
 The owner tried the sidebar Preview and prioritized visibility. In source,
