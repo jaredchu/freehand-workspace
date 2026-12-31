@@ -17,8 +17,10 @@ metadata and journal snapshots. The [native picker check](../tickets/014-schedul
 now covers displayed-page matching, background probes and saving into an
 isolated encrypted library. [CLI-shaped samples and cancellation](../tickets/014-schedules-demo.md#cli-shaped-samples-and-cancellation)
 cover the 0.2.0 text subset, exact sample roots and closing during a slow
-check. Next: compare with a disposable CLI-written fixture. No personal
-History import or timer changes.
+check. The [CLI writer check](../tickets/014-schedules-demo.md#cli-writer-check)
+used isolated 0.2.0 sessions with fixed responses. The picker now excludes
+stopped fragments and incomplete calls. Separate the demo schema and check
+remaining window lifecycle cases next. No personal import or timer changes.
 
 **December 31 · [Mixed content](../tickets/014-schedules-demo.md#mixed-content).**
 The Orchard release demo offers three independently selectable messages

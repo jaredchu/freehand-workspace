@@ -34,7 +34,7 @@ package struct ScheduleJournalPage: Sendable {
         guard FileSnapshot(info) == index.snapshot else { throw WorkspaceError.journalChanged }
         var messages: [JournalMessage] = []
         var bytesRead = 0
-        for entry in entries where entry.length <= maxRecordBytes {
+        for entry in entries where !entry.excludedFromSchedule && entry.length <= maxRecordBytes {
             try Task.checkCancellation()
             let data = try SafeFS.read(fd: fd, offset: entry.offset, count: entry.length)
             guard data.count == entry.length else { throw WorkspaceError.journalChanged }

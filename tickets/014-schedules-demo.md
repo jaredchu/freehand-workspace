@@ -280,9 +280,46 @@ No CLI conversation was opened or generated for this check.
   guard only when all four window tests pass without it. The probe can still
   finish; cancellation does not stop a syscall or undo an approved save.
 
-Next: compare against a disposable CLI-written fixture under an isolated
-home, including context, interruptions and project variants, before deciding
-on real mappings. Do not point the sample adapter at a personal home.
+## CLI writer check
+
+**December 31 · offline, test injection only.** The installed Freehand 0.2.0
+Python `session.create`, `Controller.turn` and `Agent.submit` wrote disposable
+sessions under an isolated home. Network access was denied. Fixed in-process
+responses replaced `call_model`; snapshots, watching, auto-title and hook
+work were disabled. No CLI terminal, live model or personal profile was used.
+This tests the writer and reader together, not provider compatibility.
+
+- Simulating cancellation during a streamed reply produced `assistant` then
+  `interrupt`, without a preceding completed `model_call`. Before the change
+  the strict reader offered that fragment in all five journals. Afterward it
+  offered none. A separate incomplete model call followed by a completed
+  continuation exposed only the latter. This is a per-call filter, not proof
+  that a whole answer or task is complete.
+- The [strict index](../Sources/FreehandCore/ScheduleSession.swift) requires
+  a matching runtime turn on a completed, non-compaction call with null
+  `incomplete` before a timestamped reply. Only `input_transformations` may
+  intervene. Evidence expires on use. An immediately following interrupt
+  also disqualifies the previous reply. Keep display offsets and rewind
+  numbering unchanged; omit the text from import, not ordinary History.
+  Ambiguous call keys or malformed turn numbers block the index. Unsupported
+  provider shapes may hide valid replies. Marker-free demo rows are not a
+  trust boundary: separate them before any real import.
+- In the private native harness, Harbor and Orchard opened with no selections
+  or reads. Missing project, same basename elsewhere and worktree were
+  rejected. The Orchard picker excluded the context-bearing first request
+  and stopped fragment. A queued follow-up remained selectable but unchecked.
+  After Preview validation, the encrypted disabled draft reopened with only
+  the selected request, Swift block and `context.md` permission.
+- [Regression tests](../Tests/FreehandCoreTests/ScheduleJournalTests.swift)
+  use minimized records, including a snapshot before the interrupt, an
+  interrupted reply with apparent completion, hidden context before an
+  interrupt, paging and stale call evidence. The [encrypted reopen test](../Tests/FreehandWorkspaceTests/ScheduleHistoryLoaderTests.swift)
+  checks the stopped and queued case with a staged Preview (skips without it).
+  The generator, session data and screenshots remain outside the repository.
+
+Keep the adapter synthetic. Next: isolate the demo schema from CLI input
+and verify the remaining window lifecycle cases before considering personal
+History. Do not enable a live import or inherit any project trust.
 
 ## Preview engine check
 

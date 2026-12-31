@@ -12,6 +12,8 @@ public struct JournalIndex: Sendable, Equatable {
         public let queued: Bool
         /// 1-based number of the visible non-queued user prompt this entry belongs to (0 before the first).
         public let turn: Int
+        // Strict import only. Preserve ordinary History positions, including rejected replies.
+        fileprivate(set) var excludedFromSchedule = false
     }
 
     public let entries: [Entry]
@@ -104,6 +106,8 @@ public enum JournalReader {
         defer { close(opened.fd) }
 
         var entries: [JournalIndex.Entry] = []
+        var replyGate = ScheduleSession.ReplyGate()
+        var previousReply: Int?
         var userStarts: [Int] = []  // indexes of visible, non-queued user prompts
         var skipped = 0
         var lines = 0
@@ -129,9 +133,17 @@ public enum JournalReader {
                 skipPossiblePrompt()
                 return
             }
+            var excluded = false
             if forSchedule {
                 try ScheduleSession.checkIndexRecord(data, fields: fields, kind: kind,
                                                      offset: line.offset, turns: userStarts.count)
+                // Freehand can write a stopped fragment immediately before the interrupt.
+                // Check across page boundaries without removing or renumbering entries.
+                if kind == "interrupt", let previousReply {
+                    entries[previousReply].excludedFromSchedule = true
+                }
+                previousReply = nil
+                excluded = replyGate.exclude(kind: kind, fields: fields)
             }
             switch kind {
             case "user", "assistant":
@@ -144,8 +156,9 @@ public enum JournalReader {
                 let role: Role = kind == "user" ? .user : .assistant
                 let queued = role == .user && JSONValue.bool(fields["queued"]) == true
                 if role == .user && !queued { userStarts.append(entries.count) }
+                if forSchedule && role == .assistant { previousReply = entries.count }
                 entries.append(.init(offset: line.offset, length: line.length, role: role,
-                                     queued: queued, turn: userStarts.count))
+                                     queued: queued, turn: userStarts.count, excludedFromSchedule: excluded))
             case "rewind":
                 guard let users = JSONValue.integer(fields["users"]), users >= 0 else { skipped += 1; return }
                 if let uncertain = uncertainFrom {

@@ -189,20 +189,41 @@ final class ScheduleHistoryLoaderTests: XCTestCase {
     }
 
     @MainActor func testNativeDisplayToEncryptedDraftAndReopen() async throws {
-        guard let path = ProcessInfo.processInfo.environment["WORKSPACE_TEST_PREVIEW"],
-              let resources = Bundle(path: path)?.resourceURL else { throw XCTSkip("Requires staged Preview") }
-        let session = try orchard()
-        XCTAssertNil(PreviewModel(session: session, home: home).sampleLoader)
-        let file = URL(fileURLWithPath: session.directory).appendingPathComponent("log/journal.jsonl")
         let events = Conversation.releaseBuild.sampleEvents(at: 1)
         let bytes = try events.reduce(into: Data()) { $0 += try JSONEncoder().encode($1) + Data([10]) }
+        try await checkEncryptedReopen(bytes, excluded: "HIDDEN-CAPTION",
+                                       expected: Conversation.releaseBuild.request(at: 1) + "\n\n```swift\nlet ready = true\n```")
+    }
+
+    @MainActor func testCLIStoppedAndQueuedMessagesThroughEncryptedReopen() async throws {
+        let journal = """
+        {"ts":8.1,"turn":0,"kind":"user","text":"<context>Internal</context>First","images":0}
+        {"ts":8.2,"turn":1,"kind":"assistant","text":"Stopped fragment"}
+        {"ts":8.3,"turn":1,"kind":"interrupt"}
+        {"ts":8.4,"turn":1,"kind":"user","text":"Shared","context_only":true}
+        {"ts":8.5,"turn":1,"kind":"user","text":"Question","images":0}
+        {"ts":8.6,"turn":1,"kind":"user","text":"Ghi chú bổ sung","queued":true,"images":0}
+        {"ts":8.7,"turn":2,"kind":"model_call","status":"completed","incomplete":null}
+        {"ts":8.8,"turn":2,"kind":"assistant","text":"Reply"}
+
+        """
+        try await checkEncryptedReopen(Data(journal.utf8), excluded: "Stopped fragment", expected: "Question\n\nReply")
+    }
+
+    @MainActor private func checkEncryptedReopen(_ bytes: Data, excluded: String, expected: String) async throws {
+        let session = try orchard()
+        guard let path = ProcessInfo.processInfo.environment["WORKSPACE_TEST_PREVIEW"],
+              let resources = Bundle(path: path)?.resourceURL else { throw XCTSkip("Requires staged Preview") }
+        XCTAssertNil(PreviewModel(session: session, home: home).sampleLoader)
+        let file = URL(fileURLWithPath: session.directory).appendingPathComponent("log/journal.jsonl")
         try bytes.write(to: file)
         let model = PreviewModel(session: session, home: home, sampleImport: true)
         model.load()
         let display = try await displayed(model)
-        XCTAssertTrue(model.messages.contains { $0.text == "HIDDEN-CAPTION" })
+        XCTAssertTrue(model.messages.contains { $0.text == excluded })
         var source = try await model.sampleConversation(for: display)
-        XCTAssertEqual(source.messages.count, 3)
+        XCTAssertFalse(source.messages.contains { $0.text == excluded })
+        guard source.messages.count == 3 else { return XCTFail("Expected three selectable messages") }
         XCTAssertTrue(source.selected.isEmpty)
         XCTAssertTrue(source.reads.isEmpty)
         source.selected = [source.messages[2].id, source.messages[0].id]
@@ -212,7 +233,6 @@ final class ScheduleHistoryLoaderTests: XCTestCase {
         let book = ScheduleDraftBook(folder: nil)
         let checked = await book.checkedReview(editor.initial, in: editor, now: ScheduleDraft.demoDate)
         let review = try XCTUnwrap(checked)
-        let expected = Conversation.releaseBuild.request(at: 1) + "\n\n```swift\nlet ready = true\n```"
         XCTAssertTrue(review.proposed.prompt.utf8.elementsEqual(expected.utf8))
         let folder = root.appendingPathComponent("workspace-preview-drafts")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -228,6 +248,7 @@ final class ScheduleHistoryLoaderTests: XCTestCase {
         let restored = try ScheduleDraftStore.openLibrary(path: folder.path, password: password, create: false)
         XCTAssertEqual(restored.drafts, [review.proposed])
         XCTAssertEqual(restored.drafts.first?.reads, ["context.md"])
+        XCTAssertEqual(restored.drafts.first?.prompt, expected)
     }
 
     @MainActor func testLockWhileRecheckingSaveDoesNotReopenLibrary() async throws {
@@ -350,6 +371,7 @@ extension ScheduleHistoryLoaderTests {
         {"ts":1790000000.1,"turn":0,"kind":"user","text":"<context>Private</context>Question","images":0}
         {"ts":1790000000.2,"turn":1,"kind":"user","text":"Image caption","images":1}
         {"ts":1790000001.5,"turn":2,"kind":"user","text":"Chỉ văn bản","images":0}
+        {"ts":1790000001.6,"turn":3,"kind":"model_call","status":"completed","incomplete":null}
         {"ts":1790000001.6,"turn":3,"kind":"assistant","text":"Answer"}
 
         """

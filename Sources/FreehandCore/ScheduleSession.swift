@@ -62,6 +62,27 @@ package final class ScheduleSession: Sendable {
         try JournalReader.index(sessionDirectory: directory, forSchedule: true, isCancelled: { Task.isCancelled })
     }
 
+    /// A 0.2.0 stopped stream and an ordinary reply can have identical assistant
+    /// records. Require a completed call for CLI replies, even at EOF before a
+    /// subsequent interrupt is visible. Consume that evidence at most once.
+    struct ReplyGate {
+        private var completedTurn: Int?
+
+        mutating func exclude(kind: String, fields: [String: Any]) -> Bool {
+            if kind == "input_transformations" { return false }
+            let previous = completedTurn
+            completedTurn = nil
+            if kind == "model_call", fields["status"] as? String == "completed",
+               fields["incomplete"] is NSNull, fields["purpose"] == nil,
+               let timestamp = fields["ts"] as? NSNumber, JSONValue.bool(timestamp) == nil,
+               timestamp.doubleValue.isFinite, timestamp.doubleValue > 0 {
+                completedTurn = JSONValue.integer(fields["turn"])
+            }
+            guard kind == "assistant", fields["ts"] != nil || fields["turn"] != nil else { return false }
+            return previous == nil || previous != JSONValue.integer(fields["turn"])
+        }
+    }
+
     // Inspect original keys even on ignored events: Foundation can collapse a duplicate
     // kind and hide a rewind. Only the import index has this stricter contract.
     static func checkIndexRecord(_ data: Data, fields: [String: Any], kind: String, offset: UInt64, turns: Int) throws {
@@ -69,7 +90,14 @@ package final class ScheduleSession: Sendable {
         guard let keys = members(data), keys.filter({ $0.key == "kind" }).count == 1 else {
             throw WorkspaceError.ambiguousRewind(offset: offset)
         }
-        if kind == "rewind" {
+        if kind == "model_call" {
+            // Do not let Foundation's key collapsing or numeric coercion turn
+            // ambiguous metadata into positive evidence for a different reply.
+            guard Set(keys.map(\.key)).count == keys.count,
+                  let span = keys.first(where: { $0.key == "turn" })?.value,
+                  let turn = JSONValue.integer(fields["turn"]), turn >= 0,
+                  data[span].elementsEqual(String(turn).utf8) else { throw WorkspaceError.journalChanged }
+        } else if kind == "rewind" {
             guard Set(keys.map(\.key)).count == keys.count,
                   let span = keys.first(where: { $0.key == "users" })?.value,
                   let users = JSONValue.integer(fields["users"]), (0...turns).contains(users),

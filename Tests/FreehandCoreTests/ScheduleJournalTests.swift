@@ -166,6 +166,7 @@ extension ScheduleJournalTests {
         let page = try read(index([
             #"{"ts":1790000000.23,"turn":0,"kind":"user","text":"<context>internal</context>First","images":0}"#,
             #"{"ts":1790000001.5,"turn":1,"kind":"user","text":"hidden","context_only":true}"#,
+            #"{"ts":1790000001.5,"turn":1,"kind":"model_call","status":"completed","incomplete":null}"#,
             #"{"ts":1790000001.5,"turn":1,"kind":"assistant","text":"**Ready**"}"#,
             #"{"ts":1790000002.5,"turn":1,"kind":"user","text":"Bổ sung","images":0,"queued":true}"#,
             #"{"ts":1790000003.5,"turn":2,"kind":"user","text":"Steer","queued":true,"steered":true}"#,
@@ -200,5 +201,67 @@ extension ScheduleJournalTests {
             assistant(String(repeating: "a\u{301}", count: 2000)), assistant("Allowed")
         ]))
         XCTAssertEqual(page.messages.map(\.text), ["Allowed"])
+    }
+}
+
+extension ScheduleJournalTests {
+    // Minimized 0.2.0 Controller.turn shapes. History must keep offsets and turn
+    // numbering even when the strict page omits part of the displayed exchange.
+    private var completed: String {
+        #"{"ts":10.1,"turn":2,"kind":"model_call","status":"completed","incomplete":null}"#
+    }
+    private var reply: String { #"{"ts":10.2,"turn":2,"kind":"assistant","text":"Answer"}"# }
+
+    func testStoppedFragmentBeforeAndAfterInterruptDoesNotEnterPicker() throws {
+        let stopped = #"{"ts":10.3,"turn":2,"kind":"interrupt"}"#
+        for rows in [[user("Start"), reply], [user("Start"), reply, stopped],
+                     [user("Start"), completed, reply, stopped]] {
+            let source = try index(rows)
+            let display = try JournalReader.index(sessionDirectory: directory)
+            XCTAssertEqual(display.entries.map(\.offset), source.entries.map(\.offset))
+            let visible = try JournalReader.messages(display, range: 1..<2, sessionDirectory: directory)
+            XCTAssertEqual(visible.map(\.text), ["Answer"])
+            let selection = try read(source, 1..<2)
+            XCTAssertTrue(selection.messages.isEmpty)
+            XCTAssertEqual(selection.excluded, 1)
+            XCTAssertEqual(selection.bytesRead, 0)
+        }
+    }
+
+    func testInterruptedHiddenAssistantDoesNotExcludeEarlierVisibleReply() throws {
+        let source = try index([user("Start"), completed, reply,
+                                assistant("Hidden", contextOnly: true), #"{"kind":"interrupt"}"#])
+        XCTAssertEqual(try read(source).messages.map(\.text), ["Start", "Answer"])
+    }
+
+    func testOutputLimitThenCompletedCallAcrossPageBoundaries() throws {
+        let source = try index([
+            user("Start"),
+            #"{"ts":9.1,"turn":1,"kind":"model_call","status":"incomplete","incomplete":{"reason":"max_output_tokens"}}"#,
+            #"{"ts":9.2,"turn":1,"kind":"assistant","text":"Cut off"}"#,
+            #"{"ts":10.0,"turn":2,"kind":"user","text":"Follow up","queued":true,"steered":true}"#,
+            completed, #"{"kind":"input_transformations","entries":[]}"#, reply, reply
+        ])
+        XCTAssertEqual(try read(source, 0..<2).messages.map(\.text), ["Start"])
+        let page = try read(source, 2..<5)
+        XCTAssertEqual(page.messages.map(\.text), ["Follow up", "Answer"])
+        XCTAssertEqual(page.messages.map(\.turn), [1, 1])
+        XCTAssertEqual(page.excluded, 1)
+    }
+
+    func testCompletionCannotCrossTurnsRewindsOrAmbiguousMetadata() throws {
+        for prefix in [[completed, user("Next")], [completed, rewind(1)],
+                       [completed, #"{"kind":"tool_result"}"#],
+                       [completed.replacingOccurrences(of: "null", with: "{}")],
+                       [completed.replacingOccurrences(of: "completed", with: "incomplete")],
+                       [completed.replacingOccurrences(of: "\"turn\":2", with: "\"turn\":3")],
+                       [completed.replacingOccurrences(of: "null", with: "null,\"purpose\":\"compaction\"")]] {
+            let source = try index([user("First")] + prefix + [reply])
+            XCTAssertFalse(try read(source).messages.contains { $0.role == .assistant })
+        }
+        for invalid in [completed.replacingOccurrences(of: "null", with: "null,\"status\":\"failed\""),
+                        completed.replacingOccurrences(of: "\"turn\":2", with: "\"turn\":2.0")] {
+            XCTAssertThrowsError(try index([user("Question"), invalid, reply]))
+        }
     }
 }
