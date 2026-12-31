@@ -9,17 +9,20 @@ desktop workspace.
 
 ## Next session
 
+**December 31 · [Encrypted Preview library](../tickets/014-schedules-demo.md#encrypted-preview-library).**
+Preview `--demo` can opt into a private, passphrase-protected folder for
+sample drafts. Compare the previous version before restoring. Every disk save
+requires both a matching review and a new local parser check. Default demos
+keep drafts in memory. Next: propose disabled drafts from a synthetic
+conversation, preserving review and keeping registration and activation separate.
+
 **December 31 · [Preview engine check](../tickets/014-schedules-demo.md#preview-engine-check).**
-In Preview `--demo`, Review compares one standalone disabled sample against
-the bundled Python parsers before saving in memory. Other demos are explicitly
-form-only. No file enrollment or execution. Next: design private draft storage
-and rehearse reopen, conflict and recovery with isolated fixtures, keeping
-activation and the local registry separate.
+Review compares one standalone disabled sample against the bundled Python
+parsers in Preview. Other demos are explicitly form-only.
 
 **December 31 · [Disabled drafts](../tickets/014-schedules-demo.md#disabled-drafts).**
-The demo window can create and revise sample scripts and document agents,
-compare changes and preview three nominal slots. No persistent store, file
-access, registration or activation.
+Create and revise sample scripts and document agents, compare changes and
+preview three nominal slots. No real project files, registration or activation.
 
 **December 31 · [Timer confirmation UI](../tickets/014-schedules-demo.md#confirmation-ui-check).**
 Demo controls show pending, partial and unverified changes. Check timer state

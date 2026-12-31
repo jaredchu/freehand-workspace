@@ -14,6 +14,10 @@ struct ScheduleDraftView: View {
     @State private var value: ScheduleDraft
     @State private var review: ScheduleDraftBook.Review?
     @State private var verified: ScheduleDraftCheck?
+    @State private var busy = false
+    @State private var creating = false
+    @State private var passphrase = ""
+    @State private var repeated = ""
     @State private var discard = false
     @State private var message: String?
 
@@ -40,7 +44,8 @@ struct ScheduleDraftView: View {
                 Label("Draft · Disabled", systemImage: "lock.fill").foregroundStyle(.secondary)
             }.padding()
             Divider()
-            if let review {
+            if book.locked { unlockForm }
+            else if let review {
                 comparison(review).task(id: review.id) { await check(review) }
             }
             else if let editor { form(editor).id(editor.id) }
@@ -50,7 +55,8 @@ struct ScheduleDraftView: View {
             footer.padding(12)
         }
         .frame(width: 580, height: 570)
-        .interactiveDismissDisabled(editor != nil)
+        .disabled(busy)
+        .interactiveDismissDisabled(editor != nil || busy)
         .alert("Discard unsaved changes?", isPresented: $discard) {
             Button("Keep editing", role: .cancel) {}
             Button("Discard", role: .destructive) { dismiss() }
@@ -86,9 +92,57 @@ struct ScheduleDraftView: View {
         editor = next
     }
 
+    private var unlockForm: some View {
+        Form {
+            Section("Encrypted sample library") {
+                Picker("Library", selection: $creating) {
+                    Text("Open existing").tag(false)
+                    Text("Create new").tag(true)
+                }.pickerStyle(.segmented)
+                SecureField("Passphrase", text: $passphrase)
+                if creating { SecureField("Repeat passphrase", text: $repeated) }
+                Text("Use a unique passphrase of at least 12 characters. There is no reset. Lock after use. Only save fictional samples.")
+            }
+            Section("Preview folder") {
+                Text(verbatim: book.folder ?? "").textSelection(.enabled)
+                Text("Create starts an empty library in memory. Nothing is written until your first verified save. No timer changes.")
+            }
+        }.formStyle(.grouped)
+    }
+
+    @MainActor private func unlock() async {
+        defer { busy = false; passphrase = ""; repeated = "" }
+        do {
+            try await book.unlock(password: passphrase, create: creating)
+            message = creating ? "Ready for the first encrypted save." : nil
+        } catch {
+            message = "Could not open library. Check the private folder, mode and passphrase. No files changed."
+        }
+    }
+
+    @MainActor private func save(_ current: ScheduleDraftBook.Review) async {
+        defer { busy = false }
+        do {
+            if book.persistent { try await book.persist(current, checked: verified) }
+            else if !book.save(current) { throw ScheduleDraftStore.Failure.conflict }
+            message = "Saved \(current.proposed.id) · Disabled. No timer changed."
+            review = nil
+            verified = nil
+            editor = nil
+        } catch ScheduleDraftStore.Failure.conflict {
+            message = "Library changed or busy. Copy any edits, cancel, then lock and reopen before reviewing again."
+        } catch ScheduleDraftStore.Failure.uncertain {
+            message = "Save could not be confirmed. Lock and reopen to check before another edit."
+        } catch ScheduleDraftStore.Failure.size {
+            message = "The encrypted library exceeds 4 MiB. No changes saved."
+        } catch {
+            message = "Could not recheck or save. Check the Preview engine and private folder."
+        }
+    }
+
     private var library: some View {
         List {
-            Text("All projects · In memory for this demo window only. Drafts never run.")
+            Text(book.persistent ? "Encrypted · All sample projects. Review a previous version before saving it again." : "All projects · In memory for this demo window only. Drafts never run.")
                 .foregroundStyle(.secondary)
             if book.drafts.isEmpty { Text("No drafts yet. Choose New schedule to start.") }
             ForEach(book.drafts) { draft in
@@ -99,6 +153,12 @@ struct ScheduleDraftView: View {
                         Text(draft.cadence).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    if let prior = book.restore(draft) {
+                        Button("Previous…") {
+                            open(prior)
+                            review = book.review(prior.initial, in: prior, now: now)
+                        }.buttonStyle(.bordered)
+                    }
                     Button("Edit draft") { open(book.edit(draft)) }.buttonStyle(.bordered)
                 }.padding(.vertical, 5)
             }
@@ -107,16 +167,28 @@ struct ScheduleDraftView: View {
 
     private var footer: some View {
         HStack {
-            if let review {
+            if busy {
+                ProgressView().controlSize(.small)
+                Text(book.locked ? "Opening library…" : "Rechecking and saving…")
+                Spacer()
+            } else if book.locked {
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button(creating ? "Create library" : "Unlock") {
+                    guard !busy else { return }
+                    busy = true
+                    message = nil
+                    Task { await unlock() }
+                }.disabled(passphrase.count < 12 || (creating && !passphrase.utf8.elementsEqual(repeated.utf8)))
+                    .buttonStyle(.borderedProminent)
+            } else if let review {
                 Button("Back") { self.review = nil; verified = nil; message = nil }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Save disabled draft") {
-                    guard canSave(review) else { return }
-                    guard book.save(review) else { message = "Draft changed. Cancel and reopen it."; return }
-                    message = "Saved \(review.proposed.id) · Disabled. No timer changed."
-                    self.review = nil
-                    verified = nil
-                    editor = nil
+                    guard !busy, canSave(review) else { return }
+                    busy = true
+                    message = nil
+                    Task { await save(review) }
                 }.disabled(!canSave(review)).buttonStyle(.borderedProminent)
             } else if let editor {
                 Button("Cancel") {
@@ -229,7 +301,7 @@ struct ScheduleDraftView: View {
                 } else if message == nil {
                     HStack { ProgressView().controlSize(.small); Text("Checking with the local Preview engine…") }
                 }
-                Text("In memory only. No file or provider check. Name and AI assistance stay in the demo.")
+                Text(book.persistent ? "Encrypted on save · keeps one previous version per draft. No file or provider check. No registration." : "In memory only. No file or provider check. Name and AI assistance stay in the demo.")
                 if draft.kind == .agent {
                     Text("Prompt shown with normalized line endings and outer whitespace removed.").font(.callout)
                 }

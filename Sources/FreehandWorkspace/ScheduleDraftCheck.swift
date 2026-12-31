@@ -24,6 +24,7 @@ struct ScheduleDraftCheck {
     }
 
     enum Failure: Error { case invalid, tooLarge, mismatch }
+    private(set) var matched = false
     let reviewID: UUID
     let toml: String
     let input: Data
@@ -93,10 +94,11 @@ struct ScheduleDraftCheck {
 
     static var required: Bool { ScheduleCapture.isPreview }
 
-    static func validate(_ review: ScheduleDraftBook.Review) async throws -> Self {
-        let check = try Self(review)
-        let data = try await ScheduleCapture.checkDraft(check.input)
-        try check.verify(data)
+    static func validate(_ review: ScheduleDraftBook.Review,
+                         engine: (Data) async throws -> Data = { try await ScheduleCapture.checkDraft($0) }) async throws -> Self {
+        var check = try Self(review)
+        try check.verify(try await engine(check.input))
+        check.matched = true
         return check
     }
 }

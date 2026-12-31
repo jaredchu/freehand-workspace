@@ -1,0 +1,145 @@
+import CommonCrypto
+import CryptoKit
+import Darwin
+import Foundation
+import ScheduleBridge
+
+/// A separate, opt-in Preview library. Never a scheduler registry or an executable configuration.
+struct ScheduleDraftStore {
+    enum Failure: Error { case unavailable, conflict, validation, size, uncertain }
+    private static let filename = "drafts.v1"
+    private static let limit = 4 * 1024 * 1024
+    private static let header = Data("Workspace disabled samples v1\n".utf8)
+    private struct Library: Codable {
+        var drafts: [ScheduleDraft] = []
+        var previous: [String: ScheduleDraft] = [:]
+    }
+    private let path: String
+    private let key: SymmetricKey
+    private let salt: Data
+    private let device: dev_t
+    private let inode: ino_t
+    private var library: Library
+    private var revision: SHA256.Digest?
+    var drafts: [ScheduleDraft] { library.drafts }
+    func previous(_ id: String) -> ScheduleDraft? { library.previous[id] }
+
+    // The directory must already exist. Refuse relative names, aliases, shared modes and symlinks.
+    private static func directory(_ path: String) throws -> (Int32, stat) {
+        guard path.hasPrefix("/"), path.hasSuffix("/workspace-preview-drafts"),
+              !path.contains("//"), !path.contains("/../"), !path.contains("/./"),
+              !path.utf8.contains(0) else { throw Failure.unavailable }
+        let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard fd >= 0 else { throw Failure.unavailable }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o777 == 0o700 else {
+            close(fd); throw Failure.unavailable
+        }
+        return (fd, info)
+    }
+
+    private static func readLibrary(_ dir: Int32, name: String = filename) throws -> Data? {
+        let fd = openat(dir, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        if fd < 0 && errno == ENOENT { return nil }
+        guard fd >= 0 else { throw Failure.unavailable }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_uid == geteuid(), info.st_nlink == 1, info.st_mode & 0o777 == 0o600,
+              info.st_size >= 44, info.st_size <= limit else { throw Failure.unavailable }
+        var data = Data(count: Int(info.st_size))
+        let count = data.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+        guard count == data.count else { throw Failure.unavailable }
+        return data
+    }
+
+    // Derive once per unlock, off the main thread. Never keep the passphrase on the book.
+    static func openLibrary(path: String, password: String, create: Bool) throws -> Self {
+        let (dir, info) = try directory(path)
+        defer { close(dir) }
+        let bytes = try readLibrary(dir)
+        guard create == (bytes == nil), password.count >= 12, password.utf8.count <= 1024 else {
+            throw Failure.unavailable
+        }
+        let salt = bytes.map { Data($0.prefix(16)) } ?? SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+        var derived = [UInt8](repeating: 0, count: 32)
+        defer { _ = derived.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
+        let status = password.withCString { text in
+            salt.withUnsafeBytes { raw in
+                CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), text, password.utf8.count,
+                                      raw.bindMemory(to: UInt8.self).baseAddress, salt.count,
+                                      CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), 600_000, &derived, 32)
+            }
+        }
+        guard status == kCCSuccess else { throw Failure.unavailable }
+        let key = SymmetricKey(data: derived)
+        var library = Library()
+        if let bytes {
+            let box = try AES.GCM.SealedBox(combined: bytes.dropFirst(16))
+            let clear = try AES.GCM.open(box, using: key, authenticating: header)
+            library = try JSONDecoder().decode(Library.self, from: clear)
+            let ids = Set(library.drafts.map(\.id))
+            guard ids.count == library.drafts.count, library.drafts.allSatisfy({ $0.errors.isEmpty }),
+                  library.previous.allSatisfy({ ids.contains($0.key) && $0.key == $0.value.id && $0.value.errors.isEmpty })
+            else { throw Failure.unavailable }
+        }
+        return Self(path: path, key: key, salt: salt, device: info.st_dev, inode: info.st_ino,
+                    library: library, revision: bytes.map { SHA256.hash(data: $0) })
+    }
+
+    /// No unchecked snapshot writer. Require the reviewed result AND another parser round trip.
+    func saving(_ review: ScheduleDraftBook.Review, checked: ScheduleDraftCheck?,
+                engine: (Data) async throws -> Data = { try await ScheduleCapture.checkDraft($0) },
+                beforePublish: () throws -> Void = {}) async throws -> Self {
+        guard let checked, checked.matched, checked.reviewID == review.id else { throw Failure.validation }
+        let check = try ScheduleDraftCheck(review)
+        try check.verify(try await engine(check.input))
+        try Task.checkCancellation()
+        var next = self
+        let draft = review.proposed
+        if let index = drafts.firstIndex(where: { $0.id == draft.id }) {
+            guard review.editor.saved, review.editor.previous == drafts[index] else { throw Failure.conflict }
+            next.library.previous[draft.id] = drafts[index]
+            next.library.drafts[index] = draft
+        } else {
+            guard !review.editor.saved else { throw Failure.conflict }
+            next.library.drafts.append(draft)
+        }
+        let clear = try JSONEncoder().encode(next.library)
+        guard let sealed = try AES.GCM.seal(clear, using: key, authenticating: Self.header).combined,
+              sealed.count + salt.count <= Self.limit else { throw Failure.size }
+        let data = salt + sealed
+        try publish(data, beforePublish: beforePublish)
+        next.revision = SHA256.hash(data: data)
+        return next
+    }
+
+    private func publish(_ data: Data, beforePublish: () throws -> Void) throws {
+        let (dir, info) = try Self.directory(path)
+        defer { close(dir) }
+        guard device == info.st_dev, inode == info.st_ino, flock(dir, LOCK_EX | LOCK_NB) == 0 else {
+            throw Failure.conflict
+        }
+        let temp = ".pending-" + UUID().uuidString
+        let fd = openat(dir, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw Failure.unavailable }
+        defer { close(fd) }
+        var published = false
+        defer { if !published { unlinkat(dir, temp, 0) } }
+        let count = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        guard count == data.count, fsync(fd) == 0 else { throw Failure.unavailable }
+        try beforePublish()
+        try Task.checkCancellation()
+        // A moved directory or replaced staging file is not the location we reviewed.
+        let (fresh, latest) = try Self.directory(path)
+        defer { close(fresh) }
+        guard latest.st_dev == device, latest.st_ino == inode,
+              try Self.readLibrary(dir, name: temp) == data else { throw Failure.conflict }
+        let current = try Self.readLibrary(dir).map { SHA256.hash(data: $0) }
+        guard current == revision else { throw Failure.conflict }
+        let flags = revision == nil ? UInt32(RENAME_EXCL) : 0
+        guard renameatx_np(dir, temp, dir, Self.filename, flags) == 0 else { throw Failure.unavailable }
+        published = true
+        guard fsync(dir) == 0, (try? Self.readLibrary(fresh)) == data else { throw Failure.uncertain }
+    }
+}

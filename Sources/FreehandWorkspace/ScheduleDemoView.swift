@@ -29,11 +29,16 @@ struct ScheduleDemoView: View {
             Divider()
             if demo.source == .sample {
                 HStack {
-                    Button("New schedule…", systemImage: "plus") { open(drafts.new(project: demo.project)) }
-                    Button("Drafts (\(drafts.drafts.count))") { open(nil) }
-                    Spacer()
-                    if let job = demo.selected, let sample = ScheduleDraft.sample(job) {
-                        Button("Edit as draft…") { open(drafts.edit(sample)) }
+                    if drafts.locked {
+                        Button("Open draft library…", systemImage: "lock") { open(nil) }
+                    } else {
+                        if drafts.persistent { Button("Lock", systemImage: "lock") { drafts.lock() } }
+                        Button("New schedule…", systemImage: "plus") { open(drafts.new(project: demo.project)) }
+                        Button("Drafts (\(drafts.drafts.count))") { open(nil) }
+                        Spacer()
+                        if let job = demo.selected, let sample = ScheduleDraft.sample(job) {
+                            Button("Edit as draft…") { open(drafts.edit(sample)) }
+                        }
                     }
                 }.padding(.horizontal, 12).padding(.top, 8)
                 playback

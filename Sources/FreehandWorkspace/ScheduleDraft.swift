@@ -3,10 +3,10 @@ import Foundation
 import Observation
 
 /// Proposals only. There is no enabled state, launch label, file handle or command input.
-struct ScheduleDraft: Identifiable, Equatable {
-    enum Kind: String, CaseIterable { case agent = "AI agent", script = "Script" }
-    enum Assistance: String, CaseIterable { case requested = "On demand", failure = "On failure" }
-    enum Script: String, CaseIterable {
+struct ScheduleDraft: Identifiable, Equatable, Codable {
+    enum Kind: String, CaseIterable, Codable { case agent = "AI agent", script = "Script" }
+    enum Assistance: String, CaseIterable, Codable { case requested = "On demand", failure = "On failure" }
+    enum Script: String, CaseIterable, Codable {
         case catalog, ping, mirror, scan, sync
         var file: String { "Samples/\(rawValue).sh" }
         var source: String { "echo \"Demo: \(rawValue)\"\n" }
@@ -60,7 +60,7 @@ struct ScheduleDraft: Identifiable, Equatable {
 
     var effectivePrompt: String {
         prompt.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{1c}"..."\u{1f}")))
     }
 
     var errors: [String] {
@@ -168,6 +168,44 @@ struct ScheduleDraft: Identifiable, Equatable {
     }
 
     private(set) var drafts: [ScheduleDraft] = []
+    let folder: String?
+    private var store: ScheduleDraftStore?
+    var locked: Bool { folder != nil && store == nil }
+    var persistent: Bool { store != nil }
+
+    init(folder: String? = ScheduleDraftCheck.required ? ProcessInfo.processInfo.environment["WORKSPACE_PREVIEW_DRAFT_DIR"] : nil) {
+        self.folder = folder
+    }
+
+    @MainActor func unlock(password: String, create: Bool) async throws {
+        guard let folder, locked else { throw ScheduleDraftStore.Failure.unavailable }
+        let library = try await Task.detached(priority: .userInitiated) {
+            try ScheduleDraftStore.openLibrary(path: folder, password: password, create: create)
+        }.value
+        try Task.checkCancellation()
+        store = library
+        drafts = library.drafts
+    }
+
+    func lock() {
+        store = nil
+        drafts = []
+    }
+
+    func restore(_ draft: ScheduleDraft) -> Editor? {
+        guard let prior = store?.previous(draft.id) else { return nil }
+        return Editor(previous: draft, saved: true, initial: prior)
+    }
+
+    @MainActor func persist(_ review: Review, checked: ScheduleDraftCheck?) async throws {
+        guard let store, errors(review.proposed, in: review.editor).isEmpty else {
+            throw ScheduleDraftStore.Failure.conflict
+        }
+        let updated = try await store.saving(review, checked: checked)
+        self.store = updated
+        drafts = updated.drafts
+    }
+
     private let reserved = Set(ScheduleDemo(project: nil).jobs.map(\.id))
 
     func new(project: String?) -> Editor {
@@ -211,7 +249,7 @@ struct ScheduleDraft: Identifiable, Equatable {
 
     func save(_ review: Review) -> Bool {
         let proposal = review.proposed
-        guard errors(proposal, in: review.editor).isEmpty else { return false }
+        guard folder == nil, errors(proposal, in: review.editor).isEmpty else { return false }
         if let index = drafts.firstIndex(where: { $0.id == proposal.id }) { drafts[index] = proposal }
         else { drafts.append(proposal) }
         return true

@@ -1,7 +1,7 @@
 # FW-014 · Schedules in the sample workspace
 
 **Implemented in source for `--demo` only.** Not part of v0.6.0. This is a
-simulation in memory, not the installed timer inventory. The existing
+timer simulation, not the installed timer inventory. The existing
 [scheduled session badges](013-scheduler-status.md) in local mode are unchanged.
 
 ## Try it
@@ -47,8 +47,8 @@ prompt and at least one sample document to read. Use invented data only.
   This is a nominal calendar, not a catch-up or dispatch prediction.
 - **Back** retains the form. **Save disabled draft** saves the reviewed values
   only. Find them in **Drafts** across projects, separate from timer counts.
-  Closing the demo window discards them. No automatic assistance, provider
-  checks, file reads or permission grants. The displayed SHA-256 covers the
+  Closing the demo window discards them unless using the [Preview library](#encrypted-preview-library).
+  No automatic assistance, provider checks, project reads or permission grants. The displayed SHA-256 covers the
   built-in example text including its final newline; it is not a local pin.
 - [The form](../Sources/FreehandWorkspace/ScheduleDraftView.swift) asks before
   discarding changes with **Cancel**. It shows literal comparisons with line
@@ -92,6 +92,60 @@ rejection or mismatch cannot fall back to form-only saving in Preview.
   second job. Offscreen SwiftUI with staged modules saved a script and an
   agent and showed the generated TOML. With the engine absent the Preview
   harness blocked save. This was not an installed-app test.
+
+## Encrypted Preview library
+
+Only in a trusted staged Preview with `--demo`. Use fictional inputs, a
+private local test folder outside Git and no active scheduler directory.
+Without the variable the demo still saves in memory. For a new library:
+
+```sh
+# TEST_ROOT is an existing private, absolute path with no symlink components.
+# PREVIEW is the path to the staged .app. Create the folder only once.
+mkdir -m 700 "${TEST_ROOT:?}/workspace-preview-drafts"
+WORKSPACE_PREVIEW_DRAFT_DIR="$TEST_ROOT/workspace-preview-drafts" \
+  "${PREVIEW:?}/Contents/MacOS/freehand-workspace" --demo
+```
+
+1. In Schedules choose **Open draft library… → Create new**. Confirm a strong,
+   unique passphrase (12 or more characters, up to 1024 UTF-8 bytes). Keep it
+   safe. No reset, keychain entry or command-line secret. The first **Save
+   disabled draft** creates the library. A missing folder or wrong passphrase
+   cannot silently switch to an empty or in-memory library.
+2. **Lock** after closing the draft sheet. Rerun the launch command with the
+   same folder and choose **Open existing → Unlock**. After editing, choose
+   **Previous…** to compare the last version of that draft. Saving the review
+   makes it current, retaining the replaced version as the new previous one.
+   This is undo, not a backup of a damaged or lost file.
+3. If another Preview saves first, preserve any unsaved text privately, cancel,
+   lock and reopen. Reconcile changes manually. No automatic merge or retry.
+
+The [store](../Sources/FreehandWorkspace/ScheduleDraftStore.swift) keeps the
+sample settings and prompts together in `drafts.v1` (4 MiB maximum). Not
+TOML, registry or runnable files. A matching review and a fresh round trip to
+[the parser](#preview-engine-check) are required even for restore. A random
+16-byte salt and PBKDF2-HMAC-SHA256 (600,000 iterations) derive the AES-GCM
+key. Filenames do not include IDs. File size and timestamps are visible.
+Use a trusted directory even on volumes that ignore ownership. Encryption
+does not prevent deletion, rollback of the whole file, or access to an
+unlocked window. Lock releases the book's references, not a memory wipe.
+
+Cooperating writers take a nonblocking directory lock and compare the entire
+file revision. A synced encrypted staging file replaces the prior file by
+same-directory rename. A crash can leave an ignored encrypted `.pending-*`
+file. No guarantee against power loss or a hostile concurrent filesystem writer.
+See [storage tests](../Tests/FreehandWorkspaceTests/ScheduleDraftStoreTests.swift)
+with `WORKSPACE_TEST_PREVIEW` set to the staged app. Tests cover reopening,
+wrong passphrases, tampering, stale reviews, contention, a moved directory,
+interruption and per-draft restore. Prompt trimming includes U+001C–U+001F
+at the edges, matching the Python parser.
+
+December 31, isolated macOS harnesses with staged modules: offscreen SwiftUI
+created a script draft, removed Wednesday, reviewed and saved the previous
+version and reopened the daily schedule across four launches. In a separate
+process check, two writers started from one revision and only one published.
+Killing a third writer after staging but before rename left the published bytes
+unchanged and readable. No installed-app, real-job or provider test.
 
 ## Timer controls
 
