@@ -450,6 +450,7 @@ struct Workspace: View {
         case schedules(String?)
     }
 
+    @State private var drafts = ScheduleDraftBook()
     @State private var selected: Destination? = Conversation.examples.first.map(Destination.conversation)
     @State private var query = ""
 
@@ -503,7 +504,7 @@ struct Workspace: View {
             case .conversation(let session):
                 History(session: session).id(session.id)
             case .schedules(let project):
-                ScheduleDemoView(project: project).id(project)
+                ScheduleDemoView(project: project, drafts: drafts).id(project)
             case nil:
                 ContentUnavailableView("Select a conversation", systemImage: "terminal")
             }

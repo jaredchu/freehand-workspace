@@ -4,9 +4,12 @@ import SwiftUI
 struct ScheduleDemoView: View {
     @State private var demo: ScheduleDemo
 
+    @State private var route: ScheduleDraftView.Route?
+    private let drafts: ScheduleDraftBook
     private let prepare: ScheduleDemo.Prepare
 
-    init(project: String?, prepare: @escaping ScheduleDemo.Prepare = { ScheduleDemo.SampleSession($0) }) {
+    init(project: String?, drafts: ScheduleDraftBook, prepare: @escaping ScheduleDemo.Prepare = { ScheduleDemo.SampleSession($0) }) {
+        self.drafts = drafts
         self.prepare = prepare
         _demo = State(initialValue: ScheduleDemo(project: project))
     }
@@ -25,6 +28,14 @@ struct ScheduleDemoView: View {
             .paneHeaderRow(singleLine: true)
             Divider()
             if demo.source == .sample {
+                HStack {
+                    Button("New schedule…", systemImage: "plus") { open(drafts.new(project: demo.project)) }
+                    Button("Drafts (\(drafts.drafts.count))") { open(nil) }
+                    Spacer()
+                    if let job = demo.selected, let sample = ScheduleDraft.sample(job) {
+                        Button("Edit as draft…") { open(drafts.edit(sample)) }
+                    }
+                }.padding(.horizontal, 12).padding(.top, 8)
                 playback
                 ViewThatFits(in: .horizontal) {
                     filters.pickerStyle(.segmented).fixedSize()
@@ -52,6 +63,10 @@ struct ScheduleDemoView: View {
                     description: Text("Schedule count and activity unknown. Choose Sample data to return to the demo."))
             }
         }
+        .sheet(item: $route) { route in
+            ScheduleDraftView(book: drafts, project: demo.project,
+                              now: ScheduleDraft.demoDate.addingTimeInterval(Double(demo.second)), route: route)
+        }
         .task(id: demo.playing) {
             while demo.playing {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -59,6 +74,12 @@ struct ScheduleDemoView: View {
                 demo.advance()
             }
         }
+    }
+
+    private func open(_ editor: ScheduleDraftBook.Editor?) {
+        demo.playing = false
+        demo.cancelReview()
+        route = ScheduleDraftView.Route(editor: editor)
     }
 
     private var playback: some View {

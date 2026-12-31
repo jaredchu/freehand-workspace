@@ -52,6 +52,12 @@ current sample without retrying. See [timer controls](tickets/014-schedules-demo
 for incomplete changes.
 Only the demo has these controls. Reset restores all sample timers.
 
+To try [disabled drafts](tickets/014-schedules-demo.md#disabled-drafts), choose
+**New schedule…**, or select **Rebuild index** → **Edit as draft…** and
+turn off Wednesday. Choose **Review draft** to compare the changes and see
+three upcoming sample times. **Save disabled draft** adds it to **Drafts**
+for this demo window only. It never changes or activates a timer.
+
 The demo uses generated sessions. It never reads your history or starts Freehand.
 Quit with **⌘Q** before switching to local mode.
 

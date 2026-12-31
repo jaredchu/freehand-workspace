@@ -27,6 +27,41 @@ Choosing a different scope opens a fresh clock at 09:00:03 ICT on May 12.
 - Use the **Sample data** menu to simulate an absent or incompatible CLI or
   stale data. Counts and activity are unknown until the sample is restored.
 
+## Disabled drafts
+
+In **Sample data**, choose **New schedule…** to start in the current project
+(default Harbor). For a script, enter a name and a new ID such as `demo-copy`,
+select **Script** and pick a fictional script. For a document agent, give it a
+prompt and at least one sample document to read. Use invented data only.
+
+- **Edit as draft…** uses the selected script or agent, or reopens its saved
+  draft. The unassigned agent needs a project. Local timers are not templates.
+  Job ID and type stay fixed after creation. ID checks cover both projects,
+  unassigned jobs and saved drafts. The sample inputs, prompt and permissions
+  are illustrative defaults, not recovered configuration.
+- **Review draft** shows effective fields and old values for edits. The three
+  times are strictly after the paused demo clock (May 12, 2026), not today.
+  The [model](../Sources/FreehandWorkspace/ScheduleDraft.swift) uses a short
+  zone list and one wall time on selected weekdays. Skip gaps and use the
+  first repeated time, as in [the engine](../Scheduler/freehand_scheduler/local_script.py).
+  This is a nominal calendar, not a catch-up or dispatch prediction.
+- **Back** retains the form. **Save disabled draft** saves the reviewed values
+  only. Find them in **Drafts** across projects, separate from timer counts.
+  Closing the demo window discards them. No automatic assistance, provider
+  checks, file reads or permission grants. The displayed SHA-256 covers the
+  built-in example text including its final newline; it is not a local pin.
+- This is [a form](../Sources/FreehandWorkspace/ScheduleDraftView.swift), not
+  a TOML writer or engine validator. Agent timing here assumes a standalone
+  configuration; timezone and catch-up are shared across jobs in a real
+  Scheduler config. On-failure assistance is a preference only.
+
+December 31: the [draft tests](../Tests/FreehandWorkspaceTests/ScheduleDraftTests.swift)
+cover zone offsets, DST gaps and folds, validation, inactive fields, ID
+collisions, stale edits and preserving the original sample. An offscreen
+SwiftUI check entered a script, went back from review and saved it. Another
+removed Wednesday from Rebuild index and reopened the draft. Neither used
+real jobs or a provider.
+
 ## Timer controls
 
 - Select **Rebuild index** → **Pause timer…**. Check the name, current
@@ -45,7 +80,7 @@ Choosing a different scope opens a fresh clock at 09:00:03 ICT on May 12.
   attention**, not **Paused**. **Check timer state** reads the current flags
   without repeating the action. A fresh complete observation allows a new
   review; it never proves the earlier request succeeded. Reset is disabled
-  during a change or check. A project switch discards the whole simulation.
+  during a change or check. A project switch resets the timer simulation, not saved drafts.
 - **Draft digest** is inside the catch-up window. For these daily ICT samples,
   block both actions from two minutes before the slot through two minutes
   after its ten-minute grace period, inclusive, matching the buffer in

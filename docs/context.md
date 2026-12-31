@@ -9,11 +9,16 @@ desktop workspace.
 
 ## Next session
 
+**December 31 · [Disabled drafts](../tickets/014-schedules-demo.md#disabled-drafts).**
+The demo window can create and revise sample scripts and document agents,
+compare changes and preview three nominal slots. No persistent store, file
+access, registration or activation. Next: validate the mapping to disabled
+engine inputs against isolated fixtures before designing durable storage.
+
 **December 31 · [Timer confirmation UI](../tickets/014-schedules-demo.md#confirmation-ui-check).**
 Demo controls show pending, partial and unverified changes. Check timer state
 reads without retrying. A test-only adapter exercised the same view against
-Python with fake launchd. Local timers remain read-only. Next: design an
-offline create/edit draft with validation and no registration or activation.
+Python with fake launchd. Local timers remain read-only.
 
 **December 31 · [One disposable LaunchAgent](../tickets/014-schedules-demo.md#single-agent-check).**
 The Python engine paused, recovered and resumed one inert service on macOS.
