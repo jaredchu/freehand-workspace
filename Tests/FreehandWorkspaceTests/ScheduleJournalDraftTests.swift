@@ -4,6 +4,21 @@ import FreehandCore
 @testable import ScheduleBridge
 
 /// Disposable journal only. The picker gets no access to the generator or original events.
+// Render synthetic events as CLI records. Do not give disk fixtures a demo bypass.
+func journalRows(_ event: ScheduleSampleEvent) throws -> Data {
+    var rows = Data()
+    if event.kind == "assistant" {
+        rows += Data(#"{"kind":"model_call","ts":8,"turn":1,"status":"completed","incomplete":null}"#.utf8) + Data([10])
+    }
+    var fields: [String: Any] = ["kind": event.kind, "text": event.text as Any, "ts": 9, "turn": 1]
+    if event.kind == "user" { fields["images"] = event.attachments?.count ?? 0 }
+    else if let attachments = event.attachments { fields["attachments"] = attachments }
+    if event.queued { fields["queued"] = true }
+    if event.context_only { fields["context_only"] = true }
+    if event.truncated { fields["truncated"] = true }
+    return try rows + JSONSerialization.data(withJSONObject: fields) + Data([10])
+}
+
 private final class FixturePage {
     let directory: URL
     var file: URL { directory.appendingPathComponent("log/journal.jsonl") }
@@ -33,7 +48,7 @@ private final class FixturePage {
     }
 
     func append(_ event: ScheduleSampleEvent) throws {
-        try write(JSONEncoder().encode(event) + Data([10]))
+        try write(journalRows(event))
     }
 
     func write(_ data: Data) throws {

@@ -42,34 +42,54 @@ extension PreviewModel {
 struct ScheduleHistoryPicker: View {
     @ObservedObject var model: PreviewModel
     let book: ScheduleDraftBook
-    @State private var request: UUID?
+    var afterRead: @Sendable () async -> Void = {}
+    private struct Request: Equatable {
+        let id = UUID() // Reopening the same display is still a different attempt.
+        let display: UUID
+    }
+    @State private var anchor = PickerWindow.Anchor()
+    @State private var request: Request?
     @State private var route: ScheduleDraftView.Route?
     @State private var notice: String?
 
     var body: some View {
         HStack {
             if let notice { Text(notice).foregroundStyle(.orange) }
-            if request != nil { ProgressView().controlSize(.small) }
-            Button("Create schedule…", systemImage: "calendar.badge.plus") {
-                notice = nil
-                request = model.displayedPage
+            if request != nil {
+                ProgressView().controlSize(.small)
+                Button("Cancel") { cancelLoad() }.keyboardShortcut(.cancelAction)
+            } else {
+                Button("Create schedule…", systemImage: "calendar.badge.plus") {
+                    guard let display = model.displayedPage, request == nil,
+                          anchor.begin(requireSheet: false) else { return }
+                    notice = nil
+                    request = Request(display: display)
+                }
+                .disabled(model.findBusy || model.displayedPage == nil || route != nil)
+                .fixedSize()
             }
-            .disabled(model.findBusy || model.displayedPage == nil || request != nil || route != nil)
-            .fixedSize()
         }
-        .task(id: request) {
-            guard let display = request else { return }
-            defer { if !Task.isCancelled, request == display { request = nil } }
+        .background(PickerWindow(anchor: anchor))
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { event in
+            if let window = event.object as? NSWindow, window === anchor.sheet { close() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willHideNotification)) { _ in
+            cancelLoad()
+        }
+        .task(id: request) { [token = request] in
+            guard let token, token == request, !Task.isCancelled else { return }
+            defer { if request == token { request = nil } }
             do {
-                let source = try await model.sampleConversation(for: display)
-                guard !Task.isCancelled, display == model.displayedPage, request == display else { return }
+                let source = try await model.sampleConversation(for: token.display, afterRead: afterRead)
+                guard !Task.isCancelled, token.display == model.displayedPage, request == token,
+                      anchor.visible else { source.revoke(); return }
                 if source.messages.isEmpty {
                     notice = "No eligible messages on this page."
                     return
                 }
                 route = .init(editor: nil, conversation: source)
             } catch {
-                if !Task.isCancelled, display == model.displayedPage, request == display {
+                if !Task.isCancelled, token.display == model.displayedPage, request == token, anchor.visible {
                     notice = "Page unavailable. Reopen History."
                 }
             }
@@ -81,10 +101,18 @@ struct ScheduleHistoryPicker: View {
         .sheet(item: $route, onDismiss: { model.sampleLoader?.revokePage() }) { item in
             ScheduleDraftView(book: book, project: item.conversation?.project, now: ScheduleDraft.demoDate, route: item)
         }
-        .onDisappear {
-            request = nil
-            route = nil
-            model.sampleLoader?.close()
-        }
+        .onDisappear { close() }
+    }
+
+    private func cancelLoad() {
+        guard request != nil else { return }
+        request = nil
+        model.sampleLoader?.revokePage()
+    }
+
+    private func close() {
+        request = nil
+        route = nil
+        model.sampleLoader?.close()
     }
 }

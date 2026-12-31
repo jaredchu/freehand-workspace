@@ -16,7 +16,9 @@ struct ScheduleDraftView: View {
     @State private var value: ScheduleDraft
     @State private var review: ScheduleDraftBook.Review?
     @State private var verified: ScheduleDraftCheck?
-    @State private var busy = false
+    @State private var anchor = PickerWindow.Anchor()
+    @State private var reviewing: UUID?
+    @State private var busy = false // Only unlock or an explicitly approved save.
     @State private var creating = false
     @State private var passphrase = ""
     @State private var repeated = ""
@@ -59,7 +61,7 @@ struct ScheduleDraftView: View {
             else if let review {
                 comparison(review).task(id: review.id) { await check(review) }
             }
-            else if let editor { form(editor).id(editor.id) }
+            else if let editor { form(editor).id(editor.id).disabled(reviewing != nil) }
             else { library }
             if conversation == nil || book.locked {
                 Divider()
@@ -68,12 +70,44 @@ struct ScheduleDraftView: View {
             }
         }
         .frame(width: 580, height: 570)
+        .background(PickerWindow(anchor: anchor))
+        .task(id: reviewing) { [token = reviewing, draft = value] in
+            guard let token, token == reviewing, let editor, !Task.isCancelled else { return }
+            let result = await book.checkedReview(draft, in: editor, now: now)
+            guard token == reviewing else { return }
+            reviewing = nil
+            guard !Task.isCancelled, anchor.presented, self.editor?.id == editor.id, !book.locked else { return }
+            review = result
+            if result == nil {
+                message = editor.revoked ? ScheduleConversation.Origin.warning : "Could not preview this schedule. Check the form."
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willHideNotification)) { _ in
+            cancelReview()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { event in
+            guard let closing = event.object as? NSWindow, closing === anchor.sheet || closing === anchor.parent else { return }
+            cancelReview()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { event in
+            if let parent = event.object as? NSWindow, parent === anchor.parent { cancelReview() }
+        }
+        .onDisappear { cancelReview() }
         .disabled(busy)
         .interactiveDismissDisabled(editor != nil || busy)
         .alert("Discard unsaved changes?", isPresented: $discard) {
             Button("Keep editing", role: .cancel) {}
             Button("Discard", role: .destructive) { dismiss() }
         }
+    }
+
+    // Never cancel or imply rollback of an already approved disk write.
+    private func cancelReview() {
+        guard !busy, reviewing != nil || review != nil else { return }
+        reviewing = nil
+        review = nil
+        verified = nil
+        message = nil
     }
 
     @MainActor private func check(_ current: ScheduleDraftBook.Review) async {
@@ -188,6 +222,11 @@ struct ScheduleDraftView: View {
                 ProgressView().controlSize(.small)
                 Text(book.locked ? "Opening library…" : "Rechecking and saving…")
                 Spacer()
+            } else if reviewing != nil {
+                Button("Cancel review") { cancelReview() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                ProgressView().controlSize(.small)
+                Text("Checking draft…")
             } else if book.locked {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
@@ -199,10 +238,10 @@ struct ScheduleDraftView: View {
                 }.disabled(passphrase.count < 12 || (creating && !passphrase.utf8.elementsEqual(repeated.utf8)))
                     .buttonStyle(.borderedProminent)
             } else if let review {
-                Button("Back") { self.review = nil; verified = nil; message = nil }.keyboardShortcut(.cancelAction)
+                Button("Back") { cancelReview() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Save disabled draft") {
-                    guard !busy, canSave(review) else { return }
+                    guard !busy, self.review?.id == review.id, canSave(review) else { return }
                     busy = true
                     message = nil
                     Task { await save(review) }
@@ -217,16 +256,9 @@ struct ScheduleDraftView: View {
                     Text(first).foregroundStyle(.secondary).font(.callout).lineLimit(2).help(errors.joined(separator: "\n"))
                 }
                 Button("Review draft") {
-                    guard !busy else { return }
-                    busy = true
+                    guard !busy, reviewing == nil, anchor.begin() else { return }
                     message = nil
-                    Task { @MainActor [value] in
-                        defer { busy = false }
-                        review = await book.checkedReview(value, in: editor, now: now)
-                        if review == nil {
-                            message = editor.revoked ? ScheduleConversation.Origin.warning : "Could not preview this schedule. Check the form."
-                        }
-                    }
+                    reviewing = UUID()
                 }.disabled(!errors.isEmpty).buttonStyle(.borderedProminent)
             } else {
                 Button("New schedule") { open(book.new(project: project)) }

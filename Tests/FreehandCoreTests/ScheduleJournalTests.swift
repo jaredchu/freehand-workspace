@@ -9,6 +9,19 @@ final class ScheduleJournalTests: XCTestCase {
     override func setUpWithError() throws { fixture = try Fixture() }
     override func tearDown() { fixture.remove() }
 
+    private func user(_ text: String, queued: Bool = false, contextOnly: Bool = false) -> String {
+        var fields: [String: Any] = ["kind": "user", "text": text, "ts": 9, "turn": 1, "images": 0]
+        if queued { fields["queued"] = true }
+        if contextOnly { fields["context_only"] = true }
+        return line(fields)
+    }
+
+    private func assistant(_ text: String, contextOnly: Bool = false) -> String {
+        var fields: [String: Any] = ["kind": "assistant", "text": text, "ts": 11, "turn": 2]
+        if contextOnly { fields["context_only"] = true }
+        return completed + "\n" + line(fields)
+    }
+
     private func index(_ lines: [String]) throws -> JournalIndex {
         try fixture.session(id, journal: lines)
         return try ScheduleSession.buildIndex(directory)
@@ -22,7 +35,7 @@ final class ScheduleJournalTests: XCTestCase {
         let reply = "Ghi chú: \"a,b\", \\ \n```swift\nlet a = [\"key\": {}]\n```"
         let source = try index([
             assistant("prelude"), user("Start"), user("Follow-up", queued: true),
-            line(["kind": "assistant", "text": reply, "metadata": "ignored: {x,y}"]),
+            assistant(reply),
             line(["kind": "tool_result", "text": "tool output"]),
             user("hidden", contextOnly: true), user("<context>hidden</context>caption"),
             assistant("direction\u{202E}override"), assistant("\u{1B}red"), assistant(" \t "),
@@ -45,7 +58,7 @@ final class ScheduleJournalTests: XCTestCase {
             #""truncated":true"#, #""truncated":0"#, #""truncated":null"#,
             #""text":"second""#, #""te\u0078t":"also text""#,
             #""truncated":true,"truncated":false"#
-        ].map { "{\"kind\":\"assistant\",\"text\":\"blocked\",\($0)}" }
+        ].map { completed + "\n{\"ts\":11,\"turn\":2,\"kind\":\"assistant\",\"text\":\"blocked\",\($0)}" }
         let source = try index([user("Keep")] + blocked + [assistant("End")])
         XCTAssertEqual(source.entries.count, blocked.count + 2)
         let result = try read(source)
@@ -118,13 +131,13 @@ final class ScheduleJournalTests: XCTestCase {
         let start = user("Start"), end = assistant("End")
         let source = try index([start, assistant(String(repeating: "x", count: 200_000)), end])
         let page = try read(source)
-        XCTAssertEqual(page.bytesRead, start.utf8.count + end.utf8.count)
+        XCTAssertEqual(page.bytesRead, start.utf8.count + end.utf8.count - completed.utf8.count - 1)
         XCTAssertEqual(page.messages.map(\.text), ["Start", "End"])
         XCTAssertEqual(page.excluded, 1)
-        let big = line(["kind": "assistant", "text": "small", "metadata": String(repeating: "x", count: 120_000)])
+        let big = user(String(repeating: " ", count: 120_000))
         let many = try index([start] + Array(repeating: big, count: 5))
         XCTAssertThrowsError(try read(many)) { XCTAssertEqual($0 as? ScheduleJournalPage.Failure, .pageTooLarge) }
-        XCTAssertEqual(try read(many, 1..<5).messages.count, 4)
+        XCTAssertEqual(try read(many, 1..<5).bytesRead, 4 * big.utf8.count)
     }
 
     func testMutationDuringReadOrBeforeOpeningRejectsWholePage() throws {
@@ -139,6 +152,7 @@ final class ScheduleJournalTests: XCTestCase {
         let path = directory
         let row = [user("Hello"), line(["kind": "tool_result", "text": String(repeating: "x", count: 1024)]), assistant("World")]
         try fixture.session(id, journal: Array(repeating: row, count: 10_000).flatMap { $0 })
+        let expected = 20 * (row[0].utf8.count + row[2].utf8.count - completed.utf8.count - 1)
         try await Task.detached {
             let clock = ContinuousClock()
             let start = clock.now
@@ -146,7 +160,6 @@ final class ScheduleJournalTests: XCTestCase {
             let indexed = clock.now
             XCTAssertEqual(source.turnCount, 10_000)
             let range = 19_960..<20_000
-            let expected = 20 * (row[0].utf8.count + row[2].utf8.count)
             for _ in 0..<20 {
                 let page = try ScheduleJournalPage.read(source, range: range, sessionDirectory: path)
                 XCTAssertEqual(page.bytesRead, expected)
@@ -182,6 +195,18 @@ extension ScheduleJournalTests {
         XCTAssertEqual(page.excluded, 2)
     }
 
+    func testMarkerFreeRowsNeverSelectTheDemoSchemaEvenWithCallEvidence() throws {
+        let request = #"{"kind":"user","text":"Demo"}"#
+        let response = #"{"kind":"assistant","text":"Demo reply"}"#
+        let oldSample = #"{"kind":"user","text":"Old","queued":false,"truncated":false,"context_only":false}"#
+        let source = try index([request, oldSample, response, completed, response, reply,
+                                user("Valid"), assistant("OK")])
+        let page = try read(source)
+        XCTAssertEqual(page.messages.map(\.text), ["Valid", "OK"])
+        XCTAssertEqual(page.excluded, 5)
+        XCTAssertTrue(try read(index([request, completed, response])).messages.isEmpty)
+    }
+
     func testPartialCLIEnvelopesAndImageCountsCannotFallBackToSamples() throws {
         let invalid = [
             #""images":0"#, #""turn":0,"images":0"#, #""ts":2.5,"images":0"#,
@@ -196,8 +221,8 @@ extension ScheduleJournalTests {
         }
         let rows = invalid.map { "{\"kind\":\"user\",\"text\":\"Blocked\",\($0)}" }
         let page = try read(index(rows + [
-            #"{"kind":"assistant","ts":2.5,"turn":1,"text":"Blocked","images":0}"#,
-            #"{"kind":"assistant","ts":2.5,"turn":1,"text":"Blocked","queued":false}"#,
+            completed, #"{"kind":"assistant","ts":11,"turn":2,"text":"Blocked","images":0}"#,
+            completed, #"{"kind":"assistant","ts":11,"turn":2,"text":"Blocked","queued":false}"#,
             assistant(String(repeating: "a\u{301}", count: 2000)), assistant("Allowed")
         ]))
         XCTAssertEqual(page.messages.map(\.text), ["Allowed"])

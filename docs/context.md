@@ -19,8 +19,11 @@ isolated encrypted library. [CLI-shaped samples and cancellation](../tickets/014
 cover the 0.2.0 text subset, exact sample roots and closing during a slow
 check. The [CLI writer check](../tickets/014-schedules-demo.md#cli-writer-check)
 used isolated 0.2.0 sessions with fixed responses. The picker now excludes
-stopped fragments and incomplete calls. Separate the demo schema and check
-remaining window lifecycle cases next. No personal import or timer changes.
+stopped fragments and incomplete calls. [Picker boundaries](../tickets/014-schedules-demo.md#picker-boundaries)
+separate disk records from generated samples and cancel late handoffs on
+window close, hide or review cancellation. Personal History is not enabled;
+require separate approval and project mapping before any selected-session
+trial. No timer changes.
 
 **December 31 · [Mixed content](../tickets/014-schedules-demo.md#mixed-content).**
 The Orchard release demo offers three independently selectable messages

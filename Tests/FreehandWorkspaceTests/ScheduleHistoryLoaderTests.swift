@@ -1,4 +1,6 @@
+import SwiftUI
 import XCTest
+import os
 import FreehandCore
 @testable import ScheduleBridge
 @testable import FreehandWorkspace
@@ -27,7 +29,12 @@ final class ScheduleHistoryLoaderTests: XCTestCase {
                                        "project": "Orchard", "title": "Café", "interactive": true]
         try JSONSerialization.data(withJSONObject: metadata).write(to: dir.appendingPathComponent("session.json"))
         let lines = (1...turns).map { turn in
-            "{\"kind\":\"user\",\"text\":\"\(id) Q\(turn)\"}\n{\"kind\":\"assistant\",\"text\":\"A\(turn)\"}\n"
+            """
+            {"kind":"user","ts":8,"turn":\(turn),"text":"\(id) Q\(turn)","images":0}
+            {"kind":"model_call","ts":9,"turn":\(turn),"status":"completed","incomplete":null}
+            {"kind":"assistant","ts":10,"turn":\(turn),"text":"A\(turn)"}
+
+            """
         }.joined()
         try Data(lines.utf8).write(to: dir.appendingPathComponent("log/journal.jsonl"))
         return try SessionDiscovery.load(home: home, id: id)
@@ -51,7 +58,7 @@ final class ScheduleHistoryLoaderTests: XCTestCase {
               "20 cached page switches \(indexed.duration(to: clock.now))")
         XCTAssertFalse(newest.origin.current)
         let journal = URL(fileURLWithPath: session.directory).appendingPathComponent("log/journal.jsonl")
-        try Data("{\"kind\":\"user\",\"text\":\"New\"}\n".utf8).write(to: journal, options: .atomic)
+        try journalRows(.init(kind: "user", text: "New")).write(to: journal, options: .atomic)
         let replacement = try await loader.open(session, number: 0)
         XCTAssertFalse(loader.cache === cache)
         XCTAssertEqual(replacement.content.messages.map(\.text), ["New"])
@@ -190,7 +197,7 @@ final class ScheduleHistoryLoaderTests: XCTestCase {
 
     @MainActor func testNativeDisplayToEncryptedDraftAndReopen() async throws {
         let events = Conversation.releaseBuild.sampleEvents(at: 1)
-        let bytes = try events.reduce(into: Data()) { $0 += try JSONEncoder().encode($1) + Data([10]) }
+        let bytes = try events.reduce(into: Data()) { $0 += try journalRows($1) }
         try await checkEncryptedReopen(bytes, excluded: "HIDDEN-CAPTION",
                                        expected: Conversation.releaseBuild.request(at: 1) + "\n\n```swift\nlet ready = true\n```")
     }
@@ -420,6 +427,131 @@ extension ScheduleHistoryLoaderTests {
             catch WorkspaceError.journalChanged {}
             XCTAssertNil(model.sampleLoader?.page)
             model.cancel()
+        }
+    }
+}
+
+// Exercise the sheet boundaries with local events, never global mouse or hide commands.
+@MainActor
+extension ScheduleHistoryLoaderTests {
+    private func host(_ content: some View) -> NSWindow {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: .init(x: -6000, y: -6000, width: 720, height: 660),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: content)
+        window.orderBack(nil)
+        return window
+    }
+
+    private func click(_ window: NSWindow, _ x: CGFloat, _ y: CGFloat) async throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: .init(x: x, y: y),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+        }
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
+    func testInitialPickerReadCannotPresentAfterCloseCancelOrHide() async throws {
+        let session = try orchard()
+        for action in ["close", "cancel", "hide"] {
+            let model = PreviewModel(session: session, home: home, sampleImport: true)
+            model.load()
+            _ = try await displayed(model)
+            let gate = AsyncStream<Void>.makeStream()
+            defer { gate.continuation.finish() }
+            let ready = expectation(description: "Waiting on reader")
+            let finished = expectation(description: "Released after \(action)")
+            let book = ScheduleDraftBook(folder: nil)
+            let window = host(ScheduleHistoryPicker(model: model, book: book) {
+                ready.fulfill()
+                await Task.detached { for await _ in gate.stream {} }.value
+                XCTAssertTrue(Task.isCancelled)
+                finished.fulfill()
+            }.frame(maxWidth: .infinity, maxHeight: .infinity))
+            defer { window.close(); model.cancel() }
+            try await Task.sleep(for: .milliseconds(200))
+            try await click(window, 360, 330)
+            await fulfillment(of: [ready], timeout: 2)
+            switch action {
+            case "close": window.close()
+            case "cancel": try await click(window, 370, 330)
+            default: simulateHide()
+            }
+            gate.continuation.finish()
+            await fulfillment(of: [finished], timeout: 2)
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertNil(window.attachedSheet)
+            XCTAssertNil(model.sampleLoader?.page)
+            XCTAssertTrue(book.drafts.isEmpty)
+        }
+    }
+
+    private func simulateHide() {
+        for name in [NSApplication.willHideNotification, NSApplication.didUnhideNotification] {
+            NotificationCenter.default.post(name: name, object: NSApp)
+        }
+    }
+
+    private struct DraftHost: View {
+        let source: ScheduleConversation
+        let book: ScheduleDraftBook
+        @State private var show = false
+        var body: some View {
+            Color.clear.onAppear { show = true }.sheet(isPresented: $show) {
+                ScheduleDraftView(book: book, project: source.project, now: ScheduleDraft.demoDate,
+                                  route: .init(editor: nil, conversation: source))
+            }
+        }
+    }
+
+    // A late probe must neither transfer to the editor nor silently advance it to Save.
+    // After cancellation the same explicit selection can be used again.
+    func testPickerToEditorRequiresFreshActionsAfterHideAndReviewCancellation() async throws {
+        _ = try orchard()
+        for stage in ["picker", "review", "cancel review"] {
+            let blockedCall = stage == "picker" ? 1 : 2
+            let calls = OSAllocatedUnfairLock(initialState: 0)
+            let gate = DispatchSemaphore(value: 0)
+            defer { gate.signal() }
+            let ready = expectation(description: stage)
+            let done = expectation(description: "released \(stage)")
+            let origin = ScheduleConversation.Origin {
+                let n = calls.withLock { $0 += 1; return $0 }
+                if n == blockedCall {
+                    XCTAssertFalse(Thread.isMainThread)
+                    ready.fulfill()
+                    XCTAssertEqual(gate.wait(timeout: .now() + 5), .success)
+                    done.fulfill()
+                }
+                return true
+            }
+            var source = ScheduleConversation(.releaseBuild, records: [(1, .init(kind: "user", text: "Example"))], origin: origin)
+            source.selected = [try XCTUnwrap(source.messages.first).id]
+            source.reads = ["context.md"]
+            let book = ScheduleDraftBook(folder: nil)
+            let window = host(DraftHost(source: source, book: book))
+            defer { window.close() }
+            for _ in 0..<100 where window.attachedSheet == nil { try await Task.sleep(for: .milliseconds(20)) }
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            try await Task.sleep(for: .milliseconds(350))
+            try await click(sheet, 517, 27) // Use in draft
+            if blockedCall == 2 { try await click(sheet, 517, 22) } // Review draft
+            await fulfillment(of: [ready], timeout: 2)
+            if stage == "cancel review" { try await click(sheet, 55, 22) } else { simulateHide() }
+            gate.signal()
+            await fulfillment(of: [done], timeout: 2)
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertTrue(book.drafts.isEmpty)
+            // A stale advance would cause this sequence to hit Save one click too soon.
+            if blockedCall == 1 { try await click(sheet, 517, 27) }
+            try await click(sheet, 517, 22)
+            XCTAssertTrue(book.drafts.isEmpty)
+            try await click(sheet, 498, 22)
+            for _ in 0..<100 where book.drafts.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(book.drafts.map(\.prompt), ["Example"])
+            XCTAssertEqual(book.drafts.first?.reads, ["context.md"])
         }
     }
 }

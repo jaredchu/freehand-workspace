@@ -78,7 +78,7 @@ package final class ScheduleSession: Sendable {
                timestamp.doubleValue.isFinite, timestamp.doubleValue > 0 {
                 completedTurn = JSONValue.integer(fields["turn"])
             }
-            guard kind == "assistant", fields["ts"] != nil || fields["turn"] != nil else { return false }
+            guard kind == "assistant" else { return false }
             return previous == nil || previous != JSONValue.integer(fields["turn"])
         }
     }

@@ -49,11 +49,8 @@ package struct ScheduleJournalPage: Sendable {
         return Self(messages: messages, excluded: range.count - messages.count, bytesRead: bytesRead)
     }
 
-    // A deliberately narrow subset of the generated schema. Never fall back to History
-    // display strings: e.g. a caption could look exactly like an ordinary reply.
-    private static let sampleKeys: Set<String> = ["kind", "text", "queued", "context_only", "truncated", "metadata"]
-
-    private static let cliMarkers: Set<String> = ["ts", "turn", "images", "steered"]
+    // Disk records always require the CLI envelope. Generated samples never pass
+    // through this reader; a missing marker cannot select a more permissive schema.
     private static let cliKeys: Set<String> = ["ts", "turn", "kind", "text"]
 
     private static func candidate(_ data: Data, entry: JournalIndex.Entry) -> String? {
@@ -61,15 +58,7 @@ package struct ScheduleJournalPage: Sendable {
               let fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               fields.count == members, fields["kind"] as? String == entry.role.rawValue,
               let text = fields["text"] as? String, text.count <= 20_000, permitsText(text) else { return nil }
-        if !cliMarkers.isDisjoint(with: fields.keys) {
-            guard matchesCLI(data, fields: fields, entry: entry) else { return nil }
-        } else {
-            guard fields.keys.allSatisfy(sampleKeys.contains),
-                  fields["metadata"] == nil || fields["metadata"] is String,
-                  fields["context_only"] == nil || JSONValue.bool(fields["context_only"]) == false,
-                  fields["truncated"] == nil || JSONValue.bool(fields["truncated"]) == false,
-                  (fields["queued"] == nil ? false : JSONValue.bool(fields["queued"])) == entry.queued else { return nil }
-        }
+        guard matchesCLI(data, fields: fields, entry: entry) else { return nil }
         // Older CLI journals may have clipped a reply at exactly 4000 Python characters.
         guard entry.role != .assistant || text.unicodeScalars.count != 4000 else { return nil }
         return text

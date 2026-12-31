@@ -187,6 +187,10 @@ struct ScheduleConversationView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { event in
             if let parent = event.object as? NSWindow, parent === anchor.parent { cancelCheck() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willHideNotification)) { _ in
+            // Keep the selection for a fresh, explicit click when the user returns.
+            request = nil
+        }
         .onDisappear { cancelCheck() }
         .task(id: request) { [token = request] in
             guard let token, request == token, !Task.isCancelled else { return }
@@ -209,21 +213,26 @@ struct ScheduleConversationView: View {
 
 // A retained hosting view may not disappear when its parent window closes.
 // Capture the exact sheet and parent on click, without retaining either.
-private struct PickerWindow: NSViewRepresentable {
+struct PickerWindow: NSViewRepresentable {
     @MainActor final class Anchor {
         weak var view: NSView?
         weak var sheet: NSWindow?
         weak var parent: NSWindow?
 
-        func begin() -> Bool {
+        func begin(requireSheet: Bool = true) -> Bool {
             sheet = view?.window
             parent = sheet?.sheetParent
-            return presented
+            return requireSheet ? presented : visible
+        }
+
+        var visible: Bool {
+            guard let sheet else { return false }
+            return !NSApp.isHidden && sheet.isVisible && view?.window === sheet
         }
 
         var presented: Bool {
             guard let sheet, let parent else { return false }
-            return sheet.isVisible && view?.window === sheet && parent.attachedSheet === sheet
+            return visible && parent.attachedSheet === sheet
         }
     }
 

@@ -175,10 +175,10 @@ the new text. A change just before Review gives the reopen warning.
   indexed entries or more than 512 KiB to read. Skip individual records over
   128 KiB before allocation. Exclusions count indexed entries only, not tool
   events already ignored by History.
-- Accept only a narrow flat sample schema. Check role and queue status against
+- Accept only a narrow flat CLI envelope on disk. Check role and queue status against
   the index. Drop ambiguous keys, unsupported fields, attachments, context,
-  truncated text and prelude messages. A sample metadata string never enters
-  the prompt. This is not secret detection or proof of real CLI schema parity.
+  truncated text and prelude messages. Unknown metadata excludes the
+  record. This is not secret detection or proof of real CLI schema parity.
 - [Core tests](../Tests/FreehandCoreTests/ScheduleJournalTests.swift) exercise
   escaped keys, malformed flags, rewinds, limits and mutation during reading.
   The large fixture reuses one index for 20 reads of the final 20 turns of a
@@ -262,7 +262,7 @@ No CLI conversation was opened or generated for this check.
   A CLI user message needs a literal zero image count or the text-only
   queued + steered pair. Unknown fields, captions, context-bearing first
   messages and partial envelopes are excluded. Marker-free generated samples
-  are a separate compatibility path, not evidence of real CLI provenance.
+  now exist only in the [in-memory demo](#picker-boundaries).
 - An assistant record can be partial even with no indication in the record:
   the CLI can journal stopped text like any other reply. The picker warns
   about incomplete replies and sensitive text. Skip exactly 4,000 Unicode
@@ -302,8 +302,8 @@ This tests the writer and reader together, not provider compatibility.
   also disqualifies the previous reply. Keep display offsets and rewind
   numbering unchanged; omit the text from import, not ordinary History.
   Ambiguous call keys or malformed turn numbers block the index. Unsupported
-  provider shapes may hide valid replies. Marker-free demo rows are not a
-  trust boundary: separate them before any real import.
+  provider shapes may hide valid replies. The former marker-free fallback is
+  removed in [Picker boundaries](#picker-boundaries).
 - In the private native harness, Harbor and Orchard opened with no selections
   or reads. Missing project, same basename elsewhere and worktree were
   rejected. The Orchard picker excluded the context-bearing first request
@@ -317,9 +317,32 @@ This tests the writer and reader together, not provider compatibility.
   checks the stopped and queued case with a staged Preview (skips without it).
   The generator, session data and screenshots remain outside the repository.
 
-Keep the adapter synthetic. Next: isolate the demo schema from CLI input
-and verify the remaining window lifecycle cases before considering personal
-History. Do not enable a live import or inherit any project trust.
+## Picker boundaries
+
+**December 31 · synthetic History only.** Every selectable journal row must
+match the [CLI envelope](../Sources/FreehandCore/ScheduleJournal.swift).
+There is no per-row format detection. A marker-free assistant consumes any
+preceding completion but cannot enter the draft or authorize the next reply.
+This checks structure, not authenticity. The generated demo still builds
+messages in memory. Ordinary History display hasn't changed.
+
+- **Cancel** during initial loading, closing the host or hiding the app
+  invalidates that attempt. Opening the same page again uses a new request.
+- Hiding during **Use in draft** retains the selection, not the pending
+  handoff. Click again to recheck. **Cancel review** stops the source check;
+  **Back** leaves engine validation. Hiding before approval returns a review
+  to editing. Neither cancellation nor hiding undoes an approved save.
+  Late disk reads can finish but cannot advance the sheet.
+- [Window tests](../Tests/FreehandWorkspaceTests/ScheduleHistoryLoaderTests.swift)
+  use offscreen clicks, a blocked reader or probe and simulated AppKit hide
+  and unhide notifications. The picker-to-editor test requires fresh actions
+  before an in-memory save. It does not hide a user's running application.
+  [Reader tests](../Tests/FreehandCoreTests/ScheduleJournalTests.swift) cover
+  missing markers and extra reply fields with independent call evidence.
+
+Keep the adapter synthetic. A personal History trial would require separate
+approval, a selected session and an explicit project mapping. Do not inherit
+trust, register a schedule or change a timer.
 
 ## Preview engine check
 
