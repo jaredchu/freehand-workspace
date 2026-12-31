@@ -12,8 +12,9 @@ desktop workspace.
 **December 31 · [Native schedules](../tickets/022-native-schedules.md).**
 Owner chose Swift, AI by default and independent scripts. Recreate selected
 automations as new disabled drafts, not a Python timer migration. The Swift
-calendar and in-memory demo review are in source only. Next: native disabled
-storage and editing before any runner. Keep previous registrations untouched;
+calendar, [local encrypted library and editor](../tickets/022-native-schedules.md#local-disabled-drafts)
+are in source, not a release. Next: synthetic slot ownership and restart tests
+before any runner. Keep previous registrations untouched;
 older handoff plans below are historical. No live trials or archive approved.
 
 **December 31 · [Failure diagnostics](../tickets/016-schedules-view.md#diagnostics)**

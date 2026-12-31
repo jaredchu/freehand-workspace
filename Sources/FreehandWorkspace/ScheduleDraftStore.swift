@@ -6,27 +6,77 @@ import ScheduleBridge
 
 /// A separate, opt-in Preview library. Never a scheduler registry or an executable configuration.
 struct ScheduleDraftStore {
-    enum Failure: Error { case unavailable, conflict, validation, size, uncertain }
-    private static let filename = "drafts.v1"
-    private static let limit = 4 * 1024 * 1024
-    private static let header = Data("Workspace disabled samples v1\n".utf8)
+    typealias Failure = EncryptedDraftFile.Failure
+    private var file: EncryptedDraftFile
     private struct Library: Codable {
         var drafts: [ScheduleDraft] = []
         var previous: [String: ScheduleDraft] = [:]
     }
+    private var library: Library
+    var drafts: [ScheduleDraft] { library.drafts }
+    func previous(_ id: String) -> ScheduleDraft? { library.previous[id] }
+
+    static func openLibrary(path: String, password: String, create: Bool) throws -> Self {
+        let (file, clear) = try EncryptedDraftFile.unlock(.sample, path: path, password: password, create: create)
+        var library = Library()
+        if let clear {
+            library = try JSONDecoder().decode(Library.self, from: clear)
+            let ids = Set(library.drafts.map(\.id))
+            guard ids.count == library.drafts.count, library.drafts.allSatisfy({ $0.errors.isEmpty }),
+                  library.previous.allSatisfy({ ids.contains($0.key) && $0.key == $0.value.id && $0.value.errors.isEmpty })
+            else { throw Failure.unavailable }
+        }
+        return Self(file: file, library: library)
+    }
+
+    /// No unchecked snapshot writer. Require the reviewed result AND another parser round trip.
+    func saving(_ review: ScheduleDraftBook.Review, checked: ScheduleDraftCheck?,
+                engine: (Data) async throws -> Data = { try await ScheduleCapture.checkDraft($0) },
+                beforePublish: () throws -> Void = {}) async throws -> Self {
+        guard let checked, checked.matched, checked.reviewID == review.id else { throw Failure.validation }
+        let check = try ScheduleDraftCheck(review)
+        try check.verify(try await engine(check.input))
+        try Task.checkCancellation()
+        guard review.editor.current else { throw Failure.validation }
+        var next = self
+        let draft = review.proposed
+        if let index = drafts.firstIndex(where: { $0.id == draft.id }) {
+            guard review.editor.saved, review.editor.previous == drafts[index] else { throw Failure.conflict }
+            next.library.previous[draft.id] = drafts[index]
+            next.library.drafts[index] = draft
+        } else {
+            guard !review.editor.saved else { throw Failure.conflict }
+            next.library.drafts.append(draft)
+        }
+        let clear = try JSONEncoder().encode(next.library)
+        next.file = try file.saving(clear, beforePublish: beforePublish) { review.editor.origin?.current != false }
+        return next
+    }
+}
+
+/// Same publication safeguards, distinct directories and authenticated formats.
+struct EncryptedDraftFile {
+    enum Domain {
+        case sample, native
+        var folder: String { self == .sample ? "workspace-preview-drafts" : "workspace-native-drafts" }
+        var header: Data {
+            Data((self == .sample ? "Workspace disabled samples v1\n" : "Workspace native disabled drafts v1\n").utf8)
+        }
+    }
+    private let domain: Domain
+    enum Failure: Error { case unavailable, conflict, validation, size, uncertain }
+    private static let filename = "drafts.v1"
+    private static let limit = 4 * 1024 * 1024
     private let path: String
     private let key: SymmetricKey
     private let salt: Data
     private let device: dev_t
     private let inode: ino_t
-    private var library: Library
     private var revision: SHA256.Digest?
-    var drafts: [ScheduleDraft] { library.drafts }
-    func previous(_ id: String) -> ScheduleDraft? { library.previous[id] }
 
     // The directory must already exist. Refuse relative names, aliases, shared modes and symlinks.
-    private static func directory(_ path: String) throws -> (Int32, stat) {
-        guard path.hasPrefix("/"), path.hasSuffix("/workspace-preview-drafts"),
+    private static func directory(_ path: String, _ domain: Domain) throws -> (Int32, stat) {
+        guard path.hasPrefix("/"), path.hasSuffix("/" + domain.folder),
               !path.contains("//"), !path.contains("/../"), !path.contains("/./"),
               !path.utf8.contains(0) else { throw Failure.unavailable }
         let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
@@ -54,8 +104,8 @@ struct ScheduleDraftStore {
     }
 
     // Derive once per unlock, off the main thread. Never keep the passphrase on the book.
-    static func openLibrary(path: String, password: String, create: Bool) throws -> Self {
-        let (dir, info) = try directory(path)
+    static func unlock(_ domain: Domain, path: String, password: String, create: Bool) throws -> (Self, Data?) {
+        let (dir, info) = try directory(path, domain)
         defer { close(dir) }
         let bytes = try readLibrary(dir)
         guard create == (bytes == nil), password.count >= 12, password.utf8.count <= 1024 else {
@@ -73,50 +123,25 @@ struct ScheduleDraftStore {
         }
         guard status == kCCSuccess else { throw Failure.unavailable }
         let key = SymmetricKey(data: derived)
-        var library = Library()
-        if let bytes {
-            let box = try AES.GCM.SealedBox(combined: bytes.dropFirst(16))
-            let clear = try AES.GCM.open(box, using: key, authenticating: header)
-            library = try JSONDecoder().decode(Library.self, from: clear)
-            let ids = Set(library.drafts.map(\.id))
-            guard ids.count == library.drafts.count, library.drafts.allSatisfy({ $0.errors.isEmpty }),
-                  library.previous.allSatisfy({ ids.contains($0.key) && $0.key == $0.value.id && $0.value.errors.isEmpty })
-            else { throw Failure.unavailable }
-        }
-        return Self(path: path, key: key, salt: salt, device: info.st_dev, inode: info.st_ino,
-                    library: library, revision: bytes.map { SHA256.hash(data: $0) })
+        let file = Self(domain: domain, path: path, key: key, salt: salt, device: info.st_dev, inode: info.st_ino,
+                        revision: bytes.map { SHA256.hash(data: $0) })
+        guard let bytes else { return (file, nil) }
+        let box = try AES.GCM.SealedBox(combined: bytes.dropFirst(16))
+        return (file, try AES.GCM.open(box, using: key, authenticating: domain.header))
     }
 
-    /// No unchecked snapshot writer. Require the reviewed result AND another parser round trip.
-    func saving(_ review: ScheduleDraftBook.Review, checked: ScheduleDraftCheck?,
-                engine: (Data) async throws -> Data = { try await ScheduleCapture.checkDraft($0) },
-                beforePublish: () throws -> Void = {}) async throws -> Self {
-        guard let checked, checked.matched, checked.reviewID == review.id else { throw Failure.validation }
-        let check = try ScheduleDraftCheck(review)
-        try check.verify(try await engine(check.input))
-        try Task.checkCancellation()
-        guard review.editor.current else { throw Failure.validation }
+    func saving(_ clear: Data, beforePublish: () throws -> Void = {}, valid: () -> Bool = { true }) throws -> Self {
         var next = self
-        let draft = review.proposed
-        if let index = drafts.firstIndex(where: { $0.id == draft.id }) {
-            guard review.editor.saved, review.editor.previous == drafts[index] else { throw Failure.conflict }
-            next.library.previous[draft.id] = drafts[index]
-            next.library.drafts[index] = draft
-        } else {
-            guard !review.editor.saved else { throw Failure.conflict }
-            next.library.drafts.append(draft)
-        }
-        let clear = try JSONEncoder().encode(next.library)
-        guard let sealed = try AES.GCM.seal(clear, using: key, authenticating: Self.header).combined,
+        guard let sealed = try AES.GCM.seal(clear, using: key, authenticating: domain.header).combined,
               sealed.count + salt.count <= Self.limit else { throw Failure.size }
         let data = salt + sealed
-        try publish(data, origin: review.editor.origin, beforePublish: beforePublish)
+        try publish(data, valid: valid, beforePublish: beforePublish)
         next.revision = SHA256.hash(data: data)
         return next
     }
 
-    private func publish(_ data: Data, origin: ScheduleConversation.Origin?, beforePublish: () throws -> Void) throws {
-        let (dir, info) = try Self.directory(path)
+    private func publish(_ data: Data, valid: () -> Bool, beforePublish: () throws -> Void) throws {
+        let (dir, info) = try Self.directory(path, domain)
         defer { close(dir) }
         guard device == info.st_dev, inode == info.st_ino, flock(dir, LOCK_EX | LOCK_NB) == 0 else {
             throw Failure.conflict
@@ -132,14 +157,14 @@ struct ScheduleDraftStore {
         try beforePublish()
         try Task.checkCancellation()
         // A moved directory or replaced staging file is not the location we reviewed.
-        let (fresh, latest) = try Self.directory(path)
+        let (fresh, latest) = try Self.directory(path, domain)
         defer { close(fresh) }
         guard latest.st_dev == device, latest.st_ino == inode,
               try Self.readLibrary(dir, name: temp) == data else { throw Failure.conflict }
         let current = try Self.readLibrary(dir).map { SHA256.hash(data: $0) }
         guard current == revision else { throw Failure.conflict }
         let flags = revision == nil ? UInt32(RENAME_EXCL) : 0
-        guard origin?.current != false else { throw Failure.validation }
+        guard valid() else { throw Failure.validation }
         guard renameatx_np(dir, temp, dir, Self.filename, flags) == 0 else { throw Failure.unavailable }
         published = true
         guard fsync(dir) == 0, (try? Self.readLibrary(fresh)) == data else { throw Failure.uncertain }

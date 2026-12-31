@@ -1160,6 +1160,7 @@ struct LocalWorkspace: View {
     @State private var inventory = ScheduleInventory()
     @State private var parked: ParkedProject?
     @State private var investigation: Investigation?
+    @State private var draftRoute: NativeDraftActions.Route?
 
     private var canChangeTab: Bool { resume.canSwitch && resume.exitReturn == nil }
 
@@ -1423,6 +1424,9 @@ struct LocalWorkspace: View {
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
                 if let window = note.object as? NSWindow, window === resume.window { inventory.stop() }
             }
+            .sheet(item: $draftRoute) { entry in
+                NativeDraftView(home: entry.home, projects: entry.projects, new: entry.new)
+            }
             .sheet(item: $investigation) { ScheduleAsk(pin: $0) }
             .onChange(of: scheduledItems, initial: true) { _, items in
                 if resume.scheduledActivity != items { resume.scheduledActivity = items }
@@ -1567,7 +1571,8 @@ struct LocalWorkspace: View {
                 ZStack {
                     projectDetail
                     if tab == .schedules {
-                        ScheduleDetail(inventory: inventory, investigation: $investigation)
+                        ScheduleDetail(inventory: inventory, investigation: $investigation,
+                                       store: store, draftRoute: $draftRoute)
                     }
                 }
             }

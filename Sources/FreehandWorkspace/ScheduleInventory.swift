@@ -326,6 +326,8 @@ struct ScheduleSidebar: View {
 struct ScheduleDetail: View {
     let inventory: ScheduleInventory
     @Binding var investigation: Investigation?
+    let store: SessionStore
+    @Binding var draftRoute: NativeDraftActions.Route?
 
     var body: some View {
         let request = inventory.request
@@ -350,7 +352,7 @@ struct ScheduleDetail: View {
                     Toggle("Watch in Projects", isOn: Bindable(inventory).background)
                         .help("Keep sampling while in Projects until stopped or the workspace closes")
                 } else {
-                    Text("Read-only · This account")
+                    Text("Registered schedules · Read-only")
                 }
                 Spacer()
                 if !inventory.firstRead, let snapshot = inventory.list.snapshot {
@@ -358,6 +360,8 @@ struct ScheduleDetail: View {
                         .help("Observed at · Mac local time").accessibilityLabel("Snapshot time, Mac local time")
                 }
             }.font(.callout).paneHeaderDetail()
+            Divider()
+            NativeDraftActions(store: store, route: $draftRoute)
             Divider()
             contents.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
