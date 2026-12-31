@@ -53,7 +53,7 @@ public enum ScheduleCapture {
     // Run the checked bytes, not a path that could be replaced between check and exec.
     static func exporter(roots: [URL?] = [Bundle.main.resourceURL,
                                           Bundle.main.executableURL?.deletingLastPathComponent()]) throws -> String {
-        try checkedScript(roots, "schedule_snapshot.py", "fe4a7ee40eac8aacdf2f4586683d61d5233496daf58cfb28796717b34c49c8dc")
+        try checkedScript(roots, "schedule_snapshot.py", "40a8f011e7e84fa756f532d929e6409925008bb7ad665047f4328a7c7e3d7679")
     }
 
     private static func checkedScript(_ roots: [URL?], _ name: String, _ digest: String) throws -> String {

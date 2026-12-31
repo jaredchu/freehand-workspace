@@ -21,9 +21,10 @@ times and outcomes are sensitive. Do not persist snapshots in the checkout.
 
 `verify` checks registered plists and configuration, including script pins;
 it does not execute jobs. A mismatch does not authorize reading changed
-history. For verified scheduled scripts and agents, the adapter reads only
-slot, start, finish and status for the latest **scheduled** attempt, ignoring
-manual triggers. It uses a read-only immutable SQLite connection for an
+history. For verified scheduled scripts and agents, the adapter reads slot,
+start, finish and status for up to four **scheduled** attempts, ignoring
+manual triggers. Only the latest attempt qualifies for classification below,
+and only if it failed. Read uses a read-only immutable SQLite connection for an
 apparently idle, user-owned ledger up to 256 MiB, rejecting linked leaves,
 sidecars and observed file changes. A local timer uses only the engine's
 claim/report metadata check for its nominal slot. Missing or unreadable
@@ -57,9 +58,29 @@ from partial observations on individual jobs.
 - `published` and `held` describe local receipt metadata only. Success does
   not verify delivery. Do not infer failure stage from missing session data.
 
+## Failure metadata
+
+For Read and Watch, registration verification can identify a `mismatch` of
+`plist`, `config` or `script` on drift. Only exact verifier messages qualify.
+This reports the first failed check, not an exhaustive list. No history is
+read on drift. The exporter opens no new dependency files.
+
+For the latest failed scheduled attempt only, the short-lived reader queries
+`error` by job, slot, trigger, start, finish and status. It classifies at most
+1,024 bytes of text locally. Only a script `exitCode` (1–255) or a known
+`reason` enum can leave the reader. Negative signal returns, missing columns,
+unfamiliar errors and ambiguous matches leave the outcome intact without a reason.
+Never copy paths, identifiers from the error, raw messages or reports into the payload.
+A category summarizes what was recorded, not independent proof of cause.
+See [the UI](016-schedules-view.md#diagnostics) and the
+[decoder](../Sources/FreehandCore/ScheduleSnapshot.swift).
+
 ## Offline checks
 
 Run `python3 -IB -m unittest discover -s Tools -p 'test_schedule_snapshot.py'`
 and `swift test --filter ScheduleSnapshotTests`. The [Python tests](../Tools/test_schedule_snapshot.py)
-use synthetic SQLite files and a fake engine. [Swift tests](../Tests/FreehandCoreTests/ScheduleSnapshotTests.swift)
+use synthetic SQLite files, a fake inventory and validation functions from
+this checkout’s Scheduler. They do not run jobs. The generic `Invalid input:`
+pattern uses synthetic text, not a verified engine-specific error producer.
+[Swift tests](../Tests/FreehandCoreTests/ScheduleSnapshotTests.swift)
 exercise the decoding and evidence rules. Neither test suite needs a registered timer.

@@ -358,12 +358,126 @@ final class ScheduleInventoryTests: XCTestCase {
         XCTAssertThrowsError(try ScheduleCapture.run(executable: "/usr/bin/false", arguments: [], home: home))
     }
 
+    func testFailureAttributionAndCurrentPinStaySeparate() throws {
+        let failed = row.replacingOccurrences(of: "\"history\":\"unknown\"", with: """
+        "history":"recorded","latest":{"slot":1,"started":2,"finished":3,"status":"failed","exitCode":70,"error":"secret"}
+        """)
+        let drift = row.replacingOccurrences(of: "mirror", with: "other")
+            .replacingOccurrences(of: "\"matched\"", with: "\"drift\",\"mismatch\":\"config\"")
+        let sample = try snapshot([failed, drift])
+        var list = ScheduleList()
+        list.replace(sample)
+        let rows = ScheduleOverview(list: list).attention
+        XCTAssertEqual(rows.map(\.status), ["Failed", "Configuration drift"])
+        XCTAssertTrue(rows[0].detail.contains("Exit status 70"))
+        XCTAssertTrue(rows[1].detail.contains("Configuration digest mismatch"))
+        let job = sample.jobs[0]
+        XCTAssertTrue(job.registeredChecks.contains("script matched"))
+        let pin = Investigation(job: job, observed: sample.observed)
+        let run = try XCTUnwrap(pin.evidence(.run))
+        XCTAssertTrue(run.contains("Exit status 70") && run.contains("not verified"))
+        XCTAssertFalse(run.contains("secret") || run.contains("mirror"))
+        XCTAssertFalse(try XCTUnwrap(pin.evidence(.schedule)).contains("Exit status"))
+        let other = Investigation(job: sample.jobs[1], observed: sample.observed)
+        XCTAssertNil(other.evidence(.run))
+        XCTAssertTrue(try XCTUnwrap(other.evidence(.schedule)).contains("Configuration digest mismatch"))
+        let unknown = failed.replacingOccurrences(of: ",\"exitCode\":70", with: "")
+        XCTAssertEqual(try snapshot([unknown]).jobs.first?.failureDiagnostic?.title, "Cause unknown")
+    }
+
+    func testRejectContradictoryDiagnostics() throws {
+        let attempt = #"{"slot":1,"started":2,"finished":3,"status":"failed","reason":"timeout"}"#
+        let failed = row.replacingOccurrences(of: #""history":"unknown""#, with: #""history":"recorded","latest":\#(attempt)"#)
+        XCTAssertEqual(try snapshot([failed]).jobs.first?.failureDiagnostic?.title, "Script timed out")
+        for bad in ["cursor", "private", #"timeout","exitCode":1,"x":""#] {
+            XCTAssertThrowsError(try snapshot([failed.replacingOccurrences(of: "timeout", with: bad)]))
+        }
+        for code in [0, 256, -1] {
+            XCTAssertThrowsError(try snapshot([failed.replacingOccurrences(of: #""reason":"timeout""#, with: "\"exitCode\":\(code)")]))
+        }
+        XCTAssertThrowsError(try snapshot([failed.replacingOccurrences(of: "failed", with: "succeeded")]))
+        XCTAssertThrowsError(try snapshot([failed.replacingOccurrences(of: "script", with: "scheduler")]))
+        XCTAssertThrowsError(try snapshot([row.replacingOccurrences(of: #""matched""#, with: #""matched","mismatch":"script""#)]))
+        let previous = #""previous":[\#(attempt)],"latest""#
+        XCTAssertThrowsError(try snapshot([failed.replacingOccurrences(of: #""latest""#, with: previous)
+            .replacingOccurrences(of: #""latest":{"slot":1"#, with: #""latest":{"slot":2"#)]))
+    }
+
+    func testScheduleScopeAlwaysStatesVerificationLimits() throws {
+        for kind in ["script", "scheduler", "local-timer"] {
+            for state in ["matched", "drift", "unknown"] {
+                let item = row.replacingOccurrences(of: "script", with: kind).replacingOccurrences(of: "matched", with: state)
+                let sample = try snapshot([item])
+                let job = try XCTUnwrap(sample.jobs.first)
+                let evidence = try XCTUnwrap(Investigation(job: job, observed: sample.observed).evidence(.schedule))
+                XCTAssertTrue(evidence.contains(job.registeredChecks))
+                XCTAssertTrue(evidence.contains(kind == "scheduler" ? "skills, helpers and other inputs not checked" : "external inputs not inspected"))
+                if state != "matched" {
+                    var list = ScheduleList()
+                    list.replace(sample)
+                    let issue = try XCTUnwrap(ScheduleOverview(list: list).attention.first)
+                    XCTAssertTrue(issue.detail.contains(state == "unknown" ? "Registration not verified" : "Registration verification failed"))
+                }
+            }
+        }
+    }
+
+    func testAskSharesFirstFailureLimitForEveryDrift() throws {
+        let warning = "Only the first failed check is reported. Later registration checks may not have run. History withheld."
+        for (kind, pins) in [("script", ["plist", "config", "script"]),
+                             ("scheduler", ["plist", "config"]), ("local-timer", ["plist"])] {
+            let base = row.replacingOccurrences(of: "script", with: kind)
+            for pin in pins + [""] {
+                let mismatch = pin.isEmpty ? "" : #","mismatch":"\#(pin)""#
+                let item = base.replacingOccurrences(of: #""matched""#, with: #""drift"\#(mismatch)"#)
+                let sample = try snapshot([item])
+                let job = try XCTUnwrap(sample.jobs.first)
+                let ask = Investigation(job: job, observed: sample.observed)
+                let evidence = try XCTUnwrap(ask.evidence(.schedule))
+                XCTAssertTrue(evidence.contains(job.registeredChecks))
+                XCTAssertTrue(evidence.contains(warning))
+                XCTAssertTrue(evidence.contains(job.verificationLimits))
+                XCTAssertTrue(evidence.contains(job.uncheckedInputs))
+                XCTAssertNil(ask.evidence(.run))
+            }
+            for state in ["matched", "unknown"] {
+                let sample = try snapshot([base.replacingOccurrences(of: "matched", with: state)])
+                let ask = Investigation(job: try XCTUnwrap(sample.jobs.first), observed: sample.observed)
+                XCTAssertFalse(try XCTUnwrap(ask.evidence(.schedule)).contains(warning))
+            }
+        }
+    }
+
+    func testDiagnosticTitlesDoNotMergeFailureAndCurrentChecks() throws {
+        for (pin, name) in [("plist", "LaunchAgent"), ("script", "Script"), ("config", "Configuration")] {
+            let item = row.replacingOccurrences(of: #""matched""#, with: #""drift","mismatch":"\#(pin)""#)
+            XCTAssertEqual(try snapshot([item]).jobs.first?.registeredChecks, "\(name) digest mismatch")
+        }
+        let cases = ["late": "Grace window ended before launch", "scriptPin": "Script digest mismatch",
+                     "promptPin": "Prompt digest mismatch", "helperPin": "Evidence helper digest mismatch",
+                     "invalidInput": "Invalid input", "missingSource": "Missing read source", "cursor": "Review checkpoint rejected"]
+        for (reason, title) in cases {
+            let kind = ["late", "scriptPin"].contains(reason) ? "script" : "scheduler"
+            let latest = #""history":"recorded","latest":{"slot":1,"started":2,"finished":3,"status":"failed","reason":"\#(reason)"}"#
+            let item = row.replacingOccurrences(of: "script", with: kind).replacingOccurrences(of: #""history":"unknown""#, with: latest)
+            let job = try XCTUnwrap(snapshot([item]).jobs.first)
+            XCTAssertEqual(job.failureDiagnostic?.title, title)
+            XCTAssertTrue(job.registeredChecks.contains("matched"))
+            let run = try XCTUnwrap(Investigation(job: job, observed: 3).evidence(.run))
+            XCTAssertTrue(run.contains(title) && run.contains(job.uncheckedInputs))
+        }
+    }
+
     func testSyntheticTransferFromPython() throws {
         guard let fixture = ProcessInfo.processInfo.environment["SCHEDULE_TEST_FIXTURE"] else {
             throw XCTSkip("Opt in with the fictional Python transfer fixture in FW-016.")
         }
         let snapshot = try ScheduleSnapshot.read(Data(fixture.utf8), now: now)
-        XCTAssertEqual(snapshot.jobs.map(\.timer), [.paused, .enabled, .conflicting, .unknown, .paused, .draft])
+        XCTAssertEqual(snapshot.jobs.map(\.timer), [.paused, .enabled, .conflicting, .unknown, .paused, .paused, .paused, .paused, .draft])
+        XCTAssertEqual(snapshot.jobs[7].pinIssue, "Configuration digest mismatch")
+        XCTAssertEqual(snapshot.jobs[5].failureDiagnostic?.title, "Exit status 79")
+        XCTAssertEqual(snapshot.jobs[6].failureDiagnostic?.title, "Missing read source")
+        XCTAssertFalse(fixture.contains("secret"))
         XCTAssertEqual(snapshot.jobs.first?.latest?.status, .uncertain)
         XCTAssertEqual(snapshot.jobs.last?.timerTitle, "Draft")
         XCTAssertFalse(snapshot.jobs.contains { $0.timer == .enabled && $0.latest != nil })

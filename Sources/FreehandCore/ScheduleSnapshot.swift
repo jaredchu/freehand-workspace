@@ -27,15 +27,33 @@ public struct ScheduleSnapshot: Sendable {
     /// Sampled Python parent, not the child, ACP service or authoritative attempt outcome.
     public enum Runner: String, Decodable, Sendable { case present, suspended, gone }
 
+    public enum Pin: String, Decodable, Sendable { case plist, config, script }
+    public enum Reason: String, Decodable, Sendable {
+        case late, timeout, scriptPin, promptPin, helperPin, missingSource, invalidInput, cursor
+
+        var kind: Kind {
+            switch self {
+            case .late, .timeout, .scriptPin: return .script
+            case .promptPin, .helperPin, .missingSource, .invalidInput, .cursor: return .scheduler
+            }
+        }
+    }
+
     public struct Attempt: Decodable, Sendable {
         public let runner: Runner?
         public let slot, started: Int
         public let finished: Int?
         public let status: Result
+        public let reason: Reason?
+        public let exitCode: Int?
         public let sessionRecorded: Bool?
         public let events: [Event]?
 
         fileprivate func valid(at time: Int, kind: Kind) -> Bool {
+            if let reason, status != .failed || reason.kind != kind { return false }
+            if let exitCode, status != .failed || kind != .script || reason != nil || !(1...255).contains(exitCode) {
+                return false
+            }
             if runner != nil && (status != .uncertain || events?.isEmpty != false) { return false }
             if let events {
                 let names = events.map(\.stage)
@@ -62,6 +80,7 @@ public struct ScheduleSnapshot: Sendable {
         public let nominal, nextNominal: Int?
         public let loaded, disabled, pathMatches: Bool?
         public let configuration: Configuration
+        public let mismatch: Pin?
         public let history: History
         public let latest: Attempt?
         public let previous: [Attempt]?
@@ -93,13 +112,17 @@ public struct ScheduleSnapshot: Sendable {
                   weekdays.allSatisfy((0...6).contains),
                   nominal.map({ (0...time).contains($0) }) ?? true,
                   nextNominal.map({ $0 > time && $0 <= 253402300799 }) ?? true else { return false }
+            if let mismatch {
+                guard configuration == .drift, mismatch != .script || kind == .script,
+                      mismatch != .config || kind != .localTimer else { return false }
+            }
             if let previous {
                 guard let latest, previous.count <= 3 else { return false }
                 var last = latest.started, seen: Set<Int> = [latest.slot]
                 for attempt in previous {
                     guard attempt.valid(at: time, kind: kind), attempt.started <= last,
                           seen.insert(attempt.slot).inserted, attempt.events == nil,
-                          attempt.runner == nil, attempt.sessionRecorded == nil else { return false }
+                          attempt.reason == nil, attempt.exitCode == nil, attempt.runner == nil, attempt.sessionRecorded == nil else { return false }
                     last = attempt.started
                 }
             }

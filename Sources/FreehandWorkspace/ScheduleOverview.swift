@@ -31,7 +31,8 @@ struct ScheduleOverview {
             }
             if ScheduleList.Filter.attention.includes(job, watching: list.watching) {
                 let status = job.configuration == .drift ? "Configuration drift" : job.evidence(watching: list.watching)
-                attention.append(Row(id: job.id, title: job.id, detail: detail, status: status))
+                let issue = job.configuration == .matched ? job.failureDiagnostic?.title : job.registeredChecks
+                attention.append(Row(id: job.id, title: job.id, detail: detail + (issue.map { " · " + $0 } ?? ""), status: status))
             }
         }
         upcoming = list.jobs.filter { $0.timer == .enabled && $0.configuration == .matched && $0.nextNominal != nil }

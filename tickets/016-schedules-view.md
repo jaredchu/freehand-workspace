@@ -40,6 +40,28 @@ Opening sidebar search is explicit; restoring a tab must not steal focus.
 - No automatic refresh. A one-second display timeline checks the capture's
   60-second freshness window without calling Scheduler. Use Refresh if needed.
 
+## Diagnostics
+
+In source after Build 22, Read and Watch put a short explanation in **Needs
+attention**. Select the job for guidance on the latest failed scheduled
+attempt. Unrecognized failures say **Cause unknown**. A script exit status
+has no universal meaning. Compare it with the script's own checks.
+
+**Dependency health** is separate and describes this sample, not conditions
+at failure time. Verification covers the registered LaunchAgent, plus the
+configuration for scripts and scheduler jobs and the pinned script for scripts.
+It does not inspect a script's internal pins, skills, prompts or external inputs.
+A matching registration can coexist with a failed run. Drift withholds history;
+review changes before considering a new pin. No repair or retry is automatic.
+
+[Ask Freehand](021-ask-freehand.md) includes the bounded failure category or
+exit status in **This run** and current registration checks in **Schedule**.
+Both diagnostics state which inputs were not inspected. On drift the detail view
+and **Schedule** both warn that only the first failed check is reported,
+later registration checks may not have run and history is withheld.
+Check the review before sending. No raw errors are included.
+See [failure metadata](015-schedule-snapshot.md#failure-metadata).
+
 ## Operational boundary
 
 Except in [packaged Workspace and Preview](020-engine-package.md#local-workspace),

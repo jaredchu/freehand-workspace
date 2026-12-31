@@ -27,10 +27,14 @@ struct Investigation: Identifiable {
         case .run:
             guard let attempt = job.latest else { return nil }
             lines.append(describe(attempt))
+            if let diagnostic = job.failureDiagnostic {
+                lines.append("Recorded failure category: \(diagnostic.title). Root cause not verified. \(job.uncheckedInputs)")
+            }
             for event in attempt.events ?? [] { lines.append("\(utc(event.at)) · \(event.stage.rawValue)") }
             if attempt.sessionRecorded == true { lines.append("Session recorded") }
         case .schedule:
             lines.append("Timer: \(job.timerTitle) · configuration: \(job.configuration.rawValue) · \(job.cadence) · grace \(job.graceMinutes) min")
+            lines.append("Registration at sample: \(job.registeredChecks). \(job.verificationLimits)")
             lines.append("Last nominal: \(job.nominal.map(utc) ?? "unknown") · next nominal: \(job.nextNominal.map(utc) ?? "unknown")")
             let attempts = [job.latest].compactMap { $0 } + (job.previous ?? [])
             if job.history == .recorded || job.history == .noRecord {

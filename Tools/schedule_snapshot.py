@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sqlite3
 import stat
 import sys
@@ -87,6 +88,42 @@ def stages(db, job_id, row, now, kind):
     return [{"stage": name, "at": stamp(at)} for name, at in zip(sequence, times) if at <= now]
 
 
+# An error is untrusted text, not a command, a path to open or a diagnosis.
+# Keep the vocabulary closed; unknown messages do not invalidate the outcome.
+def failure_details(db, job_id, kind, row):
+    try:
+        errors = db.execute(
+            "SELECT CASE WHEN typeof(error)='text' AND length(CAST(error AS BLOB)) <= 1024 "
+            "THEN error END FROM runs WHERE job_id=? AND slot=? AND trigger='scheduled' "
+            "AND started_at=? AND finished_at=? AND status='failed' LIMIT 2",
+            (job_id, row[0], row[1], row[2])).fetchall()
+    except sqlite3.Error:
+        return {}
+    if len(errors) != 1 or not (message := errors[0][0]) or any(c in message for c in "\x00\r\n"):
+        return {}
+    if kind == "script":
+        if match := re.fullmatch(r"Exit status ([1-9][0-9]{0,2})", message):
+            code = int(match[1])
+            return {"exitCode": code} if code <= 255 else {}
+        reason = {"Grace window ended before launch": "late",
+                  "Timed out; process group stopped": "timeout",
+                  f"{job_id}: script does not match approved SHA-256": "scriptPin"}.get(message)
+    else:
+        if message == f"{job_id}: native prompt does not match approved SHA-256":
+            reason = "promptPin"
+        elif message == "Evidence helper does not match the approved SHA-256":
+            reason = "helperPin"
+        elif message.startswith(f"{job_id}: missing read source: ") and not message.endswith(": "):
+            reason = "missingSource"
+        elif re.fullmatch(r"Invalid input: [a-zA-Z0-9_-]{1,128}", message):
+            reason = "invalidInput"
+        elif re.fullmatch(r".+ must contain exactly one 'Latest reviewed cursor [*][*]N[*][*]'", message):
+            reason = "cursor"
+        else:
+            return {}
+    return {"reason": reason} if reason else {}
+
+
 def latest(directory, job_id, now, watch=False, kind="scheduler", probe_runner=None, previous=None):
     """Only inspect a stable, local 0.5.2 ledger; do not create locks or sidecars."""
     path = directory / "runs.sqlite3"
@@ -110,6 +147,7 @@ def latest(directory, job_id, now, watch=False, kind="scheduler", probe_runner=N
         row = rows[0] if rows else None
         events = []
         runner = None
+        details = failure_details(db, job_id, kind, row) if row and row[3] == "failed" else {}
         if row and watch:
             try:
                 events = stages(db, job_id, row, now, kind)
@@ -122,6 +160,7 @@ def latest(directory, job_id, now, watch=False, kind="scheduler", probe_runner=N
     if row is None:
         return None
     result = outcome(row, now)
+    result.update(details)
     if previous is not None:
         last = result['started']
         slots = {result['slot']}
@@ -171,8 +210,13 @@ def observe(engine, entry, now, watch=False, probe_runner=None):
         pass
     try:
         source = engine.verify(entry)
-    except engine.Drift:
+    except engine.Drift as exc:
         row["configuration"] = "drift"
+        pin = {"plist digest differs from registry": "plist",
+               "config digest differs from registry": "config",
+               "script digest differs from its pin": "script"}.get(str(exc))
+        if pin:
+            row["mismatch"] = pin
         return row
     except (engine.Unavailable, OSError, ValueError):
         return row

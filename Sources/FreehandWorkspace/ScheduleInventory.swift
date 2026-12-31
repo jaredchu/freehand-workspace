@@ -491,6 +491,7 @@ private struct ScheduleFacts: View {
                     }
                     Text(job.evidence(watching: watching)).foregroundStyle(job.latest?.status == .failed ? Color.red : .secondary)
                 }.font(.headline)
+                if job.timer != .draft { ScheduleDiagnostics(job: job) }
                 if watching && job.timer != .draft {
                     VStack(alignment: .leading, spacing: 8) {
                         if job.openRecord {

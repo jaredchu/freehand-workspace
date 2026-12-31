@@ -9,6 +9,12 @@ desktop workspace.
 
 ## Next session
 
+**December 31 · [Failure diagnostics](../tickets/016-schedules-view.md#diagnostics)**
+are in source after Build 22, not installed. Read and Watch distinguish the
+latest scheduled failure from the current registration checks. The reader
+does not inspect a script’s external pins. Try the Preview with trusted idle
+registrations before considering a separately approved isolated script trial.
+
 [Local installation record omitted.]
 
 The signed app opened in isolated demo mode. Both app identities passed read

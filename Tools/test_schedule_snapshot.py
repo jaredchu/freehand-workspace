@@ -1,8 +1,9 @@
-"""Offline projection tests. Run from Tools with Python 3.11+; no engine needed."""
+"""Offline projection tests. Python 3.11+ with repository Scheduler sources; no install needed."""
 
 import fcntl
 import json
 import sqlite3
+import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -89,6 +90,129 @@ class ProjectionTests(unittest.TestCase):
         self.assertNotIn('secret', json.dumps(self.row()))
         with patch.object(self.engine, 'probe', side_effect=[self.engine.probe(self.engine.entry), OSError()]):
             self.assertNotIn('previous', self.row())
+
+    def test_engine_verifier_and_script_reader_messages(self):
+        # Exercise real error producers, without invoking launchd or spawning a script.
+        source = Path(__file__).resolve().parents[1] / "Scheduler"
+        with patch.object(sys, "path", [str(source), *sys.path]):
+            from freehand_scheduler import local_script as engine
+        self.assertTrue(Path(engine.__file__).resolve().is_relative_to(source))
+        entry = self.engine.entry
+        script = self.db.parent.resolve() / "fictional.sh"
+        script.write_text("# changed\n")
+        job = SimpleNamespace(id=entry.id, script=script, sha256="0" * 64)
+        with self.assertRaises(ValueError) as failure:
+            engine.read_script(job)
+        self.ledger()
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("UPDATE runs SET error=?", (str(failure.exception),))
+            db.commit()
+        self.assertEqual(self.row()["latest"]["reason"], "scriptPin")
+        entry.config = script.with_suffix(".toml")
+        entry.config.write_text("# changed\n")
+        entry.config.chmod(0o600)
+        entry.config_sha256 = "0" * 64
+        self.engine.Drift = engine.Drift
+        self.engine.verify = lambda item: engine.verify_script(item, {"ProgramArguments": ["script-tick", str(item.config)]})
+        self.assertEqual(self.row()["mismatch"], "config")
+        self.assertNotIn("latest", self.row())
+
+    def test_repository_scheduler_validation_messages(self):
+        source = Path(__file__).resolve().parents[1] / "Scheduler"
+        with patch.object(sys, "path", [str(source), *sys.path]):
+            from freehand_scheduler import __main__ as cli, agent, evidence, maintenance
+        for module in (cli, agent, evidence, maintenance):
+            self.assertTrue(Path(module.__file__).resolve().is_relative_to(source))
+        self.ledger()
+        self.engine.entry.kind = "scheduler"
+        root = self.db.parent.resolve()
+        project = root / "fixture"
+        project.mkdir()
+        (root / "config.json").write_text(json.dumps({"projects": {str(project): "trusted"}}))
+        config = SimpleNamespace(path=root / "sample.toml")
+        config.path.write_text("# sample")
+        config.path.chmod(0o600)
+        spec = SimpleNamespace(helper="secret.py", sha256="0" * 64)
+        helper = root / spec.helper
+        helper.write_text("# not executed")
+        helper.chmod(0o600)
+        native = SimpleNamespace(id="mirror", mode="native", prompt_sha256="0" * 64)
+        reader = SimpleNamespace(id="mirror", mode="agent", read_files=["secret.md"], skills=[])
+        for reason, check, args in [
+            ("promptPin", cli.decode_prompt, (b"secret", native)),
+            ("helperPin", evidence.verified_source, (config, spec, project)),
+            ("missingSource", agent.documents, (reader, project, root)),
+            ("cursor", maintenance._context_cursor, ([], "secret.md")),
+        ]:
+            with self.subTest(reason=reason):
+                with self.assertRaises(ValueError) as failure:
+                    check(*args)
+                with closing(sqlite3.connect(self.db)) as db:
+                    db.execute("UPDATE runs SET error=?", (str(failure.exception),))
+                    db.commit()
+                row = self.row()
+                self.assertEqual(row["latest"].get("reason"), reason)
+                self.assertNotIn("secret", json.dumps(row))
+
+    def test_pin_mismatch_is_specific_without_allowing_history(self):
+        for message, pin in (("plist digest differs from registry", "plist"),
+                             ("config digest differs from registry", "config"),
+                             ("script digest differs from its pin", "script"),
+                             ("config digest differs from registry: secret", None)):
+            with patch.object(self.engine, "verify", side_effect=Fixture.Drift(message)), \
+                    patch.object(subject, "latest", side_effect=AssertionError):
+                row = self.row()
+                self.assertEqual(row.get("mismatch"), pin)
+                self.assertEqual(row["history"], "unknown")
+                self.assertNotIn("secret", json.dumps(row))
+
+    def test_exit_is_bound_to_latest_scheduled_failure_in_both_modes(self):
+        self.ledger()
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("ALTER TABLE runs ADD COLUMN session_id")
+            db.execute("UPDATE runs SET error='Exit status 79'")
+            db.execute("UPDATE runs SET error='Exit status 70' WHERE job_id='mirror' AND trigger='scheduled' "
+                       "AND started_at=(SELECT max(started_at) FROM runs WHERE trigger='scheduled' AND job_id='mirror')")
+            db.commit()
+            for read in [self.row, self.sample] if hasattr(sqlite3.Connection, "deserialize") else [self.row]:
+                row = read()
+                self.assertEqual(row["latest"]["exitCode"], 70)
+                self.assertNotIn("exitCode", row["previous"][0])
+                self.assertNotIn("secret", json.dumps(row))
+            db.execute("UPDATE runs SET status='succeeded'")
+            db.commit()
+            self.assertNotIn("exitCode", self.row()["latest"])
+
+    def test_only_bounded_categories_leave_the_reader(self):
+        self.ledger()
+        with closing(sqlite3.connect(self.db)) as db:
+            for kind, text, reason in [
+                ("scheduler", "mirror: missing read source: done/secret.md", "missingSource"),
+                ("scheduler", "Invalid input: secret", "invalidInput"),
+                ("scheduler", "secret.md must contain exactly one 'Latest reviewed cursor **N**'", "cursor"),
+                ("scheduler", "Evidence helper does not match the approved SHA-256", "helperPin"),
+                ("scheduler", "mirror: native prompt does not match approved SHA-256", "promptPin"),
+                ("script", "mirror: script does not match approved SHA-256", "scriptPin"),
+                ("script", "Timed out; process group stopped", "timeout"),
+                ("script", "Grace window ended before launch", "late"),
+                ("scheduler", "other: missing read source: secret.md", None),
+                ("scheduler", "Exit status 79", None), ("script", "Invalid input: secret", None),
+                ("scheduler", "mirror: missing read source: " + "secret" * 200, None),
+                ("script", "Exit status 70\nsecret", None), ("script", "Exit status 256", None),
+                ("script", "Exit status -9", None),
+                ("script", b"Exit status 70", None), ("script", "Exit status 0", None),
+            ]:
+                self.engine.entry.kind = kind
+                db.execute("UPDATE runs SET error=?", (text,))
+                db.commit()
+                row = self.row()
+                self.assertEqual(row["latest"].get("reason"), reason)
+                self.assertNotIn("reason", row["previous"][0])
+                self.assertNotIn("exitCode", json.dumps(row))
+                self.assertNotIn("secret", json.dumps(row))
+            db.execute("ALTER TABLE runs RENAME COLUMN error TO old_error")
+            db.commit()
+            self.assertEqual(self.row()["latest"]["status"], "failed")
 
     def test_probe_uses_registered_alias_even_if_drifted(self):
         with patch.object(self.engine, "verify", side_effect=Fixture.Drift("private-path")), \
@@ -328,6 +452,19 @@ def transfer_fixture():
                 rows.append(case.row())
         engine.entry.id = "missing"
         with patch.object(engine, "verify", side_effect=Fixture.Unavailable):
+            rows.append(case.row())
+        engine.entry.id = "mirror"
+        with closing(sqlite3.connect(case.db)) as db:
+            db.execute("UPDATE runs SET status='failed', finished_at=started_at, error='Exit status 79'")
+            db.commit()
+        rows.append(dict(case.row(), id="failed-script"))
+        engine.entry.kind = "scheduler"
+        with closing(sqlite3.connect(case.db)) as db:
+            db.execute("UPDATE runs SET error='mirror: missing read source: secret.md'")
+            db.commit()
+        rows.append(dict(case.row(), id="failed-agent"))
+        engine.entry.id = "drift"
+        with patch.object(engine, "verify", side_effect=Fixture.Drift("config digest differs from registry")):
             rows.append(case.row())
         engine.entry.id = "draft"
         engine.entry.kind = "draft"
