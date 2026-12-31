@@ -13,7 +13,7 @@ struct ScheduleDemo {
         func includes(_ job: Job) -> Bool {
             switch self {
             case .all: return true
-            case .attention: return job.drift || job.timer.partial || job.status.needsAttention
+            case .attention: return job.drift || job.timer.partial || job.timer == .unknown || job.status.needsAttention
             case .running: return job.status == .running
             case .paused: return job.timer == .paused
             }
@@ -32,23 +32,66 @@ struct ScheduleDemo {
         }
     }
 
-    enum TimerState: String {
+    enum TimerState: String, Sendable {
         case active = "Enabled · loaded", paused = "Disabled · unloaded"
         case stillLoaded = "Disabled · loaded", notLoaded = "Enabled · unloaded"
+
+        case pending = "Checking…", unknown = "Unverified"
 
         var partial: Bool { self == .stillLoaded || self == .notLoaded }
     }
 
-    enum Action: String {
+    enum Action: String, Sendable {
         case pause = "Pause", resume = "Resume"
         var target: TimerState { self == .pause ? .paused : .active }
     }
 
-    struct Review {
+    struct Review: Sendable {
         let id = UUID()
         let jobID: Job.ID
         let action: Action
         let deadline: ContinuousClock.Instant
+    }
+
+    enum Scenario: String, CaseIterable, Sendable {
+        case normal = "Normal", partial = "Incomplete change", lost = "Lost reply"
+    }
+
+    enum Reply: Sendable {
+        case verified(TimerState), partial(TimerState), refused, unverified
+    }
+
+    // One disposable session per review. Only the test target has a Python adapter.
+    protocol Session: Sendable {
+        var id: UUID { get }
+        func apply(_ scenario: Scenario) async -> Reply
+        func read() async -> TimerState?
+    }
+    typealias Prepare = @MainActor (Review) async throws -> any Session
+
+    actor SampleSession: Session {
+        let id: UUID
+        private let action: Action
+        private var observed: TimerState?
+
+        init(_ review: Review) {
+            id = review.id
+            action = review.action
+        }
+
+        func apply(_ scenario: Scenario) async -> Reply {
+            guard observed == nil else { return .refused }
+            let mixed: TimerState = action == .pause ? .stillLoaded : .notLoaded
+            observed = scenario == .partial ? mixed : action.target
+            try? await Task.sleep(for: .milliseconds(500))
+            switch scenario {
+            case .normal: return .verified(action.target)
+            case .partial: return .partial(mixed)
+            case .lost: return .unverified
+            }
+        }
+
+        func read() -> TimerState? { observed }
     }
 
     struct Event {
@@ -85,11 +128,12 @@ struct ScheduleDemo {
             case .active: return "Enabled"
             case .paused: return "Paused"
             case .stillLoaded, .notLoaded: return "Partial"
+            case .pending, .unknown: return timer.rawValue
             }
         }
         var nextSlot: String { "13 May · \(slot) ICT" }
         var next: String {
-            if timer.partial { return "Unknown" }
+            if timer != .active && timer != .paused { return "Unknown" }
             return timer == .paused ? "Suppressed" : nextSlot
         }
         var action: Action { timer == .paused ? .resume : .pause }
@@ -104,7 +148,12 @@ struct ScheduleDemo {
     private(set) var filter = Filter.all
     private var timers: [Job.ID: TimerState] = [:]
     private(set) var review: Review?
-    private(set) var feedback: String?
+    private var requests: [Job.ID: UUID] = [:]
+    private var uncertain: [Job.ID: any Session] = [:]
+    private var notices: [Job.ID: String] = [:]
+    var feedback: String? { selection.flatMap { notices[$0] } }
+    var changing: Bool { !requests.isEmpty }
+    var canCheck: Bool { selection.map { uncertain[$0] != nil && requests[$0] == nil } ?? false }
     var selection: Job.ID? {
         didSet {
             if selection != oldValue { cancelReview() }
@@ -156,6 +205,9 @@ struct ScheduleDemo {
         playing = false
         second = 3
         timers.removeAll()
+        notices.removeAll()
+        uncertain.removeAll()
+        requests.removeAll()
         cancelReview()
     }
 
@@ -171,7 +223,9 @@ struct ScheduleDemo {
     func blocker(for job: Job) -> String? {
         guard source == .sample else { return "A fresh sample is required." }
         if job.drift { return "Configuration drift. Resolve the mismatch first." }
-        if job.timer.partial { return "Timer change incomplete. Reset the demo before trying again." }
+        if job.timer == .pending { return "Waiting for the timer. No repeat requests." }
+        if job.timer == .unknown { return "Check the current timer state before making another change." }
+        if job.timer.partial { return "Incomplete change. No retry. Reset the demo to restore the original sample." }
         if job.status == .running { return "Busy. Wait for this run to finish. Pause does not stop a run." }
         if job.status == .uncertain { return "Cannot verify that the runner is idle." }
         let time = job.slot.split(separator: ":", omittingEmptySubsequences: false)
@@ -187,44 +241,87 @@ struct ScheduleDemo {
 
     mutating func beginReview(for id: Job.ID, now: ContinuousClock.Instant = .now) {
         guard review == nil, let job = selected, job.id == id, blocker(for: job) == nil else { return }
-        feedback = nil
+        notices[id] = nil
         review = Review(jobID: id, action: job.action, deadline: now.advanced(by: .seconds(60)))
     }
 
     mutating func cancelReview() {
         review = nil
-        feedback = nil
     }
 
     mutating func expireReview(_ id: UUID, now: ContinuousClock.Instant = .now) {
         guard let review, review.id == id, now >= review.deadline else { return }
         cancelReview()
-        feedback = "Review expired. Check the timer again."
+        notices[review.jobID] = "Review expired. Check the timer again."
     }
 
-    mutating func takeReview(_ id: UUID, now: ContinuousClock.Instant = .now) -> Review? {
+    private mutating func takeReview(_ id: UUID, now: ContinuousClock.Instant = .now) -> Review? {
         expireReview(id, now: now)
         guard let review, review.id == id else { return nil }
         cancelReview()
         guard let job = selected, job.id == review.jobID, review.action == job.action,
               blocker(for: job) == nil else {
-            feedback = "Timer changed or unavailable. Nothing applied."
+            notices[review.jobID] = "Timer changed or unavailable. Nothing applied."
             return nil
         }
         return review
     }
 
-    mutating func confirm(_ id: UUID, simulatePartial: Bool = false, now: ContinuousClock.Instant = .now) {
-        guard let review = takeReview(id, now: now), let job = selected else { return }
-        // Simulate setting the override, then loading/unloading. No dispatch, retry or run edits.
-        let pause = review.action == .pause
-        timers[job.id] = pause ? .stillLoaded : .notLoaded
-        if !simulatePartial { timers[job.id] = pause ? .paused : .active }
-        guard let observed = selected, observed.id == job.id, observed.timer == review.action.target else {
-            feedback = "Could not verify \(review.action.rawValue). No retry."
+    mutating func start(_ session: any Session, now: ContinuousClock.Instant = .now) -> Review? {
+        guard let request = takeReview(session.id, now: now) else { return nil }
+        requests[request.jobID] = request.id
+        timers[request.jobID] = .pending
+        notices[request.jobID] = request.action == .pause ? "Pausing timer…" : "Resuming timer…"
+        return request
+    }
+
+    // Apply only to the original row. A source/filter switch must not lose an
+    // in-flight result, and a reset or late reply must not replace newer state.
+    mutating func finish(_ request: Review, session: any Session, reply: Reply) {
+        let job = request.jobID
+        guard requests[job] == request.id, session.id == request.id else { return }
+        requests[job] = nil
+        switch reply {
+        case .verified(let state) where state == request.action.target:
+            timers[job] = state
+            notices[job] = "Verified: \(state.rawValue)."
+        case .partial(let state) where state == (request.action == .pause ? .stillLoaded : .notLoaded):
+            timers[job] = state
+            notices[job] = "Partial: \(state.rawValue)."
+        default:
+            timers[job] = .unknown
+            uncertain[job] = session
+            notices[job] = "Unverified. The timer may have changed. No retry."
+        }
+    }
+
+    struct Check {
+        let id = UUID()
+        let job: Job.ID
+        let session: any Session
+    }
+
+    mutating func startCheck(for job: Job.ID) -> Check? {
+        guard selected?.id == job, canCheck, let session = uncertain[job] else { return nil }
+        let check = Check(job: job, session: session)
+        requests[job] = check.id
+        timers[job] = .pending
+        notices[job] = "Checking current state…"
+        return check
+    }
+
+    mutating func finishCheck(_ check: Check, state: TimerState?) {
+        let job = check.job
+        guard requests[job] == check.id else { return }
+        requests[job] = nil
+        guard let state, state != .pending, state != .unknown else {
+            timers[job] = .unknown
+            notices[job] = "Still unverified. Check again or reset the demo."
             return
         }
-        feedback = "Verified in demo: \(observed.timer.rawValue)."
+        timers[job] = state
+        uncertain[job] = nil
+        notices[job] = "Current state: \(state.rawValue). Previous outcome unknown."
     }
 
     private var samples: [Job] {

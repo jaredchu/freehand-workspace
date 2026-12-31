@@ -9,12 +9,17 @@ desktop workspace.
 
 ## Next session
 
+**December 31 · [Timer confirmation UI](../tickets/014-schedules-demo.md#confirmation-ui-check).**
+Demo controls show pending, partial and unverified changes. Check timer state
+reads without retrying. A test-only adapter exercised the same view against
+Python with fake launchd. Local timers remain read-only. Next: design an
+offline create/edit draft with validation and no registration or activation.
+
 **December 31 · [One disposable LaunchAgent](../tickets/014-schedules-demo.md#single-agent-check).**
 The Python engine paused, recovered and resumed one inert service on macOS.
 The service and files were removed; its unique label retains an enabled
 override, not a loaded timer. The Swift connection still exists only in tests.
-Next: exercise the actual confirmation UI against a disposable backend,
-including missing replies. No installation, activation or migration approval.
+No installation, activation or migration approval.
 
 **December 31 · [Ask Freehand](../tickets/021-ask-freehand.md).** In local
 Schedules, pin a run or schedule sample and review before each explicit send.

@@ -206,3 +206,22 @@ class ControlTests(unittest.TestCase):
             self.assertEqual(result, ls.ChangeResult("unverified", ls.Probe(None)))
             self.assertEqual(confirm().outcome, "refused")
             self.assertEqual(fake.mutations(), ["enable"])
+
+    def test_interruption_at_bootstrap_before_and_after_loading(self):
+        for loaded in (False, True):
+            with self.subTest(loaded=loaded), fixture("snapshot") as (fake, _):
+                confirm = ls.review_change("snapshot", "resume")
+
+                def interrupt(*args):
+                    if args[0] == "bootstrap":
+                        if loaded:
+                            fake(*args)
+                        raise InterruptedError()
+                    return fake(*args)
+
+                with patch.object(ls, "launchctl", interrupt):
+                    result = confirm()
+                self.assertEqual(result.outcome, "unverified" if loaded else "partial")
+                self.assertEqual(result.observed.loaded, loaded)
+                self.assertEqual(confirm().outcome, "refused")
+                self.assertEqual(fake.mutations(), ["enable", "bootstrap"] if loaded else ["enable"])

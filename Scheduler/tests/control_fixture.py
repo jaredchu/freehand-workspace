@@ -55,24 +55,55 @@ def fixture(ident):
 
 
 def exchange(request):
-    ident = request["job"]
+    ident = request['job']
     with fixture(ident) as (fake, _):
-        confirm = ls.review_change(ident, request["action"])
-        # No confirmation is read until the engine has pinned the actual fixture.
-        sys.__stdout__.write("R")
-        sys.__stdout__.flush()
+        # Each review has a disposable service in the sample's starting state.
+        fake.loaded = request['action'] == 'pause'
+        fake.disabled = not fake.loaded
+        confirm = ls.review_change(ident, request['action'])
+
+        def send(outcome, observed=None):
+            print(json.dumps({'id': request['id'], 'outcome': outcome, 'commands': fake.mutations(),
+                              'loaded': observed.loaded if observed else None,
+                              'disabled': observed.disabled if observed else None}), file=sys.__stdout__, flush=True)
+
+        send('ready')
         line = sys.stdin.readline()
-        if not line or json.loads(line) != request or not request["id"]:
-            return {"outcome": "cancelled", "commands": fake.mutations()}
-        if request["scenario"] == "busy":
+        if not line:
+            return  # View closed or review expired.
+        message = json.loads(line)
+        if message.get('confirm') != request or not request['id']:
+            send('cancelled')
+            return
+        scenario = message['scenario']
+        if scenario == 'busy':
             fake.running = True
-        if request["scenario"] == "partial":
+        elif scenario == 'partial':
             fake.bootstrap_works = False
+            # A newly busy runner also prevents the second step of a pause.
+            def dispatch(*args):
+                reply = fake(*args)
+                if args[0] == 'disable':
+                    fake.running = True
+                return reply
+            ls.launchctl = dispatch  # restored by fixture's patch on exit
+        elif scenario not in ('normal', 'lost', 'disconnect'):
+            raise ValueError('Unexpected scenario')
         result = confirm()
-        return {"outcome": result.outcome, "commands": fake.mutations(),
-                "loaded": result.observed.loaded if result.observed else None,
-                "disabled": result.observed.disabled if result.observed else None}
+        if scenario == 'disconnect':
+            return  # EOF after dispatch, no final reply or further observations.
+        send('missing' if scenario == 'lost' else result.outcome,
+             None if scenario == 'lost' else result.observed)
+        # Only fresh, read-only checks of this same service can follow confirmation.
+        for line in sys.stdin:
+            if json.loads(line) != {'read': request['id']}:
+                return
+            state = ls.probe(ls.checked_entry(ident), reviewed=True)
+            if state.running is False and (state.loaded is False or state.path_ok is True):
+                send('current', state)
+            else:
+                send('unavailable')
 
 
-if __name__ == "__main__":
-    print(json.dumps(exchange(json.loads(sys.stdin.readline()))))
+if __name__ == '__main__':
+    exchange(json.loads(sys.stdin.readline()))

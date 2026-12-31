@@ -46,8 +46,10 @@ above the projects or inside one. Choose **Running**, then **Play demo**.
 Watch the script fail while the selected row stays visible. Reset the demo
 and select **Morning brief** to follow a fictional AI session. For timer
 controls, select **All** → **Rebuild index** → **Pause timer…** → **Confirm Pause**.
-The timer changes but the failed run remains. Try **Resume timer…** or
-[simulate an incomplete change](tickets/014-schedules-demo.md#timer-controls).
+The timer changes but the failed run remains. Try **Resume timer…** →
+**Lost reply** → **Confirm Resume**. Use **Check timer state** to read the
+current sample without retrying. See [timer controls](tickets/014-schedules-demo.md#timer-controls)
+for incomplete changes.
 Only the demo has these controls. Reset restores all sample timers.
 
 The demo uses generated sessions. It never reads your history or starts Freehand.

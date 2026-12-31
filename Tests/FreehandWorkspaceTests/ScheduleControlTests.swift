@@ -1,85 +1,99 @@
 import XCTest
 @testable import FreehandWorkspace
 
-/// This process driver is only compiled for tests. Neither Workspace mode can start it.
 final class ScheduleControlTests: XCTestCase {
-    private struct Result: Decodable {
-        let outcome: String
-        let commands: [String]
-        let loaded: Bool?
-        let disabled: Bool?
-    }
-
-    private func exchange(_ job: String, scenario: String = "normal") throws -> Result {
-        let python = "/opt/homebrew/opt/python@3.14/bin/python3.14"
-        guard FileManager.default.isExecutableFile(atPath: python) else {
+    private func prepared(_ demo: inout ScheduleDemo, _ job: String, fault: String? = nil) async throws -> OfflineTimerSession {
+        guard FileManager.default.isExecutableFile(atPath: OfflineTimerSession.python) else {
             throw XCTSkip("The offline controls fixture needs Homebrew Python 3.14")
         }
-        var demo = ScheduleDemo(project: nil)
         demo.selection = job
         demo.beginReview(for: job)
-        let pending = try XCTUnwrap(demo.review)
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-        let driver = root.appendingPathComponent("Scheduler/tests/control_fixture.py")
-        let process = Process(), input = Pipe(), output = Pipe()
-        process.executableURL = URL(fileURLWithPath: python)
-        process.arguments = ["-ISB", driver.path]
-        process.environment = ["TMPDIR": NSTemporaryDirectory(), "HOME": "/nonexistent"]
-        process.standardInput = input
-        process.standardOutput = output
-        let done = expectation(description: "Offline engine returned")
-        process.terminationHandler = { _ in done.fulfill() }
-        try process.run()
-        defer { if process.isRunning { process.terminate() } }
-        func send(_ review: ScheduleDemo.Review) throws {
-            let data = try JSONEncoder().encode(["job": review.jobID, "action": review.action.rawValue.lowercased(),
-                                                 "id": review.id.uuidString, "scenario": scenario])
-            try input.fileHandleForWriting.write(contentsOf: data + Data([10]))
+        return try await OfflineTimerSession(XCTUnwrap(demo.review), fault: fault).prepare()
+    }
+
+    private func apply(_ demo: inout ScheduleDemo, _ session: OfflineTimerSession,
+                       _ scenario: ScheduleDemo.Scenario = .normal) async throws -> [String] {
+        let request = try XCTUnwrap(demo.start(session))
+        XCTAssertNil(demo.start(session))
+        XCTAssertEqual(demo.selected?.timer, .pending)
+        let reply = await session.apply(scenario)
+        demo.finish(request, session: session, reply: reply)
+        guard case .refused = await session.apply(scenario) else { XCTFail("Replayed"); return [] }
+        return await session.commands
+    }
+
+    func testSwiftReviewToPythonToggleAndReadback() async throws {
+        var demo = ScheduleDemo(project: nil)
+        let pause = try await prepared(&demo, "catalog")
+        let paused = try await apply(&demo, pause)
+        XCTAssertEqual(paused, ["disable", "bootout"])
+        XCTAssertEqual(demo.selected?.timer, .paused)
+        XCTAssertEqual(demo.selected?.status, .succeeded)
+        let resume = try await prepared(&demo, "snapshot")
+        let resumed = try await apply(&demo, resume)
+        XCTAssertEqual(resumed, ["enable", "bootstrap"])
+        XCTAssertEqual(demo.selected?.timer, .active)
+    }
+
+    func testCancelAndNewlyBusyDoNotMutate() async throws {
+        var demo = ScheduleDemo(project: nil)
+        let cancelled = try await prepared(&demo, "catalog")
+        demo.cancelReview()
+        XCTAssertNil(demo.start(cancelled))
+        let busy = try await prepared(&demo, "catalog", fault: "busy")
+        XCTAssertNil(demo.start(cancelled))
+        let commands = try await apply(&demo, busy)
+        XCTAssertTrue(commands.isEmpty)
+        XCTAssertEqual(demo.selected?.timer, .unknown)
+        let check = try XCTUnwrap(demo.startCheck(for: "catalog"))
+        let current = await check.session.read()
+        demo.finishCheck(check, state: current)
+        XCTAssertEqual(demo.selected?.timer, .unknown, "A busy service is not ready for another change")
+    }
+
+    func testMixedFlagsBlockFurtherChanges() async throws {
+        var demo = ScheduleDemo(project: nil)
+        for job in ["snapshot", "catalog"] {
+            let session = try await prepared(&demo, job)
+            let commands = try await apply(&demo, session, .partial)
+            XCTAssertEqual(commands, job == "snapshot" ? ["enable", "bootstrap"] : ["disable"])
+            XCTAssertEqual(demo.selected?.timer, job == "snapshot" ? .notLoaded : .stillLoaded)
+            demo.beginReview(for: job)
+            XCTAssertNil(demo.review)
         }
-        try send(pending)
-        let reader = output.fileHandleForReading
-        var fd = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
-        guard poll(&fd, 1, 10_000) > 0, try reader.read(upToCount: 1) == Data("R".utf8) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        if scenario == "cancel" { demo.cancelReview() }
-        if let accepted = demo.takeReview(pending.id) { try send(accepted) }
-        XCTAssertNil(demo.takeReview(pending.id))
-        try input.fileHandleForWriting.close()
-        wait(for: [done], timeout: 10)
-        guard !process.isRunning else { throw CocoaError(.fileReadUnknown) }
-        XCTAssertEqual(process.terminationStatus, 0)
-        return try JSONDecoder().decode(Result.self, from: reader.readDataToEndOfFile())
     }
 
-    func testSwiftReviewToPythonToggleAndReadback() throws {
-        let paused = try exchange("catalog")
-        XCTAssertEqual(paused.commands, ["disable", "bootout"])
-        XCTAssertEqual(paused.outcome, "verified")
-        XCTAssertEqual(paused.disabled, true)
-        XCTAssertEqual(paused.loaded, false)
-        let resumed = try exchange("snapshot")
-        XCTAssertEqual(resumed.commands, ["enable", "bootstrap"])
-        XCTAssertEqual(resumed.outcome, "verified")
-        XCTAssertEqual(resumed.disabled, false)
-        XCTAssertEqual(resumed.loaded, true)
+    func testLostReplyNeedsIndependentReadNotAnotherChange() async throws {
+        var demo = ScheduleDemo(project: nil)
+        let session = try await prepared(&demo, "snapshot")
+        let sent = try await apply(&demo, session, .lost)
+        XCTAssertEqual(sent, ["enable", "bootstrap"])
+        demo.choose(.attention)
+        demo.selection = "snapshot"
+        XCTAssertEqual(demo.selected?.timer, .unknown)
+        XCTAssertEqual(demo.selected?.next, "Unknown")
+        demo.beginReview(for: "snapshot")
+        XCTAssertNil(demo.review)
+        let check = try XCTUnwrap(demo.startCheck(for: "snapshot"))
+        XCTAssertNil(demo.startCheck(for: "snapshot"))
+        let current = await check.session.read()
+        demo.finishCheck(check, state: current)
+        XCTAssertEqual(demo.selected?.timer, .active)
+        XCTAssertFalse(demo.matches.contains { $0.id == "snapshot" })
+        XCTAssertTrue(demo.feedback?.contains("Previous outcome unknown") == true)
+        let final = await session.commands
+        XCTAssertEqual(final, sent)
     }
 
-    func testCancelAndNewlyBusyDoNotMutate() throws {
-        let cancelled = try exchange("catalog", scenario: "cancel")
-        XCTAssertEqual(cancelled.outcome, "cancelled")
-        XCTAssertTrue(cancelled.commands.isEmpty)
-        let busy = try exchange("catalog", scenario: "busy")
-        XCTAssertEqual(busy.outcome, "refused")
-        XCTAssertTrue(busy.commands.isEmpty)
-    }
-
-    func testFailedLoadIsPartialAndNotRetried() throws {
-        let partial = try exchange("snapshot", scenario: "partial")
-        XCTAssertEqual(partial.commands, ["enable", "bootstrap"])
-        XCTAssertEqual(partial.outcome, "partial")
-        XCTAssertEqual(partial.disabled, false)
-        XCTAssertEqual(partial.loaded, false)
+    func testChildExitAfterConfirmationLeavesChangeBlocked() async throws {
+        var demo = ScheduleDemo(project: nil)
+        let session = try await prepared(&demo, "catalog", fault: "disconnect")
+        _ = try await apply(&demo, session)
+        let check = try XCTUnwrap(demo.startCheck(for: "catalog"))
+        let current = await check.session.read()
+        demo.finishCheck(check, state: current)
+        XCTAssertEqual(demo.selected?.timer, .unknown)
+        demo.beginReview(for: "catalog")
+        XCTAssertNil(demo.review)
     }
 }

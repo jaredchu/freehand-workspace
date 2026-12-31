@@ -89,7 +89,7 @@ final class ScheduleDemoTests: XCTestCase {
         let pause = try XCTUnwrap(demo.review)
         XCTAssertEqual(pause.action, .pause)
         XCTAssertEqual(demo.selected?.timer, .active)
-        demo.confirm(pause.id)
+        demo.confirmSample(pause.id)
         XCTAssertEqual(demo.selected?.timer, .paused)
         XCTAssertEqual(demo.selected?.next, "Suppressed")
         XCTAssertTrue(demo.selected?.summary.contains("Failed, Paused") == true)
@@ -100,9 +100,9 @@ final class ScheduleDemoTests: XCTestCase {
         demo.beginReview(for: "index")
         let resume = try XCTUnwrap(demo.review)
         XCTAssertEqual(resume.action, .resume)
-        demo.confirm(pause.id)
+        demo.confirmSample(pause.id)
         XCTAssertEqual(demo.review?.id, resume.id)
-        demo.confirm(resume.id)
+        demo.confirmSample(resume.id)
         XCTAssertEqual(demo.selected?.timer, .active)
         XCTAssertEqual(demo.selected?.next, "13 May · 08:30 ICT")
         XCTAssertEqual(demo.selected?.status, .failed)
@@ -124,10 +124,10 @@ final class ScheduleDemoTests: XCTestCase {
             let review = try XCTUnwrap(demo.review)
             change(&demo)
             XCTAssertNil(demo.review)
-            demo.confirm(review.id)
+            demo.confirmSample(review.id)
             demo.simulate(.sample)
             demo.selection = "snapshot"
-            demo.confirm(review.id)
+            demo.confirmSample(review.id)
             XCTAssertEqual(demo.selected?.timer, .paused)
         }
     }
@@ -138,14 +138,14 @@ final class ScheduleDemoTests: XCTestCase {
         let now = ContinuousClock.now
         demo.beginReview(for: "snapshot", now: now)
         let first = try XCTUnwrap(demo.review)
-        demo.confirm(first.id, now: now.advanced(by: .seconds(60)))
+        demo.confirmSample(first.id, now: now.advanced(by: .seconds(60)))
         XCTAssertEqual(demo.selected?.timer, .paused)
         XCTAssertNil(demo.review)
         XCTAssertTrue(demo.feedback?.contains("expired") == true)
         demo.beginReview(for: "snapshot", now: now)
         let second = try XCTUnwrap(demo.review)
         demo.expireReview(first.id, now: first.deadline)
-        demo.confirm(second.id, now: now.advanced(by: .seconds(59)))
+        demo.confirmSample(second.id, now: now.advanced(by: .seconds(59)))
         XCTAssertEqual(demo.selected?.timer, .active)
         XCTAssertEqual(demo.selected?.hasAttempt, false)
         XCTAssertTrue(demo.feedback?.contains("Verified") == true)
@@ -184,16 +184,73 @@ final class ScheduleDemoTests: XCTestCase {
             demo.selection = id
             demo.beginReview(for: id)
             let review = try XCTUnwrap(demo.review)
-            demo.confirm(review.id, simulatePartial: true)
-            demo.confirm(review.id)
+            demo.confirmSample(review.id, simulatePartial: true)
+            demo.confirmSample(review.id)
             demo.beginReview(for: id)
             XCTAssertNil(demo.review)
-            XCTAssertTrue(demo.feedback?.contains("Could not verify") == true)
+            XCTAssertTrue(demo.feedback?.contains("Partial") == true)
             let job = try XCTUnwrap(demo.selected)
             XCTAssertEqual(job.timer, state)
             XCTAssertEqual(job.next, "Unknown")
             XCTAssertFalse(ScheduleDemo.Filter.paused.includes(job))
             XCTAssertTrue(ScheduleDemo.Filter.attention.includes(job))
         }
+    }
+    func testAsyncReplyStaysWithOriginalJobAndCannotOverwriteNewerReview() throws {
+        var demo = ScheduleDemo(project: nil)
+        demo.selection = "index"
+        demo.beginReview(for: "index")
+        let session = ScheduleDemo.SampleSession(try XCTUnwrap(demo.review))
+        let request = try XCTUnwrap(demo.start(session))
+        demo.beginReview(for: "index")
+        XCTAssertNil(demo.review)
+        demo.selection = "snapshot"
+        demo.beginReview(for: "snapshot")
+        let other = try XCTUnwrap(demo.review)
+        demo.finish(request, session: session, reply: .verified(.paused))
+        XCTAssertEqual(demo.review?.id, other.id)
+        XCTAssertNil(demo.feedback)
+        demo.selection = "index"
+        XCTAssertEqual(demo.selected?.status, .failed)
+        XCTAssertEqual(demo.selected?.timer, .paused)
+        demo.beginReview(for: "index")
+        let newer = ScheduleDemo.SampleSession(try XCTUnwrap(demo.review))
+        let next = try XCTUnwrap(demo.start(newer))
+        demo.finish(request, session: session, reply: .unverified)
+        XCTAssertEqual(demo.selected?.timer, .pending)
+        demo.reset()
+        demo.finish(next, session: newer, reply: .unverified)
+        XCTAssertEqual(demo.selected?.timer, .active)
+        XCTAssertNil(demo.feedback)
+    }
+
+    func testMismatchedSuccessAndStaleReadCannotUnlockTimer() throws {
+        var demo = ScheduleDemo(project: nil)
+        demo.selection = "snapshot"
+        demo.beginReview(for: "snapshot")
+        let session = ScheduleDemo.SampleSession(try XCTUnwrap(demo.review))
+        let request = try XCTUnwrap(demo.start(session))
+        demo.finish(request, session: session, reply: .verified(.paused))
+        XCTAssertEqual(demo.selected?.timer, .unknown)
+        let first = try XCTUnwrap(demo.startCheck(for: "snapshot"))
+        demo.finishCheck(first, state: nil)
+        let second = try XCTUnwrap(demo.startCheck(for: "snapshot"))
+        demo.finishCheck(first, state: .active)
+        XCTAssertEqual(demo.selected?.timer, .pending)
+        demo.finishCheck(second, state: .notLoaded)
+        XCTAssertEqual(demo.selected?.timer, .notLoaded)
+        demo.beginReview(for: "snapshot")
+        XCTAssertNil(demo.review)
+    }
+
+}
+
+private extension ScheduleDemo {
+    mutating func confirmSample(_ id: UUID, simulatePartial: Bool = false, now: ContinuousClock.Instant = .now) {
+        guard let review, review.id == id else { return }
+        let session = SampleSession(review)
+        guard let request = start(session, now: now) else { return }
+        let mixed: TimerState = request.action == .pause ? .stillLoaded : .notLoaded
+        finish(request, session: session, reply: simulatePartial ? .partial(mixed) : .verified(request.action.target))
     }
 }

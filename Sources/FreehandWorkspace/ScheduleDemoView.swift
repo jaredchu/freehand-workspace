@@ -4,7 +4,10 @@ import SwiftUI
 struct ScheduleDemoView: View {
     @State private var demo: ScheduleDemo
 
-    init(project: String?) {
+    private let prepare: ScheduleDemo.Prepare
+
+    init(project: String?, prepare: @escaping ScheduleDemo.Prepare = { ScheduleDemo.SampleSession($0) }) {
+        self.prepare = prepare
         _demo = State(initialValue: ScheduleDemo(project: project))
     }
 
@@ -37,7 +40,7 @@ struct ScheduleDemoView: View {
                             .frame(width: wide ? 234 : nil, height: wide ? nil : min(170, geometry.size.height * 0.45))
                         Divider()
                         if let job = demo.selected {
-                            ScheduleInspection(job: job, demo: $demo).id(job.id)
+                            ScheduleInspection(job: job, demo: $demo, prepare: prepare).id(job.id)
                         } else {
                             ContentUnavailableView("No schedule selected", systemImage: "calendar",
                                 description: Text("Choose another filter or select a schedule."))
@@ -69,7 +72,7 @@ struct ScheduleDemoView: View {
             Button { demo.advance() } label: { Label("Step one second", systemImage: "forward.frame") }
                 .labelStyle(.iconOnly).help("Step one second").disabled(demo.playing || demo.finished)
             Button { demo.reset() } label: { Label("Reset demo", systemImage: "arrow.counterclockwise") }
-                .labelStyle(.iconOnly).help("Reset demo clock and timers")
+                .labelStyle(.iconOnly).help("Reset demo clock and timers").disabled(demo.changing)
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
     }
@@ -94,7 +97,8 @@ struct ScheduleDemoView: View {
                     Text(job.cadence).monospacedDigit()
                 }
                 if job.timer != .active {
-                    Label(job.timerLabel, systemImage: job.timer.partial ? "exclamationmark.circle" : "pause.circle")
+                    let icon = job.timer == .pending ? "hourglass" : "exclamationmark.circle"
+                    Label(job.timerLabel, systemImage: job.timer == .paused ? "pause.circle" : icon)
                 }
                 if job.drift { Label("Configuration drift", systemImage: "exclamationmark.triangle") }
                 if !demo.filter.includes(job) { Text("Selected · outside filter").italic() }
@@ -127,6 +131,7 @@ private func statusLabel(_ status: ScheduleDemo.Status) -> some View {
 private struct ScheduleInspection: View {
     let job: ScheduleDemo.Job
     @Binding var demo: ScheduleDemo
+    let prepare: ScheduleDemo.Prepare
     @State private var history = false
     @State private var showExample = false
 
@@ -183,12 +188,24 @@ private struct ScheduleInspection: View {
         VStack(alignment: .leading, spacing: 7) {
             Label("Timer · demo only", systemImage: "clock").font(.headline)
             if let feedback = demo.feedback {
-                Text(feedback).fontWeight(.medium)
+                HStack {
+                    if job.timer == .pending { ProgressView().controlSize(.small) }
+                    Text(feedback).fontWeight(.medium)
+                }
             }
             if let reason = demo.blocker(for: job) {
                 Text(reason).foregroundStyle(.secondary)
+                if demo.canCheck {
+                    Button("Check timer state") {
+                        guard let check = demo.startCheck(for: job.id) else { return }
+                        Task { @MainActor in
+                            let state = await check.session.read()
+                            demo.finishCheck(check, state: state)
+                        }
+                    }
+                }
             } else if let review = demo.review, review.jobID == job.id {
-                TimerReview(job: job, review: review, demo: $demo).id(review.id)
+                TimerReview(job: job, review: review, demo: $demo, prepare: prepare).id(review.id)
             } else {
                 Button("\(job.action.rawValue) timer…") { demo.beginReview(for: job.id) }
             }
@@ -228,7 +245,16 @@ private struct TimerReview: View {
     let job: ScheduleDemo.Job
     let review: ScheduleDemo.Review
     @Binding var demo: ScheduleDemo
-    @State private var simulatePartial = false
+    let prepare: ScheduleDemo.Prepare
+    @State private var session: (any ScheduleDemo.Session)?
+    @State private var failed = false
+    @State private var scenario = ScheduleDemo.Scenario.normal
+
+    private var scenarios: some View {
+        Picker("Simulate", selection: $scenario) {
+            ForEach(ScheduleDemo.Scenario.allCases, id: \.self) { Text($0.rawValue) }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -240,14 +266,34 @@ private struct TimerReview: View {
                 Text("Next nominal: \(job.nextSlot). A real timer may start work on load or catch up immediately.")
             }
             Text("No job runs here. Review expires after 60 seconds.").foregroundStyle(.secondary)
-            Toggle("Simulate incomplete change", isOn: $simulatePartial).toggleStyle(.checkbox)
+            ViewThatFits(in: .horizontal) {
+                scenarios.pickerStyle(.segmented).labelsHidden().fixedSize()
+                scenarios.pickerStyle(.menu)
+            }
+            if failed {
+                Text("Cannot verify this sample. Cancel and review again.").foregroundStyle(.secondary)
+            } else if session == nil {
+                ProgressView("Preparing review…").controlSize(.small)
+            }
             HStack {
-                Button("Cancel") { demo.cancelReview() }
+                Button("Cancel") { if demo.review?.id == review.id { demo.cancelReview() } }
                 Button("Confirm \(review.action.rawValue)") {
-                    demo.confirm(review.id, simulatePartial: simulatePartial)
+                    guard let session, let request = demo.start(session) else { return }
+                    Task { @MainActor [scenario] in
+                        let reply = await session.apply(scenario)
+                        demo.finish(request, session: session, reply: reply)
+                    }
                 }
+                .disabled(session == nil)
                 .buttonStyle(.borderedProminent)
             }
+        }
+        .task(id: review.id) {
+            do {
+                let prepared = try await prepare(review)
+                guard !Task.isCancelled, demo.review?.id == review.id else { return }
+                if prepared.id == review.id { session = prepared } else { failed = true }
+            } catch { failed = true }
         }
         .task(id: review.id) {
             do { try await Task.sleep(until: review.deadline, clock: .continuous) } catch { return }

@@ -34,12 +34,18 @@ Choosing a different scope opens a fresh clock at 09:00:03 ICT on May 12.
   **Confirm Pause** adds the timer to **Paused** but keeps the failed
   attempt and **Needs attention**. Resume from **Paused**: the row stays
   selected outside the filter. Nothing runs or changes the past.
-- **Snapshot report** can resume. Check **Simulate incomplete change**
+- **Snapshot report** can resume. Choose **Incomplete change**
   before confirming to model an enabled but unloaded timer. A partial pause
   leaves a disabled but loaded timer. Both need attention, neither counts as
   paused. The view checks the resulting sample flags, reports no success
   on a mismatch and never retries. **Reset demo** restores the original clock
   and all timers. Changing project scope also starts a fresh simulation.
+- Choose **Lost reply** and confirm. While waiting, the row shows **Checking…**
+  instead of claiming a final state. **Unverified** appears under **Needs
+  attention**, not **Paused**. **Check timer state** reads the current flags
+  without repeating the action. A fresh complete observation allows a new
+  review; it never proves the earlier request succeeded. Reset is disabled
+  during a change or check. A project switch discards the whole simulation.
 - **Draft digest** is inside the catch-up window. For these daily ICT samples,
   block both actions from two minutes before the slot through two minutes
   after its ten-minute grace period, inclusive, matching the buffer in
@@ -48,7 +54,7 @@ Choosing a different scope opens a fresh clock at 09:00:03 ICT on May 12.
 - Drift, busy or uncertain runners and incomplete transitions block review.
   Changing selection, filter or source cancels it. Reviews expire after 60
   real seconds, even with playback paused. Confirmation rechecks the selected
-  timer and eligibility. No command is issued to any backend.
+  timer and eligibility. The ordinary demo stays in memory.
 
 ## Boundary and checks
 
@@ -56,7 +62,8 @@ Choosing a different scope opens a fresh clock at 09:00:03 ICT on May 12.
 rows directly, not a decoder for any scheduler format. Labels, stages,
 progress, timer state and delivery evidence are fictional observations.
 [The view](../Sources/FreehandWorkspace/ScheduleDemoView.swift) advances the
-clock in memory. No connection to a scheduler, session or notification service.
+clock in memory. The shipped demo connects to no scheduler, session or
+notification service.
 
 Run `swift test --filter ScheduleDemoTests` with an isolated `FREEHAND_HOME`.
 [Tests](../Tests/FreehandWorkspaceTests/ScheduleDemoTests.swift) cover scopes,
@@ -70,7 +77,8 @@ See [project context](../docs/context.md#feature-backlog) for native checks.
 December 31: the [Swift test driver](../Tests/FreehandWorkspaceTests/ScheduleControlTests.swift)
 opens a [test-only exchange](../Scheduler/tests/control_fixture.py) for Catalog
 export or Snapshot report. It waits for Python to prepare the review before
-consuming the same Swift confirmation as the demo. Cancel closes the pipe.
+consuming the same Swift confirmation as the demo. Dropping a prepared
+session closes its input; EOF before confirmation causes no dispatch.
 Only matching confirmations reach the real `disable` or `enable` functions.
 The child uses a temporary private registry, pinned files, fake time and
 simulated launchd. Subprocess creation in the fixture is blocked. Neither
@@ -90,7 +98,8 @@ history is not idle evidence.
 [Engine tests](../Scheduler/tests/test_controls.py) cover a new busy signal,
 changed pins, contradictory or unavailable probes, expiry, window entry,
 interrupted resume and a successful return contradicted by fresh readback.
-`refused` means no mutation was sent; `partial` means observed mixed flags;
+`refused` means this invocation sent no mutation, not that an earlier
+invocation did nothing. `partial` means observed mixed flags;
 `unverified` means the requested transition could not be confirmed. Never
 retry automatically. The interrupted fixture required a separate explicit
 disable to restore the disabled, unloaded state. `verified` requires both
@@ -138,3 +147,27 @@ This checks one engine path, not repeated interval firing, reboot persistence,
 process death, atomicity, the installed app or a handoff of existing jobs.
 Keep local timer controls read-only. Any further host experiment or real
 transition needs separate authorization.
+
+## Confirmation UI check
+
+December 31: an offscreen macOS harness injected the [test adapter](../Tests/FreehandWorkspaceTests/OfflineTimerSession.swift)
+into `ScheduleDemoView`. Each review starts a new disposable service in the
+sample's starting state. The adapter holds that same fixture for confirmation
+and subsequent read-only checks. The Python driver is not part of either app
+mode. This does not test a persistent backend, real timers or installed UI.
+
+- Synthetic clicks cancelled a Catalog export review, then confirmed pause.
+  Delaying the reply showed **Pausing timer…** before the verified disabled
+  and unloaded state. A simulated lost resume reply withheld the outcome.
+  **Check timer state** read enabled and loaded without adding to the two
+  recorded mutations. The previous outcome stayed unknown. A failed Snapshot
+  report load showed **Partial** at both 930×800 and 500×650.
+- Tests cover EOF after dispatch, busy service readback, mismatched results,
+  switch and reset during a request, late replies and interruptions before
+  and after simulated loading. Before load the result was partial. After
+  load the flags matched but engine success was missing, so it was unverified.
+- On macOS 27.3.1 with Homebrew Python 3.14, reading a 2048-byte bound via
+  Foundation stalled after the short ready message while the writer waited
+  for confirmation. The test adapter polls and reads available bytes with a
+  five-second deadline. Replace that workaround only if the open-pipe
+  handshake and disconnect tests pass with a simpler bounded reader.
