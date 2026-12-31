@@ -29,10 +29,11 @@ checks build consistency, not host authority. [Authorization tests](../tickets/0
 exercise anonymous XPC rejection and a separate encrypted grant fixture.
 A [local signing experiment](../tickets/022-native-schedules.md#local-signing-experiment)
 verified a disposable pinned XPC pair across rebuilds, not Workspace service
-activation. Owner chose [local-only signing](../tickets/022-native-schedules.md#local-identity-and-upgrades).
-An isolated draft reopened across same-signer builds, but a local signer could
-not silently read the ad hoc fixture. Next: rehearse owner-mediated access and
-restricted signer custody before any enrollment. Actual service identity,
+activation. Owner switched to [Developer ID Application](../tickets/022-native-schedules.md#developer-id-direction)
+for both roles. Stop self-signed enrollment. A self-signed same-signer update
+failed a [login Keychain read](../tickets/022-native-schedules.md#login-keychain-upgrade-check)
+without interaction. Keep the old reader. With consent, check for a usable
+Developer ID identity and confirm the team. Actual service identity,
 execution key isolation and process-tree shutdown remain open. No permanent
 identity or live dispatch.
 Keep previous registrations untouched;

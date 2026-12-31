@@ -351,12 +351,35 @@ key, authenticate the user, protect outbound data before verification, or
 grant execution permission. Test actual service transport and key custody
 separately. No long-lived signing identity has been approved or retained.
 
+## Developer ID direction
+
+**December 31 · Owner decision.** Target **Developer ID Application** for
+both Workspace and its native helper. Stop the self-signed enrollment track.
+The local experiments below remain evidence, not fallback credentials. This
+is a direction change, not proof that a usable identity is installed, approval
+to provision one, or permission to sign, notarize, install or launch jobs.
+
+1. With consent, check for a valid signing identity with its matching private
+   key on this Mac. Confirm the intended team independently with the owner;
+   do not auto-select the first identity. Apple Development and Developer ID
+   Installer are not substitutes for Developer ID Application.
+2. Reuse the [two-role policy](#execution-authorization-rehearsal). Keep
+   `NativeExecutionIdentity.configured` unset until explicitly provisioned.
+   After separate signing approval, sign the helper first, bind its final
+   code directory hash in the app and sign the outer bundle. Verify Apple
+   chain, team, exact role identifiers, hardened runtime, entitlements and
+   approved build for both. Team identity alone does not prevent rollback.
+3. Test positive and negative peer checks, then separately test synthetic
+   Keychain access on an upgrade, an ad hoc transition and exact rollback.
+   Preserve the original reader and library. Require independent evidence for
+   helper key access, recovery and owner approval before dispatch. Do not
+   extrapolate from the self-signed experiments. No credentials in Git.
+
 ## Local identity and upgrades
 
-**December 31 · Owner direction.** Use local-only signing on this Mac; no
-paid developer account required. This selects the architecture, **not** a
-permanent key, installation, migration or execution grant. The current
-packager still signs ad hoc. No change to installed apps or user libraries.
+**Superseded December 31.** The earlier local-only proposal is retained
+for its experiments and recovery gates. The [Developer ID decision](#developer-id-direction)
+replaces its signer selection. The current Preview packager still signs ad hoc.
 
 ### Proposed enrollment and Install After Quit gates
 
@@ -442,6 +465,54 @@ was removed. These results do not prove that interaction would recover access,
 that all older builds have equivalent ACLs, or that a service can read keys
 while logged out or locked. The helper did not read a draft key. No actual
 service XPC, production signer custody or background dispatch was tested.
+
+### Login Keychain upgrade check
+
+**December 31 · macOS 27.3.1 arm64, one sequence per column.** A self-signed
+identity alone did not keep noninteractive access across a build change.
+Do not treat the disposable
+file Keychain result above as evidence for the login Keychain. This blocks
+relying on silent upgrades, not the separate XPC identity experiment.
+
+A private Swift fixture used a new UUID for the bundle family, service suffix
+and account in each trial. The creator added one synthetic, nonsynchronizing
+generic password to the specified file Keychain with default access controls.
+The reader disabled interaction. No ACL edits or draft library access. After
+creation and readback, each table row used a fresh process at the same bundle
+path. Successful reads required an exact match to the synthetic value.
+The creator stayed alive to delete its exact returned item reference on
+pipe closure or timeout. This simulates replacing the reader, not a reboot,
+full application quit, or a service running unattended.
+
+| Reader of the local A v1 item | Temporary file Keychain | Login Keychain |
+| --- | --- | --- |
+| Original A v1 | Read | Read |
+| A v2, same certificate and identifier, different CDHash | Read | Denied (−25293) |
+| B v2, different certificate | Denied | Denied |
+| Ad hoc v2 | Denied | Denied |
+| Restored exact A v1 | Read | Read |
+
+The two trials used different disposable identities. Within each, v2 changed
+`CFBundleVersion` before signing the same compiled reader. Both local
+signers used hardened runtime; the ad hoc copy did not. That comparison
+therefore varied more than the signer. Error −25293 is an
+authentication failure, not a diagnosis of the underlying access policy.
+The item was **created by A**, not by an ad hoc build. Testing the other
+direction on the login Keychain requires its own separately authorized item.
+Do not infer the state of any real draft or whether interactive approval
+would persist. This was not the Workspace executable or a live schedule.
+
+The host checked initial absence, successful deletion and absence (−25300)
+again from a separate reader. A preliminary disposable-Keychain control also
+cleaned up on pipe closure without running the reader sequence. Temporary
+signing stores and signed test bundles were removed; the default Keychain
+and search list matched their baselines after cleanup. No permanent signer or trust changes.
+
+**Recovery gate for future updates:** preserve the exact old reader,
+library and key. Prove owner-mediated reopening, cancellation and safe recovery
+on the target Keychain type. Check every upgrade, including same-signer builds.
+Unattended execution needs independently verified access to its own key after
+an update; do not fall back to a draft key or weaken access controls.
 
 ## Native dashboard
 
@@ -573,9 +644,9 @@ one fictional agent and one script in memory. No real timer or AI was used.
 
 ## Proposed next steps
 
-1. Rehearse the owner-mediated [ad hoc transition](#local-identity-and-upgrades)
-   with disposable data. Test signer custody, actual service authentication
-   and helper-only keys separately from drafts: no draft key handoff,
+1. Follow the [Developer ID plan](#developer-id-direction). Test access on
+   disposable data with explicit owner consent. Test signer custody,
+   actual service authentication and helper-only keys separately from drafts: no draft key handoff,
    silent key creation on failed reads or real grants in the probe. Design
    containment and independently verifiable stop evidence for descendants. A fixture
    permit is not an execution grant. Test these before owner controls or
