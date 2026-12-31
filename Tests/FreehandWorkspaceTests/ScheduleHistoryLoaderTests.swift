@@ -183,6 +183,7 @@ final class ScheduleHistoryLoaderTests: XCTestCase {
         let file = dir.appendingPathComponent("session.json")
         var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         fields["title"] = Conversation.releaseBuild.title
+        fields["project"] = fields["cwd"]
         try JSONSerialization.data(withJSONObject: fields).write(to: file)
         return try SessionDiscovery.load(home: home, id: first)
     }
@@ -338,5 +339,65 @@ final class ScheduleHistoryLoaderTests: XCTestCase {
         let result = await work.value
         XCTAssertNil(result)
         XCTAssertTrue(origin.revoked)
+    }
+}
+
+extension ScheduleHistoryLoaderTests {
+    @MainActor func testCLIProjectIsAnExactSampleRootNotTitleOrInheritedPermissions() async throws {
+        let directory = URL(fileURLWithPath: try make(first).directory)
+        let file = directory.appendingPathComponent("session.json")
+        let journal = """
+        {"ts":1790000000.1,"turn":0,"kind":"user","text":"<context>Private</context>Question","images":0}
+        {"ts":1790000000.2,"turn":1,"kind":"user","text":"Image caption","images":1}
+        {"ts":1790000001.5,"turn":2,"kind":"user","text":"Chỉ văn bản","images":0}
+        {"ts":1790000001.6,"turn":3,"kind":"assistant","text":"Answer"}
+
+        """
+        try Data(journal.utf8).write(to: directory.appendingPathComponent("log/journal.jsonl"))
+        for project in ScheduleDraft.projects {
+            let path = home.path + "/" + project
+            var fields: [String: Any] = ["id": first, "project": path, "cwd": path, "interactive": true,
+                                         "created": "2026-12-31T10:00:00+0700", "reads": ["README.md"], "model": "other"]
+            if project == "Harbor" { fields["title"] = Conversation.releaseBuild.title }
+            try JSONSerialization.data(withJSONObject: fields).write(to: file)
+            let session = try SessionDiscovery.load(home: home, id: first)
+            let model = PreviewModel(session: session, home: home, sampleImport: true)
+            model.load()
+            let display = try await displayed(model)
+            var source = try await model.sampleConversation(for: display)
+            XCTAssertEqual(source.messages.map(\.text), ["Chỉ văn bản", "Answer"])
+            XCTAssertTrue(source.reads.isEmpty)
+            XCTAssertTrue(source.selected.isEmpty)
+            source.selected = [source.messages[0].id]
+            XCTAssertNil(source.proposal)
+            source.reads = ["context.md"]
+            let result = await source.checkedEditor()
+            let draft = try XCTUnwrap(result).initial
+            XCTAssertEqual(draft.prompt, "Chỉ văn bản")
+            XCTAssertEqual(draft.project, project)
+            XCTAssertEqual(draft.model, "gpt-6-astra")
+            XCTAssertEqual(draft.reads, ["context.md"])
+            model.cancel()
+        }
+    }
+
+    @MainActor func testUnknownMissingAndWorktreeMappingsDoNotOpenPicker() async throws {
+        let file = URL(fileURLWithPath: try make(first).directory).appendingPathComponent("session.json")
+        let path = home.path + "/Orchard", other = home.path + "/Other/Orchard"
+        let pairs: [(String?, String)] = [(nil, path), ("Orchard", path), (path, other), (other, other),
+                                          (other, path), (path + "/.", path + "/."), (path.lowercased(), path.lowercased())]
+        for (project, cwd) in pairs {
+            let fields: [String: Any] = ["id": first, "project": project as Any, "cwd": cwd,
+                                         "interactive": true, "title": Conversation.releaseBuild.title]
+            try JSONSerialization.data(withJSONObject: fields).write(to: file)
+            let session = try SessionDiscovery.load(home: home, id: first)
+            let model = PreviewModel(session: session, home: home, sampleImport: true)
+            model.load()
+            let page = try await displayed(model)
+            do { _ = try await model.sampleConversation(for: page); XCTFail("Mapped unrelated folder") }
+            catch WorkspaceError.journalChanged {}
+            XCTAssertNil(model.sampleLoader?.page)
+            model.cancel()
+        }
     }
 }

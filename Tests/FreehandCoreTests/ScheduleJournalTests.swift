@@ -160,3 +160,45 @@ final class ScheduleJournalTests: XCTestCase {
         }.value
     }
 }
+
+extension ScheduleJournalTests {
+    func testCLI020ShapesKeepOnlyStandaloneTextAfterRewind() throws {
+        let page = try read(index([
+            #"{"ts":1790000000.23,"turn":0,"kind":"user","text":"<context>internal</context>First","images":0}"#,
+            #"{"ts":1790000001.5,"turn":1,"kind":"user","text":"hidden","context_only":true}"#,
+            #"{"ts":1790000001.5,"turn":1,"kind":"assistant","text":"**Ready**"}"#,
+            #"{"ts":1790000002.5,"turn":1,"kind":"user","text":"Bổ sung","images":0,"queued":true}"#,
+            #"{"ts":1790000003.5,"turn":2,"kind":"user","text":"Steer","queued":true,"steered":true}"#,
+            #"{"ts":1790000004.5,"turn":3,"kind":"user","text":"Caption","images":1,"queued":true}"#,
+            #"{"ts":1790000005.5,"turn":3,"kind":"tool_result","text":"internal"}"#,
+            #"{"ts":1790000006.5,"turn":4,"kind":"user","text":"Removed","images":0}"#,
+            #"{"ts":1790000007.5,"turn":4,"kind":"rewind","users":1}"#,
+            #"{"ts":1790000008.5,"turn":4,"kind":"user","text":"New","images":0}"#
+        ]))
+        XCTAssertEqual(page.messages.map(\.text), ["**Ready**", "Bổ sung", "Steer", "New"])
+        XCTAssertEqual(page.messages.map(\.turn), [1, 1, 1, 2])
+        XCTAssertEqual(page.messages.map(\.queued), [false, true, true, false])
+        XCTAssertEqual(page.excluded, 2)
+    }
+
+    func testPartialCLIEnvelopesAndImageCountsCannotFallBackToSamples() throws {
+        let invalid = [
+            #""images":0"#, #""turn":0,"images":0"#, #""ts":2.5,"images":0"#,
+            #""ts":true,"turn":1,"images":0"#, #""ts":2.5,"turn":false,"images":0"#,
+            #""ts":2.5,"turn":1.0,"images":0"#, #""ts":2.5,"turn":1"#,
+            #""ts":2.5,"turn":1,"steered":true"#,
+            #""ts":2.5,"turn":1,"queued":true,"steered":true,"images":1"#,
+            #""ts":2.5,"turn":1,"queued":true,"steered":1"#,
+            #""ts":2.5,"turn":1,"images":0,"metadata":"other""#
+        ] + ["true", "false", "1", "-1", "null", "\"0\"", "0.0", "0e0", "1e-400"].map {
+            "\"ts\":2.5,\"turn\":1,\"images\":\($0)"
+        }
+        let rows = invalid.map { "{\"kind\":\"user\",\"text\":\"Blocked\",\($0)}" }
+        let page = try read(index(rows + [
+            #"{"kind":"assistant","ts":2.5,"turn":1,"text":"Blocked","images":0}"#,
+            #"{"kind":"assistant","ts":2.5,"turn":1,"text":"Blocked","queued":false}"#,
+            assistant(String(repeating: "a\u{301}", count: 2000)), assistant("Allowed")
+        ]))
+        XCTAssertEqual(page.messages.map(\.text), ["Allowed"])
+    }
+}

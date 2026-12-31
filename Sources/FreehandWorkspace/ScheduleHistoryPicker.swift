@@ -2,14 +2,20 @@ import FreehandCore
 import SwiftUI
 
 extension PreviewModel {
+    /// The disposable home owns exactly two fictional roots. No basename, title,
+    /// working-directory fallback, project discovery or filesystem normalization.
+    private var sampleProject: String? {
+        guard session.interactive == true, let path = session.project,
+              path.utf8.elementsEqual(session.cwd.utf8) else { return nil }
+        return ScheduleDraft.projects.first { path.utf8.elementsEqual((home.path + "/" + $0).utf8) }
+    }
+
     /// Keep ordinary History's display index separate from the strict import index.
     /// The former can corroborate a record but cannot supply prompt content.
     func sampleConversation(for display: UUID,
                             afterRead: @escaping @Sendable () async -> Void = {}) async throws -> ScheduleConversation {
         guard let sampleLoader, !findBusy, display == displayedPage, case .ready = phase, pageError == nil,
-              let sample = Conversation.examples.first(where: {
-                  $0.project == session.project && $0.title == session.title
-              }) else { throw WorkspaceError.journalChanged }
+              let project = sampleProject else { throw WorkspaceError.journalChanged }
         let loaded = try await sampleLoader.open(session, number: page, afterRead: afterRead)
         guard !findBusy, display == displayedPage, loaded.snapshot == index.snapshot, loaded.range == range,
               loaded.content.messages.allSatisfy({ row in
@@ -24,7 +30,10 @@ extension PreviewModel {
         let records = loaded.content.messages.map { row in
             (row.turn, ScheduleSampleEvent(kind: row.role.rawValue, text: row.text, queued: row.queued))
         }
-        return ScheduleConversation(sample, records: records, origin: loaded.origin,
+        // Use only sample defaults for model and effort. Never copy a session title,
+        // path, config, trust decision or permissions into the proposal.
+        let preset = Conversation(project: project, title: "", turns: 0)
+        return ScheduleConversation(preset, records: records, origin: loaded.origin,
                                     alreadyExcluded: loaded.content.excluded)
     }
 }

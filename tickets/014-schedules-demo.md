@@ -247,11 +247,42 @@ The ordinary demo remains generated in memory.
   a late result from repopulating it. It does not cancel an approved write;
   unlock again to inspect it. The lock regression also needs staged Preview.
 
-The click harness is private, not XCTest coverage. Before live use, add
-repeatable sheet dismissal and window disappearance checks. Before
-considering real History, establish which CLI record shapes can be
-trusted and how to bind a non-sample project without inheriting permissions.
-Do not point the sample adapter at a personal home.
+The full click harness is private. The focused [picker tests](../Tests/FreehandWorkspaceTests/SchedulePickerUITests.swift)
+exercise cancellation independently of that harness.
+
+## CLI-shaped samples and cancellation
+
+**December 31 · synthetic data only.** Compared the installed Freehand 0.2.0
+writer (`session.create`, `runtime/agent.py` journal call sites) with
+[synthetic records](../Tests/FreehandCoreTests/ScheduleJournalTests.swift).
+No CLI conversation was opened or generated for this check.
+
+- The [reader](../Sources/FreehandCore/ScheduleJournal.swift) recognizes the
+  timestamp and runtime counter without using either to reconstruct turns.
+  A CLI user message needs a literal zero image count or the text-only
+  queued + steered pair. Unknown fields, captions, context-bearing first
+  messages and partial envelopes are excluded. Marker-free generated samples
+  are a separate compatibility path, not evidence of real CLI provenance.
+- An assistant record can be partial even with no indication in the record:
+  the CLI can journal stopped text like any other reply. The picker warns
+  about incomplete replies and sensitive text. Skip exactly 4,000 Unicode
+  scalars because of the older export cutoff, even for a complete reply.
+- For interactive fixtures, `project` and `cwd` must both match the same
+  absolute Harbor or Orchard root under the disposable home byte for byte.
+  No title, basename, worktree or null-project fallback. Defaults come from
+  the sample, not the session. No messages or document reads start selected.
+  A native synthetic click check reopened an encrypted disabled draft with
+  only the checked request, Swift snippet and `context.md` read.
+- **Cancel** revokes a pending **Use in draft** without waiting for disk.
+  On macOS 27.3.1 a retained host could close without SwiftUI disappearance,
+  letting a delayed check reach the editor. Also observe the owning window
+  and sheet and check presentation again before handoff. Remove the AppKit
+  guard only when all four window tests pass without it. The probe can still
+  finish; cancellation does not stop a syscall or undo an approved save.
+
+Next: compare against a disposable CLI-written fixture under an isolated
+home, including context, interruptions and project variants, before deciding
+on real mappings. Do not point the sample adapter at a personal home.
 
 ## Preview engine check
 

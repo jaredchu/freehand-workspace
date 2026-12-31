@@ -45,6 +45,7 @@ struct ScheduleConversation {
 
     private let origin: Origin
     var current: Bool { origin.current }
+    func revoke() { origin.invalidate() }
     let project, model, effort: String
     let messages: [Message]
     let excluded: Int
@@ -105,20 +106,22 @@ struct ScheduleConversation {
 struct ScheduleConversationView: View {
     @State var source: ScheduleConversation
     let use: (ScheduleDraftBook.Editor) -> Void
-    @State private var checking = false
+    @State private var anchor = PickerWindow.Anchor()
+    @State private var request: UUID?
+    private var checking: Bool { request != nil }
     @State private var stale = false
     @Environment(\.dismiss) private var dismiss
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var selection: some View {
+        Group {
             Text("Select messages from this page · newest first").font(.headline)
             if stale {
                 Text(ScheduleConversation.Origin.warning).foregroundStyle(.orange)
             } else if source.excluded > 0 {
-                Text("\(source.excluded) events excluded · No tools or attachments. Check for sensitive text and old results in replies.")
+                Text("\(source.excluded) messages excluded · Check for sensitive text. Replies may be incomplete or outdated.")
                     .foregroundStyle(.secondary)
             } else {
-                Text("Only checked text becomes the prompt. Replies may contain old results. No transcript, tools or permissions are imported.")
+                Text("Only checked text becomes the prompt. Replies may be incomplete or outdated. Check for sensitive text.")
                     .foregroundStyle(.secondary)
             }
             ScrollView {
@@ -154,23 +157,81 @@ struct ScheduleConversationView: View {
                     Toggle(document, isOn: membership(document, in: $source.reads)).toggleStyle(.checkbox)
                 }
             }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            selection.disabled(checking)
             Divider()
             HStack {
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") {
+                    cancelCheck()
+                    dismiss()
+                }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Text("\(source.selected.count) selected").foregroundStyle(.secondary)
                 if checking { ProgressView().controlSize(.small) }
-                Button("Use in draft") { checking = true }
-                    .buttonStyle(.borderedProminent).disabled(stale || source.candidate == nil)
+                Button("Use in draft") {
+                    guard !checking, anchor.begin() else { return }
+                    request = UUID()
+                }
+                    .buttonStyle(.borderedProminent).disabled(checking || stale || source.candidate == nil)
             }
         }.padding()
-        .disabled(checking)
-        .task(id: checking) {
-            guard checking else { return }
+        .background(PickerWindow(anchor: anchor))
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { event in
+            guard let closing = event.object as? NSWindow, closing === anchor.sheet || closing === anchor.parent else { return }
+            cancelCheck()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { event in
+            if let parent = event.object as? NSWindow, parent === anchor.parent { cancelCheck() }
+        }
+        .onDisappear { cancelCheck() }
+        .task(id: request) { [token = request] in
+            guard let token, request == token, !Task.isCancelled else { return }
             let editor = await source.checkedEditor()
-            guard !Task.isCancelled else { return }
-            checking = false
+            guard !Task.isCancelled, request == token else { return }
+            guard anchor.presented else { cancelCheck(); return }
+            request = nil
             if let editor { use(editor) } else { stale = true }
         }
     }
+
+    // Revoke before starting dismissal, even if the filesystem probe cannot be
+    // interrupted. Successful handoff clears request first: the editor owns it now.
+    private func cancelCheck() {
+        guard checking else { return }
+        request = nil
+        source.revoke()
+    }
+}
+
+// A retained hosting view may not disappear when its parent window closes.
+// Capture the exact sheet and parent on click, without retaining either.
+private struct PickerWindow: NSViewRepresentable {
+    @MainActor final class Anchor {
+        weak var view: NSView?
+        weak var sheet: NSWindow?
+        weak var parent: NSWindow?
+
+        func begin() -> Bool {
+            sheet = view?.window
+            parent = sheet?.sheetParent
+            return presented
+        }
+
+        var presented: Bool {
+            guard let sheet, let parent else { return false }
+            return sheet.isVisible && view?.window === sheet && parent.attachedSheet === sheet
+        }
+    }
+
+    let anchor: Anchor
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
 }
