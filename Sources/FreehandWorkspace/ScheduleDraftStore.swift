@@ -95,6 +95,7 @@ struct ScheduleDraftStore {
         let check = try ScheduleDraftCheck(review)
         try check.verify(try await engine(check.input))
         try Task.checkCancellation()
+        guard review.editor.current else { throw Failure.validation }
         var next = self
         let draft = review.proposed
         if let index = drafts.firstIndex(where: { $0.id == draft.id }) {
@@ -109,12 +110,12 @@ struct ScheduleDraftStore {
         guard let sealed = try AES.GCM.seal(clear, using: key, authenticating: Self.header).combined,
               sealed.count + salt.count <= Self.limit else { throw Failure.size }
         let data = salt + sealed
-        try publish(data, beforePublish: beforePublish)
+        try publish(data, origin: review.editor.origin, beforePublish: beforePublish)
         next.revision = SHA256.hash(data: data)
         return next
     }
 
-    private func publish(_ data: Data, beforePublish: () throws -> Void) throws {
+    private func publish(_ data: Data, origin: ScheduleConversation.Origin?, beforePublish: () throws -> Void) throws {
         let (dir, info) = try Self.directory(path)
         defer { close(dir) }
         guard device == info.st_dev, inode == info.st_ino, flock(dir, LOCK_EX | LOCK_NB) == 0 else {
@@ -138,6 +139,7 @@ struct ScheduleDraftStore {
         let current = try Self.readLibrary(dir).map { SHA256.hash(data: $0) }
         guard current == revision else { throw Failure.conflict }
         let flags = revision == nil ? UInt32(RENAME_EXCL) : 0
+        guard origin?.current != false else { throw Failure.validation }
         guard renameatx_np(dir, temp, dir, Self.filename, flags) == 0 else { throw Failure.unavailable }
         published = true
         guard fsync(dir) == 0, (try? Self.readLibrary(fresh)) == data else { throw Failure.uncertain }

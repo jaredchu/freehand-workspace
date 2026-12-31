@@ -14,6 +14,27 @@ struct ScheduleConversation {
         let text: String
     }
 
+    /// Held only while composing. A page that ever fails a check must be reopened,
+    /// even if the original path or selection subsequently comes back.
+    final class Origin: @unchecked Sendable {
+        static let warning = "Conversation changed or unavailable. Reopen the page and select messages again."
+        private let lock = NSLock()
+        private var probe: (@Sendable () -> Bool)?
+
+        init(_ probe: @escaping @Sendable () -> Bool) { self.probe = probe }
+
+        var current: Bool {
+            lock.withLock {
+                guard probe?() == true else { probe = nil; return false }
+                return true
+            }
+        }
+
+        func invalidate() { lock.withLock { probe = nil } }
+    }
+
+    private let origin: Origin
+    var current: Bool { origin.current }
     let project, model, effort: String
     let messages: [Message]
     let excluded: Int
@@ -21,29 +42,28 @@ struct ScheduleConversation {
     var reads: Set<String> = []
 
     init(_ sample: Conversation, turns: ClosedRange<Int>) {
+        let valid = turns.lowerBound >= 1 && turns.upperBound <= sample.turns &&
+            turns.upperBound - turns.lowerBound < Conversation.pageSize
+        self.init(sample, records: valid ? turns.flatMap { turn in
+            sample.sampleEvents(at: turn).map { (turn, $0) }
+        } : [], origin: Origin { true })
+    }
+
+    init(_ sample: Conversation, records: [(turn: Int, event: ScheduleSampleEvent)], origin: Origin) {
         project = sample.project
         model = sample.model
         effort = sample.effort
-        guard turns.lowerBound >= 1, turns.upperBound <= sample.turns,
-              turns.upperBound - turns.lowerBound < Conversation.pageSize else {
-            messages = []
-            excluded = 0
-            return
-        }
+        self.origin = origin
         let page = UUID()
-        var visible: [Message] = []
-        var skipped = 0
-        for turn in turns {
-            for (position, event) in sample.sampleEvents(at: turn).enumerated() {
-                if let message = event.message(page: page, turn: turn, position: position) {
-                    visible.append(message)
-                } else {
-                    skipped += 1
-                }
-            }
+        messages = records.enumerated().compactMap { position, record in
+            record.event.message(page: page, turn: record.turn, position: position)
         }
-        messages = visible
-        excluded = skipped
+        excluded = records.count - messages.count
+    }
+
+    var editor: ScheduleDraftBook.Editor? {
+        guard let proposal else { return nil }
+        return .init(previous: nil, saved: false, initial: proposal, origin: origin)
     }
 
     // Selection order never changes prompt order. Use the same literal text for preview and import.
@@ -54,6 +74,11 @@ struct ScheduleConversation {
     }
 
     var proposal: ScheduleDraft? {
+        guard current else { return nil }
+        return candidate
+    }
+
+    fileprivate var candidate: ScheduleDraft? {
         guard let prompt else { return nil }
         let draft = ScheduleDraft(id: project.lowercased() + "-brief", name: project + " brief",
                                   project: project, prompt: prompt, model: model, effort: effort, reads: reads)
@@ -63,14 +88,17 @@ struct ScheduleConversation {
 
 struct ScheduleConversationView: View {
     @State var source: ScheduleConversation
-    let use: (ScheduleDraft) -> Void
+    let use: (ScheduleDraftBook.Editor) -> Void
+    @State private var stale = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Select messages from this page · newest first").font(.headline)
-            if source.excluded > 0 {
-                Text("\(source.excluded) events excluded · No tool output, attachments or internal data. Check selected text for sensitive details.")
+            if stale {
+                Text(ScheduleConversation.Origin.warning).foregroundStyle(.orange)
+            } else if source.excluded > 0 {
+                Text("\(source.excluded) events excluded · No tools or attachments. Check for sensitive text and old results in replies.")
                     .foregroundStyle(.secondary)
             } else {
                 Text("Only checked text becomes the prompt. Replies may contain old results. No transcript, tools or permissions are imported.")
@@ -114,8 +142,10 @@ struct ScheduleConversationView: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Text("\(source.selected.count) selected").foregroundStyle(.secondary)
-                Button("Use in draft") { if let draft = source.proposal { use(draft) } }
-                    .buttonStyle(.borderedProminent).disabled(source.proposal == nil)
+                Button("Use in draft") {
+                    if let editor = source.editor { use(editor) }
+                    else { stale = !source.current }
+                }.buttonStyle(.borderedProminent).disabled(stale || source.candidate == nil)
             }
         }.padding()
     }

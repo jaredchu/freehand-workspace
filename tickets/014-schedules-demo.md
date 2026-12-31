@@ -128,6 +128,40 @@ for a different ID, not an overwrite.
   **Cancel → Keep editing** retained the form with an empty draft book;
   another **Cancel → Discard** closed it with the book still empty.
 
+## Journal changes
+
+**December 31 · synthetic files only.** [Fixture tests](../Tests/FreehandWorkspaceTests/ScheduleJournalDraftTests.swift)
+write invented events to a temporary journal. The existing History reader
+applies rewinds and supplies turn numbers, byte offsets and truncation flags.
+The fixture matches offsets to the original generated events, not to displayed
+text. A caption identical to an eligible reply is still excluded. In this
+fixture History counts the context-wrapped user line as a second turn even
+though the picker excludes it. Respect that boundary instead of renumbering
+replies after filtering.
+
+- The [picker](../Sources/FreehandWorkspace/ScheduleConversation.swift) passes
+  a page check to the editor and its immutable review. The test adapter
+  invalidates the previous page on navigation, checks a separate title file,
+  and compares the journal snapshot and fixture bytes. Even an append requires
+  reselection. A failed check stays failed. A fresh picker starts empty.
+- Check at handoff, review, around engine validation and before committing
+  to memory or replacing the encrypted library. A changed source cannot
+  substitute new text. A saved draft contains no page check or journal link.
+  The tests change the source during both parser calls and just before file
+  publication; the existing library stays byte-identical with no staging file.
+- An offscreen SwiftUI harness invalidated an injected sample page before
+  **Use in draft** and, separately, before **Save disabled draft**. Both
+  showed the reopen warning and left the book empty. With no change, **Keep
+  editing** preserved the selection and saving retained the request and code.
+
+These checks are not a watcher or a transaction with the source: a change
+and reversal between reads or a change after the last check can go unnoticed.
+Only the frozen, reviewed proposal is saved. The app demo has immutable
+samples, not the test adapter. Before connecting local History, test a bounded
+raw-record eligibility reader on synthetic journals without the test's event
+map or whole-file rereads. Keep file work off the UI thread and verify actual
+session identity, title and page lifecycle separately.
+
 ## Preview engine check
 
 Use a trusted [staged Preview](020-engine-package.md#offline-checks) with

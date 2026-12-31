@@ -9,13 +9,18 @@ desktop workspace.
 
 ## Next session
 
+**December 31 · [Journal changes](../tickets/014-schedules-demo.md#journal-changes).**
+A test-only adapter checks disposable journals through selection, parser
+validation and saving. Observed changes require a new selection; saved
+drafts stand alone. The app still uses only generated conversations for this
+flow. Next: test strict raw-record eligibility without a fixture side table
+on synthetic files. No live import or timer changes.
+
 **December 31 · [Mixed content](../tickets/014-schedules-demo.md#mixed-content).**
 The Orchard release demo offers three independently selectable messages
 from thirteen invented events. No local history connection. The synthetic
 journal test shows why displayed text alone is not import permission: a
-caption can survive without its attachment flag. Proposed next: test
-preserving eligibility and invalidating stale selections across re-reads
-and rewinds on disposable journal fixtures before any real-session trial.
+caption can survive without its attachment flag.
 
 **December 31 · [Conversation drafts](../tickets/014-schedules-demo.md#conversation-drafts).**
 In `--demo`, select individual messages on one generated page and choose

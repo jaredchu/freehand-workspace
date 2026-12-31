@@ -21,7 +21,6 @@ struct ScheduleDraftView: View {
     @State private var passphrase = ""
     @State private var repeated = ""
     @State private var discard = false
-    @State private var importedSelection = false
     @State private var message: String?
 
     init(book: ScheduleDraftBook, project: String?, now: Date, route: Route) {
@@ -51,11 +50,10 @@ struct ScheduleDraftView: View {
             Divider()
             if book.locked { unlockForm }
             else if let conversation {
-                ScheduleConversationView(source: conversation) { draft in
+                ScheduleConversationView(source: conversation) { imported in
                     guard !book.locked else { return }
                     self.conversation = nil
-                    importedSelection = true
-                    open(ScheduleDraftBook.Editor(previous: nil, saved: false, initial: draft))
+                    open(imported)
                 }
             }
             else if let review {
@@ -86,6 +84,7 @@ struct ScheduleDraftView: View {
             verified = result
         } catch {
             guard !Task.isCancelled, current.id == review?.id else { return }
+            guard current.editor.current else { message = ScheduleConversation.Origin.warning; return }
             switch error {
             case ScheduleDraftCheck.Failure.tooLarge:
                 message = "Preview request exceeds 16 KiB. Go back and shorten the prompt."
@@ -140,15 +139,17 @@ struct ScheduleDraftView: View {
         do {
             if book.persistent { try await book.persist(current, checked: verified) }
             else if !book.save(current) { throw ScheduleDraftStore.Failure.conflict }
-            importedSelection = false
             message = "Saved \(current.proposed.id) · Disabled. No timer changed."
             review = nil
             verified = nil
             editor = nil
-        } catch ScheduleDraftStore.Failure.conflict {
-            message = "Library changed or busy. Copy any edits, cancel, then lock and reopen before reviewing again."
         } catch ScheduleDraftStore.Failure.uncertain {
             message = "Save could not be confirmed. Lock and reopen to check before another edit."
+        } catch where !current.editor.current {
+            message = ScheduleConversation.Origin.warning
+            verified = nil
+        } catch ScheduleDraftStore.Failure.conflict {
+            message = "Library changed or busy. Copy any edits, cancel, then lock and reopen before reviewing again."
         } catch ScheduleDraftStore.Failure.size {
             message = "The encrypted library exceeds 4 MiB. No changes saved."
         } catch {
@@ -208,7 +209,7 @@ struct ScheduleDraftView: View {
                 }.disabled(!canSave(review)).buttonStyle(.borderedProminent)
             } else if let editor {
                 Button("Cancel") {
-                    if importedSelection || value != editor.initial { discard = true } else { dismiss() }
+                    if editor.requiresDiscardConfirmation(value) { discard = true } else { dismiss() }
                 }.keyboardShortcut(.cancelAction)
                 Spacer()
                 let errors = book.errors(value, in: editor)

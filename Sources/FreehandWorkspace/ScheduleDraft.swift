@@ -150,6 +150,17 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
         let previous: ScheduleDraft?
         let saved: Bool
         let initial: ScheduleDraft
+        let origin: ScheduleConversation.Origin?
+
+        init(previous: ScheduleDraft?, saved: Bool, initial: ScheduleDraft, origin: ScheduleConversation.Origin? = nil) {
+            self.previous = previous
+            self.saved = saved
+            self.initial = initial
+            self.origin = origin
+        }
+
+        var current: Bool { origin?.current ?? true }
+        func requiresDiscardConfirmation(_ value: ScheduleDraft) -> Bool { origin != nil || value != initial }
     }
     struct Review {
         let id = UUID()
@@ -220,6 +231,7 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
     }
 
     func errors(_ draft: ScheduleDraft, in editor: Editor) -> [String] {
+        guard editor.current else { return [ScheduleConversation.Origin.warning] }
         var errors = draft.errors
         if let previous = editor.previous {
             if draft.id != previous.id || draft.kind != previous.kind { errors.append("Keep the original job ID and type.") }

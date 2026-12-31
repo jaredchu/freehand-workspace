@@ -32,7 +32,7 @@ struct ScheduleDraftCheck {
 
     init(_ review: ScheduleDraftBook.Review) throws {
         let draft = review.proposed
-        guard draft.errors.isEmpty, let grace = Int(draft.grace), let timeout = Int(draft.timeout) else {
+        guard review.editor.current, draft.errors.isEmpty, let grace = Int(draft.grace), let timeout = Int(draft.timeout) else {
             throw Failure.invalid
         }
         reviewID = review.id
@@ -98,6 +98,7 @@ struct ScheduleDraftCheck {
                          engine: (Data) async throws -> Data = { try await ScheduleCapture.checkDraft($0) }) async throws -> Self {
         var check = try Self(review)
         try check.verify(try await engine(check.input))
+        guard review.editor.current else { throw Failure.invalid }
         check.matched = true
         return check
     }
