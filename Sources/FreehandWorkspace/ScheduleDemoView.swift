@@ -5,6 +5,7 @@ struct ScheduleDemoView: View {
     @Binding var demo: ScheduleDemo
     @Binding var query: String
 
+    @State private var showingHistory = false
     @State private var route: ScheduleDraftView.Route?
     let drafts: ScheduleDraftBook
     var prepare: ScheduleDemo.Prepare = { ScheduleDemo.SampleSession($0) }
@@ -15,6 +16,11 @@ struct ScheduleDemoView: View {
                 Label(demo.project.map { "\($0) schedules" } ?? "Schedules", systemImage: "calendar.badge.clock")
                     .font(WorkspaceType.title)
                 Spacer()
+                if demo.source == .sample {
+                    Button("Run history…", systemImage: "clock.arrow.circlepath") {
+                        showingHistory = true
+                    }.help("Separate native service sample · No job will run")
+                }
                 Picker("Simulated source", selection: Binding(get: { demo.source }, set: { demo.simulate($0) })) {
                     ForEach(ScheduleDemo.Source.allCases, id: \.self) { source in Text(source.rawValue) }
                 }
@@ -51,6 +57,7 @@ struct ScheduleDemoView: View {
                     description: Text("Schedule count and activity unknown. Choose Sample data to return to the demo."))
             }
         }
+        .sheet(isPresented: $showingHistory) { NativeRunMonitor(snapshot: .example) }
         .sheet(item: $route) { route in
             ScheduleDraftView(book: drafts, project: demo.project,
                               now: ScheduleDraft.demoDate.addingTimeInterval(Double(demo.second)), route: route)

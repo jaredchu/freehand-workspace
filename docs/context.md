@@ -20,8 +20,11 @@ for new libraries. Keep old passphrase libraries unchanged. It also includes
 the [native dashboard](../tickets/022-native-schedules.md#native-dashboard),
 separate from Registered, and an [offline claim ledger](../tickets/022-native-schedules.md#offline-runner-kernel).
 A [test-only worker exercise](../tickets/022-native-schedules.md#worker-rehearsal)
-now covers a fixed sleep child, stop intent and uncertain outcomes. Next:
-owner recovery, monitoring and separate grants before any real runner.
+now covers a fixed sleep child, stop intent and uncertain outcomes.
+[Service rehearsal](../tickets/022-native-schedules.md#service-rehearsal) adds
+expiring fixture permits, explicit recovery and a read-only demo history.
+Next: establish a trusted helper identity, runtime isolation, key custody and
+independent stop evidence before any real service or owner controls.
 Keep previous registrations untouched;
 older handoff plans below are historical. No live trials or archive approved.
 

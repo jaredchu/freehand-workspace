@@ -68,13 +68,20 @@ actor NativeRehearsalWorker {
     }
 
     /// Dispatch only the newly returned claim, never a claim read from history.
-    func start(_ approval: RehearsalApproval, at sample: Date) throws -> Ledger.Claim? {
+    /// Reject an already-cancelled submission. After handoff the service owns publication,
+    /// not the caller's Swift task. Cancellation of work is a distinct explicit command.
+    nonisolated func start(_ approval: RehearsalApproval, permit: Ledger.Permit, at sample: Date) async throws -> Ledger.Claim? {
+        try Task.checkCancellation()
+        return try await Task.detached { try await self.accept(approval, permit: permit, at: sample) }.value
+    }
+
+    private func accept(_ approval: RehearsalApproval, permit: Ledger.Permit, at sample: Date) throws -> Ledger.Claim? {
         guard !uncertain else { throw Failure.uncertain }
         guard active == nil else { throw Failure.busy }
         guard try !ledger.clockBehind(approval.id, at: sample) else { throw Failure.clockBehind }
         let claim: Ledger.Claim
         do {
-            guard let next = try ledger.tick(approval.id, at: sample, approval: approval) else { return nil }
+            guard let next = try ledger.tick(approval.id, at: sample, approval: approval, permit: permit) else { return nil }
             claim = next
         } catch let error as Ledger.Failure { throw error }
         catch { uncertain = true; throw Failure.uncertain }
@@ -112,7 +119,11 @@ actor NativeRehearsalWorker {
         return claim
     }
 
-    func cancel(_ claim: Ledger.Claim) throws {
+    nonisolated func cancel(_ claim: Ledger.Claim) async throws {
+        try await Task.detached { try await self.cancelAccepted(claim) }.value
+    }
+
+    private func cancelAccepted(_ claim: Ledger.Claim) throws {
         guard let run = active, run.claim == claim else { throw Failure.notRunning }
         try stop(claim, reason: ContinuousClock.now >= run.deadline ? .timeout : .cancel)
     }

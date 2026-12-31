@@ -53,6 +53,9 @@ The timer changes but the failed run remains. Try **Resume timer…** →
 current sample without retrying. See [timer controls](tickets/014-schedules-demo.md#timer-controls)
 for incomplete changes.
 Only the demo has these controls. Reset restores all sample timers.
+Choose **Run history…** for a separate [read-only service sample](tickets/022-native-schedules.md#service-rehearsal).
+This static history is independent of playback, selection and your real drafts.
+It never starts a job.
 
 To try [disabled drafts](tickets/014-schedules-demo.md#disabled-drafts), choose
 **New schedule…**, or select **Rebuild index** → **Edit as draft…** and

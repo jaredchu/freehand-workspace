@@ -11,7 +11,7 @@ and verification in each ticket before closing it.
 
 - [FW-022 · Native schedules](022-native-schedules.md) — Swift calendar,
   prompt-first CLI, local review, native draft dashboard and offline
-  run claims with a fixed sleep fixture. No live runner.
+  service rehearsal with permit expiry, recovery and sample run history. No live runner.
 - [FW-021 · Ask Freehand](021-ask-freehand.md) — review a pinned sample
   before asking about a scheduled attempt or a short schedule history.
 - [FW-020 · Preview package](020-engine-package.md) — stage the app and test

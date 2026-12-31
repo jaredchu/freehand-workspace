@@ -15,19 +15,37 @@ struct NativeRunLedger {
         let slotUTC: Int64
         let owner: UUID
     }
+    /// Fixture identity only. Not a credential or a real host grant.
+    struct Permit: Codable, Equatable {
+        let id: UUID
+        let issued: Date
+        let expires: Date
+
+        var valid: Bool {
+            let duration = expires.timeIntervalSince(issued)
+            return duration > 0 && duration <= 7 * 86_400 &&
+                (try? NativeRunLedger.minute(issued)) != nil && (try? NativeRunLedger.minute(expires)) != nil
+        }
+        func includes(_ date: Date) -> Bool { date >= issued && date < expires }
+    }
     enum Outcome: String, Codable { case succeeded, failed, cancelled, timedOut }
     enum Stop: String, Codable { case cancel, timeout }
     struct Attempt: Codable, Equatable {
         let claim: Claim
+        var permit: Permit?
         var started: Date?
         var stopRequested: Stop?
         var finished: Date?
         var outcome: Outcome?
+        // Owner acknowledgement is NOT an exit event. Preserve the missing outcome forever.
+        var acknowledged: Date?
+        var open: Bool { outcome == nil && acknowledged == nil }
     }
     private struct Record: Codable {
         let id: UUID
         let rule: CalendarRule
         let approval: RehearsalApproval?
+        var permit: Permit?
         var paused: Bool
         var observedThrough: Int64
         var history: [Attempt] = []
@@ -35,11 +53,24 @@ struct NativeRunLedger {
         var valid: Bool {
             guard rule.schedule != nil, NativeRunLedger.validMinute(observedThrough) else { return false }
             if let approval { guard approval.id == id, approval.rule == rule, approval.valid else { return false } }
+            if let permit { guard approval != nil, permit.valid else { return false } }
             var last: Int64?
             for attempt in history {
                 let slot = attempt.claim.slotUTC
                 guard id == attempt.claim.scheduleID, NativeRunLedger.validMinute(slot), slot <= observedThrough,
-                      slot > (last ?? .min), attempt.outcome != nil || slot == history.last?.claim.slotUTC else { return false }
+                      slot > (last ?? .min), !attempt.open || slot == history.last?.claim.slotUTC else { return false }
+                if let acknowledged = attempt.acknowledged {
+                    guard approval != nil, attempt.outcome == nil, attempt.finished == nil,
+                          let minute = try? NativeRunLedger.minute(acknowledged),
+                          minute >= slot, minute <= observedThrough,
+                          attempt.started.map({ $0 <= acknowledged }) ?? true else { return false }
+                }
+                guard (approval != nil) == (attempt.permit != nil) else { return false }
+                if let grant = attempt.permit {
+                    guard approval != nil, grant.valid,
+                          grant.includes(Date(timeIntervalSince1970: Double(slot))),
+                          !attempt.open || grant == permit || (paused && permit == nil) else { return false }
+                }
                 if approval != nil {
                     guard (attempt.finished == nil) == (attempt.outcome == nil),
                           attempt.started != nil || (attempt.stopRequested == nil &&
@@ -52,7 +83,7 @@ struct NativeRunLedger {
             return true
         }
     }
-    enum Failure: Error { case invalid, missing, unresolved }
+    enum Failure: Error { case invalid, missing, unresolved, unauthorized }
     private var file: EncryptedDraftFile
     private var records: [Record]
 
@@ -102,23 +133,99 @@ struct NativeRunLedger {
 
     func history(_ id: UUID) throws -> [Attempt] { records[try index(id)].history }
 
+    /// A separate explicit decision, only while paused and with no pending attempt.
+    /// A permit never enables the schedule or refreshes its own expiry.
+    mutating func issue(_ approval: RehearsalApproval, at now: Date, expires: Date) throws -> Permit {
+        let i = try index(approval.id), record = records[i]
+        let permit = Permit(id: UUID(), issued: now, expires: expires)
+        guard record.paused, record.approval == approval, record.permit == nil, permit.valid,
+              record.history.last?.open != true, try Self.minute(now) >= record.observedThrough
+        else { throw Failure.unauthorized }
+        var next = records
+        next[i].permit = permit
+        next[i].observedThrough = try Self.minute(now)
+        try persist(next)
+        return permit
+    }
+
+    /// Only between attempts. In flight: cancel through the worker, wait for exit, then revoke.
+    mutating func revoke(_ permit: Permit, id: UUID, at now: Date) throws {
+        let i = try index(id)
+        guard records[i].permit == permit else { throw Failure.unauthorized }
+        guard records[i].history.last?.open != true else { throw Failure.unresolved }
+        try clearPermit(index: i, at: now)
+    }
+
+    private mutating func clearPermit(index i: Int, at now: Date) throws {
+        var next = records
+        next[i].permit = nil
+        next[i].paused = true
+        next[i].observedThrough = max(records[i].observedThrough, try Self.minute(now))
+        guard next[i].valid else { throw Failure.invalid }
+        try persist(next)
+    }
+
+    /// Rehearsal only: an external owner must first establish that the worker and child
+    /// can no longer act. Neither wall time nor the missing exit constitutes that proof.
+    mutating func acknowledgeUnknown(_ reviewed: Attempt, confirmedStopped: Bool, at now: Date) throws {
+        let i = try index(reviewed.claim.scheduleID), record = records[i]
+        let minute = try Self.minute(now)
+        guard confirmedStopped, record.approval != nil, reviewed.open, record.history.last == reviewed,
+              minute >= record.observedThrough else { throw Failure.invalid }
+        var next = records
+        next[i].history[record.history.count - 1].acknowledged = now
+        next[i].paused = true
+        next[i].permit = nil
+        next[i].observedThrough = minute
+        guard next[i].valid else { throw Failure.invalid }
+        try persist(next)
+    }
+
+    func monitor(_ id: UUID, at now: Date) throws -> NativeRunSnapshot {
+        let record = records[try index(id)]
+        guard let approval = record.approval else { throw Failure.invalid }
+        return NativeRunSnapshot(revision: approval.revision, paused: record.paused,
+                                 expires: record.permit?.expires, currentPermit: record.permit?.includes(now) == true, sampled: now,
+                                 clockBehind: try Self.minute(now) < record.observedThrough,
+                                 attempts: record.history.reversed().map(NativeRunSnapshot.Row.init))
+    }
+
     mutating func setPaused(_ paused: Bool, id: UUID, at now: Date) throws {
         let i = try index(id)
         var next = records
-        if !paused, let last = records[i].history.last, last.outcome == nil { throw Failure.unresolved }
+        if !paused {
+            if let permit = records[i].permit { try check(permit, index: i, at: now) }
+            if records[i].history.last?.open == true { throw Failure.unresolved }
+            if records[i].approval != nil && records[i].permit == nil { throw Failure.unauthorized }
+        }
         next[i].paused = paused
         next[i].observedThrough = max(records[i].observedThrough, try Self.minute(now))
         try persist(next)
     }
 
+    private mutating func check(_ permit: Permit, index i: Int, at now: Date) throws {
+        if now >= permit.expires {
+            // Latch expiry observed by a matching resume or dispatch request. Read-only
+            // snapshots do not advance time or make authorization decisions.
+            // The attempt keeps its admission stamp. A concurrent worker must not
+            // overwrite this newer snapshot from an old handle.
+            let open = records[i].history.last?.open == true
+            try clearPermit(index: i, at: now)
+            throw open ? Failure.unresolved : Failure.unauthorized
+        }
+        guard permit.includes(now) else { throw Failure.unauthorized }
+    }
+
     /// Sample the current minute only. A claim is returned only after durable publication.
     /// Reload on conflict. An interrupted publication is never permission to retry a run.
     mutating func tick(_ id: UUID, at now: Date, approval: RehearsalApproval? = nil,
-                       beforePublish: () throws -> Void = {}, afterRename: () -> Void = {}) throws -> Claim? {
+                       permit: Permit? = nil, beforePublish: () throws -> Void = {}, afterRename: () -> Void = {}) throws -> Claim? {
         let i = try index(id), record = records[i], minute = try Self.minute(now)
         guard record.approval == approval else { throw Failure.invalid }
+        if let permit, permit == record.permit { try check(permit, index: i, at: now) }
+        if record.history.last?.open == true { throw Failure.unresolved }
         guard !record.paused else { return nil }
-        if let last = record.history.last, last.outcome == nil { throw Failure.unresolved }
+        guard permit == record.permit, (approval == nil) == (permit == nil) else { throw Failure.unauthorized }
         guard minute > record.observedThrough else { return nil }
         guard let schedule = record.rule.schedule else { throw Failure.invalid }
         var next = records
@@ -129,7 +236,7 @@ struct NativeRunLedger {
             return nil
         }
         let claim = Claim(scheduleID: id, slotUTC: minute, owner: UUID())
-        next[i].history.append(Attempt(claim: claim))
+        next[i].history.append(Attempt(claim: claim, permit: permit))
         try persist(next, beforePublish: beforePublish, afterRename: afterRename)
         return claim
     }
@@ -143,7 +250,7 @@ struct NativeRunLedger {
                                  _ edit: (inout Attempt) throws -> Void) throws {
         let i = try index(claim.scheduleID)
         guard records[i].approval == approval, var last = records[i].history.last,
-              last.claim == claim, last.outcome == nil else { throw Failure.invalid }
+              last.claim == claim, last.open else { throw Failure.invalid }
         try edit(&last)
         var next = records
         next[i].history[records[i].history.count - 1] = last

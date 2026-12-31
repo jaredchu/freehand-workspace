@@ -29,14 +29,15 @@ final class NativeRehearsalWorkerTests: XCTestCase {
 
     private func open() throws -> Ledger { try Ledger.open(path: folder.path, password: key) }
 
-    private func fixture(timeout: String = "10") throws -> (Ledger, RehearsalApproval) {
+    private func fixture(timeout: String = "10") throws -> (Ledger, RehearsalApproval, Ledger.Permit) {
         let sample = draft(timeout: timeout)
         let approval = try XCTUnwrap(RehearsalApproval(reviewed: sample, current: sample))
         var book = try Ledger.open(path: folder.path, password: key, create: true)
         let earlier = slot.addingTimeInterval(-60)
         try book.register(approval, at: earlier)
+        let permit = try book.issue(approval, at: earlier, expires: slot.addingTimeInterval(172800))
         try book.setPaused(false, id: approval.id, at: earlier)
-        return (book, approval)
+        return (book, approval, permit)
     }
 
     private func final(_ worker: Worker, _ claim: Ledger.Claim) async throws -> Ledger.Attempt {
@@ -79,11 +80,11 @@ final class NativeRehearsalWorkerTests: XCTestCase {
     }
 
     func testStaleWorkerMustReloadWithoutDispatch() async throws {
-        let (stale, approval) = try fixture()
+        let (stale, approval, permit) = try fixture()
         var other = try open()
         try other.setPaused(true, id: approval.id, at: slot)
         let worker = Worker(ledger: stale)
-        do { _ = try await worker.start(approval, at: slot); XCTFail() }
+        do { _ = try await worker.start(approval, permit: permit, at: slot); XCTFail() }
         catch Worker.Failure.uncertain {}
         do { _ = try await worker.history(approval.id); XCTFail() }
         catch Worker.Failure.uncertain {}
@@ -91,9 +92,9 @@ final class NativeRehearsalWorkerTests: XCTestCase {
     }
 
     func testExplicitCancelAndWrongOwner() async throws {
-        let (book, approval) = try fixture()
+        let (book, approval, permit) = try fixture()
         let worker = Worker(ledger: book)
-        let result = try await worker.start(approval, at: slot)
+        let result = try await worker.start(approval, permit: permit, at: slot)
         let claim = try XCTUnwrap(result)
         let attempt = try XCTUnwrap(open().history(approval.id).last)
         XCTAssertNotNil(attempt.started)
@@ -107,9 +108,9 @@ final class NativeRehearsalWorkerTests: XCTestCase {
     }
 
     func testTimeoutAndLateStopRace() async throws {
-        let (book, approval) = try fixture(timeout: "1")
+        let (book, approval, permit) = try fixture(timeout: "1")
         let worker = Worker(ledger: book)
-        let result = try await worker.start(approval, at: slot)
+        let result = try await worker.start(approval, permit: permit, at: slot)
         let ended = try await final(worker, XCTUnwrap(result))
         XCTAssertEqual(ended.stopRequested, .timeout)
         XCTAssertEqual(ended.outcome, .timedOut)
@@ -119,9 +120,9 @@ final class NativeRehearsalWorkerTests: XCTestCase {
     }
 
     func testWindowIndependentCompletionAndClockRollback() async throws {
-        let (book, approval) = try fixture()
+        let (book, approval, permit) = try fixture()
         var worker: Worker? = Worker(ledger: book)
-        let result = try await worker?.start(approval, at: slot)
+        let result = try await worker?.start(approval, permit: permit, at: slot)
         XCTAssertNotNil(result)
         worker = nil
         for _ in 0..<30 {
@@ -131,15 +132,15 @@ final class NativeRehearsalWorkerTests: XCTestCase {
         let reopened = try open()
         XCTAssertEqual(try reopened.history(approval.id).last?.outcome, .succeeded)
         let next = Worker(ledger: reopened)
-        do { _ = try await next.start(approval, at: slot.addingTimeInterval(-60)); XCTFail() }
+        do { _ = try await next.start(approval, permit: permit, at: slot.addingTimeInterval(-60)); XCTFail() }
         catch Worker.Failure.clockBehind {}
     }
 
     func testStopSurvivesInterruptionWithoutImplyingOutcome() throws {
-        let (initial, approval) = try fixture()
+        let (initial, approval, permit) = try fixture()
         var ledger = initial
         XCTAssertThrowsError(try ledger.tick(approval.id, at: slot))
-        let claim = try XCTUnwrap(ledger.tick(approval.id, at: slot, approval: approval))
+        let claim = try XCTUnwrap(ledger.tick(approval.id, at: slot, approval: approval, permit: permit))
         XCTAssertThrowsError(try ledger.requestStop(claim, approval: approval, reason: .cancel, at: slot))
         try ledger.started(claim, approval: approval, at: slot)
         XCTAssertThrowsError(try ledger.started(claim, approval: approval, at: slot))
@@ -149,7 +150,7 @@ final class NativeRehearsalWorkerTests: XCTestCase {
         let last = try XCTUnwrap(restored.history(approval.id).last)
         XCTAssertEqual(last.stopRequested, .cancel)
         XCTAssertNil(last.outcome)
-        XCTAssertThrowsError(try restored.tick(approval.id, at: slot.addingTimeInterval(86400), approval: approval))
+        XCTAssertThrowsError(try restored.tick(approval.id, at: slot.addingTimeInterval(86400), approval: approval, permit: permit))
         XCTAssertThrowsError(try restored.finish(claim, outcome: .cancelled, at: slot))
     }
 }

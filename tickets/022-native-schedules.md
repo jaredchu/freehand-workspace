@@ -74,7 +74,8 @@ the local calendar and is strictly later than registration, resume and prior
 observations. There is no missed-minute catch-up. A claim is persisted before
 being returned. Snapshot conflicts require reload; no claim on failure.
 An unresolved claim blocks later work for that ID even after restart. Only
-the corresponding token can record an outcome. The token is a correlation
+the corresponding token can record an outcome. [Acknowledgement](#service-rehearsal)
+records a separate decision, never an outcome. The token is a correlation
 check, not worker authentication. No process liveness or delivery is inferred.
 
 This bounded fixture rewrites the encrypted snapshot (4 MiB total). It assumes
@@ -85,7 +86,7 @@ add an explicit warning and recovery policy before live use. Do not use as a liv
 ledger. No guarantee of exactly-once external side effects. A real worker still
 needs independent permission, identity, timeout, recovery and key handling.
 
-Run `swift test --filter 'NativeScheduleCLITests|NativeRunLedgerTests|NativeRehearsalWorkerTests'` using
+Run `swift test --filter 'NativeScheduleCLITests|NativeRunLedgerTests|NativeRehearsalWorkerTests|NativeServiceRehearsalTests'` using
 synthetic inputs. [CLI tests](../Tests/FreehandWorkspaceTests/NativeScheduleCLITests.swift)
 cover intake, consent separation, redaction and stale updates. [Ledger tests](../Tests/FreehandWorkspaceTests/NativeRunLedgerTests.swift)
 exercise concurrent observers, interrupted claims, outcomes, rollback,
@@ -135,6 +136,57 @@ slot. A pre-rename interruption may leave an encrypted staging file. This was
 not a power-loss or reboot test. Releasing a reference is **not quitting the
 app**. No process-group containment, force-kill policy, unattended key access,
 owner recovery UI or live worker exists yet.
+
+## Service rehearsal
+
+**December 31 · Test-only, not a background installation.** The [Swift wake](../Sources/FreehandWorkspace/NativeServiceRehearsal.swift)
+processes one supplied sample. No daemon, LaunchAgent, timer registration,
+real schedule, Keychain access, script or AI dispatch. The only child is the
+fixed sleep fixture. Neither saving a proposal nor opening History calls the
+worker. Do not use a test ledger across versions or as a real registry.
+
+- **Permit.** The encrypted fixture pins one immutable approval per ID.
+  Issue a separate random permit only while paused, without an open attempt.
+  It lasts at most seven days (a rehearsal bound, not product policy).
+  Resume is separate. Matching identity, approval, time window and fresh
+  publication are required for a worker claim. The sample clock is trusted;
+  this does not establish secure time. Expiry seen on a matching tick or
+  resume clears permission and pauses on successful publication, even with
+  a pending attempt. The attempt retains its admission stamp. A stale worker
+  cannot publish over this change; without fresh terminal evidence the result
+  stays unknown. A read-only
+  snapshot does not latch expiry. No auto-renewal. Revoke between attempts;
+  for in-flight work request a stop first and inspect the result. Expiration
+  gates admission, not the lifetime of an accepted run. Use fresh test
+  fixtures: older rehearsal attempts without permit stamps are rejected.
+- **Execution.** A cancelled submission can fail before handoff. Accepted
+  start and explicit stop commands publish independently of the client task's
+  cancellation. The helper must stay alive to await the receipt. The completion
+  poll has a ten-second budget for this three-second fixture, not a hard kill
+  deadline. An error or a lost reply never authorizes another attempt.
+- **Recovery.** On restart, an unfinished attempt blocks new work. Do not
+  infer termination from timeout, absence of UI, a PID or a stop request.
+  After independent confirmation that worker and child cannot act, an owner
+  may acknowledge the exact reviewed attempt as unknown. This is a simulated
+  assertion in tests, not an authenticated operator or liveness check. A
+  changed record or stale writer cannot overwrite a later result. One write
+  records review time, keeps the outcome and finish absent, clears the permit,
+  pauses and advances the observed minute. Reopen after any uncertain write.
+  Require fresh permission and separate resume for future slots only.
+- **Read-only monitor.** In **--demo → Schedules → Sample data → Run history…**
+  inspect an independent, static UTC example. It is not linked to the selected
+  job or Play demo. [The view](../Sources/FreehandWorkspace/NativeRunMonitor.swift)
+  uses the same projection as the fixture ledger. It receives neither worker
+  tokens nor permit IDs. Recorded starts do not prove current liveness.
+
+[Tests](../Tests/FreehandWorkspaceTests/NativeServiceRehearsalTests.swift)
+cover expired and revoked permits, stale writers, explicit owner confirmation,
+late results, clock rollback and client cancellation. A private process harness
+opened the monitor on a synthetic ledger, then closed the observer window and
+exited that process before the independent helper finished. A fresh reader saw
+success. In a separate trial abrupt helper exit left the next sample blocked.
+This is not a test of installed Workspace quit, reboot, login, power loss or
+control of descendants. No actual recovery or activation controls are shipped.
 
 ## Native dashboard
 
@@ -266,10 +318,10 @@ one fictional agent and one script in memory. No real timer or AI was used.
 
 ## Proposed next steps
 
-1. Specify owner resolution of uncertain attempts without replay and show
-   rehearsal history in a read-only monitoring fixture. Design a separate
-   revocable grant, key custody and process isolation for actual execution.
-   Never backfill on activation or resume. Keep dispatch gated separately.
+1. Specify helper signing and authentication, key custody separate from the
+   draft library, process containment and verifiable stop evidence. A fixture
+   permit is not an execution grant. Test these before owner controls or
+   live dispatch. Never backfill on activation or resume.
 2. A background Swift runner, independent of the window, would start a fresh
    Freehand CLI session for an agent, or a separately approved executable with
    explicit arguments for a script. No shell interpolation, silent repinning
