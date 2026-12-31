@@ -15,7 +15,8 @@ and verification in each ticket before closing it.
   [Preview helper check](022-native-schedules.md#preview-helper-check) runs only sleep.
   [Execution authorization](022-native-schedules.md#execution-authorization-rehearsal)
   is an offline rehearsal. [Local signing](022-native-schedules.md#local-signing-experiment)
-  worked with disposable XPC fixtures only. No live runner.
+  worked with disposable XPC fixtures. [Local-only upgrade tests](022-native-schedules.md#local-identity-and-upgrades)
+  found no silent ad hoc draft handoff. No enrollment or live runner.
 - [FW-021 · Ask Freehand](021-ask-freehand.md) — review a pinned sample
   before asking about a scheduled attempt or a short schedule history.
 - [FW-020 · Preview package](020-engine-package.md) — stage the app and test

@@ -351,6 +351,98 @@ key, authenticate the user, protect outbound data before verification, or
 grant execution permission. Test actual service transport and key custody
 separately. No long-lived signing identity has been approved or retained.
 
+## Local identity and upgrades
+
+**December 31 · Owner direction.** Use local-only signing on this Mac; no
+paid developer account required. This selects the architecture, **not** a
+permanent key, installation, migration or execution grant. The current
+packager still signs ad hoc. No change to installed apps or user libraries.
+
+### Proposed enrollment and Install After Quit gates
+
+- **Bootstrap outside the candidate.** The owner verifies the signing tool,
+  source revision, first app and helper, then confirms the SHA-256 of the
+  leaf certificate's DER from the provisioning ceremony. Keep that pin, role
+  IDs and an authenticated, monotonic build record outside the replaceable
+  pair. Refuse missing, stale or conflicting records. An independent trusted
+  store for this record remains to be built; a mutable file in the same
+  account cannot defend against a hostile account. No system trust change.
+- **Restrict signing.** Generate a non-exportable key in a dedicated locked
+  signing store. Require owner presence and a restricted signing operation
+  over the exact reviewed build. Do not grant unattended access to a general
+  signing tool, the CLI, app or helper. Keep signing, draft and execution keys
+  separate. No signing from a job. Prove these controls on macOS first.
+- **Stage, verify, then swap.** Sign the exact helper first, seal its CDHash
+  into the app, then sign the app. Bind the release record to both final
+  executable hashes, roles, certificate, reviewed source and build sequence.
+  Before swapping, quiesce both processes, block dispatch and retain a verified
+  backup. Reject unexpected relaunches, links, extra code, entitlements or
+  version regressions. Verify the immutable staged pair and reverify after
+  replacement before publishing the new record. On interruption or uncertainty
+  remain stopped. Do not trust a pin chosen by the incoming app.
+- **Existing drafts are a cutover gate.** Preserve the original signed bytes,
+  library and Keychain item. Verify access with the original binary first.
+  Require an explicit owner-mediated transition and validate reopening the
+  same revisions under the new identity. No automatic ACL edits, key export,
+  reset, overwrite, deletion or silent fallback. If denied, stop and retain
+  the old reader. Restoring files alone is not Keychain recovery.
+- **Loss, expiry or rotation.** Stop upgrades and dispatch on lost trust;
+  revoke grants, reconcile uncertain attempts and require fresh enrollment
+  and independent approval of the replacement. For planned rotation, verify
+  both old and new identities before retiring the old reader. Never endorse
+  a successor solely through a compromised signer. Rollback requires explicit
+  approval of an exact previously verified pair in a new record; never roll
+  the ledger or sequence back, replay work or restore grants from backup.
+
+### Offline pair check
+
+[CheckLocalPreview.swift](../Packaging/CheckLocalPreview.swift) is a separate
+lab tool, **not** an installer, updater, runtime policy or service endpoint.
+Compile with `swiftc Packaging/CheckLocalPreview.swift -o "$LAB/check"`.
+Supply the absolute path of a disposable, thin arm64 Preview followed by
+three lowercase SHA-256 hex strings: expected leaf DER, signed main file,
+signed helper file. Use trusted independent expectations. Do not bootstrap
+trust by hashing a candidate. Run only in a private, stable, link-free staging
+tree from the [Preview builder](../Packaging/stage_preview.py). It checks
+static signature validity, exact role IDs, both leaf pins, executable digests,
+app metadata and embedded helper binding. It does not secure paths against
+replacement, enforce a build counter, inspect entitlements, establish PKI
+trust or protect against a malicious builder. No automatic install on success.
+
+**Observed on macOS 27.3.1 arm64 in two disposable labs.** A private harness
+re-signed staged Release copies. The second package changed bundle version and
+used the same helper source recompiled without optimization. Both packages
+passed; the earlier pair against newer hashes, ad hoc pair, wrong expected
+leaf, separately substituted app or helper signer, wrong helper ID, stale
+helper binding and changed sealed resource all failed (10 cases). The harness
+used fixture-derived hashes to isolate checks, not an independent release
+record. The re-signed Release CLI also returned a synthetic preview.
+
+For Keychain tests the host compiled Workspace sources with a private test
+entry point and scoped the draft adapter to an **explicitly unlocked**
+disposable file Keychain. Interaction was disabled. No user library or
+login Keychain item was tested. The app used the native encrypted store and
+[real constrained helper probe](../Sources/FreehandWorkspace/NativeHelper.swift)
+with the fixed sleep child on creation and successful same-signer upgrade.
+Each swap reused the same paths. Both CDHashes changed on each initial upgrade.
+
+| Synthetic draft reader | Observed without UI |
+| --- | --- |
+| Local A → updated A | Reopened the same plan; both sleep probes passed |
+| Updated A → B, same role | Keychain denied read (−25293) |
+| B → signed A again | Reopened |
+| Ad hoc → local signer | Keychain denied read (−25293) |
+| Restore exact ad hoc reader | Reopened |
+
+The encrypted file digest stayed unchanged after creation in each sequence.
+The host removed both temporary Keychains and signed fixtures per completed
+lab; default Keychain and search list matched baseline after cleanup. An
+initial signing command failed before packaging; its temporary signing store
+was removed. These results do not prove that interaction would recover access,
+that all older builds have equivalent ACLs, or that a service can read keys
+while logged out or locked. The helper did not read a draft key. No actual
+service XPC, production signer custody or background dispatch was tested.
+
 ## Native dashboard
 
 Local **Schedules** starts on **Native**. The [dashboard](../Sources/FreehandWorkspace/NativeDashboard.swift)
@@ -481,8 +573,9 @@ one fictional agent and one script in memory. No real timer or AI was used.
 
 ## Proposed next steps
 
-1. Decide whether to adopt [local signing](#local-signing-experiment),
-   test the actual service and provision helper-only keys separately from drafts: no draft key handoff,
+1. Rehearse the owner-mediated [ad hoc transition](#local-identity-and-upgrades)
+   with disposable data. Test signer custody, actual service authentication
+   and helper-only keys separately from drafts: no draft key handoff,
    silent key creation on failed reads or real grants in the probe. Design
    containment and independently verifiable stop evidence for descendants. A fixture
    permit is not an execution grant. Test these before owner controls or

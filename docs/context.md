@@ -29,9 +29,12 @@ checks build consistency, not host authority. [Authorization tests](../tickets/0
 exercise anonymous XPC rejection and a separate encrypted grant fixture.
 A [local signing experiment](../tickets/022-native-schedules.md#local-signing-experiment)
 verified a disposable pinned XPC pair across rebuilds, not Workspace service
-activation. No trusted team or permanent local signer configured. Next: agree
-on local enrollment and rotation, test actual service identity, isolate execution
-keys and verify process-tree shutdown. No live dispatch.
+activation. Owner chose [local-only signing](../tickets/022-native-schedules.md#local-identity-and-upgrades).
+An isolated draft reopened across same-signer builds, but a local signer could
+not silently read the ad hoc fixture. Next: rehearse owner-mediated access and
+restricted signer custody before any enrollment. Actual service identity,
+execution key isolation and process-tree shutdown remain open. No permanent
+identity or live dispatch.
 Keep previous registrations untouched;
 older handoff plans below are historical. No live trials or archive approved.
 
