@@ -58,7 +58,9 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
 
     private var validTime: Bool { at.range(of: #"\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z"#, options: .regularExpression) != nil }
 
-    var effectivePrompt: String {
+    var effectivePrompt: String { Self.normalizedPrompt(prompt) }
+
+    static func normalizedPrompt(_ prompt: String) -> String {
         prompt.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{1c}"..."\u{1f}")))
     }
@@ -224,7 +226,8 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
             if previous.fields.map(\.value) == draft.fields.map(\.value) { errors.append("Make a change to review.") }
         } else if reserved.contains(draft.id) { errors.append("That ID belongs to a sample timer.") }
         if drafts.first(where: { $0.id == draft.id }) != (editor.saved ? editor.previous : nil) {
-            errors.append("Draft ID already used or changed. Reopen the current draft.")
+            errors.append(editor.previous == nil ? "Draft ID already used. Choose a different Job ID."
+                          : "Draft changed. Reopen the current draft.")
         }
         return errors
     }

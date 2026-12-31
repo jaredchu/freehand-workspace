@@ -21,6 +21,7 @@ struct ScheduleDraftView: View {
     @State private var passphrase = ""
     @State private var repeated = ""
     @State private var discard = false
+    @State private var importedSelection = false
     @State private var message: String?
 
     init(book: ScheduleDraftBook, project: String?, now: Date, route: Route) {
@@ -53,6 +54,7 @@ struct ScheduleDraftView: View {
                 ScheduleConversationView(source: conversation) { draft in
                     guard !book.locked else { return }
                     self.conversation = nil
+                    importedSelection = true
                     open(ScheduleDraftBook.Editor(previous: nil, saved: false, initial: draft))
                 }
             }
@@ -138,6 +140,7 @@ struct ScheduleDraftView: View {
         do {
             if book.persistent { try await book.persist(current, checked: verified) }
             else if !book.save(current) { throw ScheduleDraftStore.Failure.conflict }
+            importedSelection = false
             message = "Saved \(current.proposed.id) · Disabled. No timer changed."
             review = nil
             verified = nil
@@ -205,7 +208,7 @@ struct ScheduleDraftView: View {
                 }.disabled(!canSave(review)).buttonStyle(.borderedProminent)
             } else if let editor {
                 Button("Cancel") {
-                    if value != editor.initial { discard = true } else { dismiss() }
+                    if importedSelection || value != editor.initial { discard = true } else { dismiss() }
                 }.keyboardShortcut(.cancelAction)
                 Spacer()
                 let errors = book.errors(value, in: editor)

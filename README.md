@@ -68,6 +68,10 @@ check the question and reply at turn 9,980 and choose a sample document.
 Check the prompt, then **Use in draft**. Edit the proposed settings before
 reviewing and saving. This action is not available on local sessions.
 
+Try **Orchard → Check the release build** for a [mixed sample](tickets/014-schedules-demo.md#mixed-content).
+Select the question and the Swift block but not the Markdown reply. The
+preview should show just those two messages. Code stays text, not a script.
+
 The demo uses generated sessions. It never reads your history or starts Freehand.
 Quit with **⌘Q** before switching to local mode.
 

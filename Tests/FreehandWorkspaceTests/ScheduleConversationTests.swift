@@ -1,4 +1,5 @@
 import XCTest
+import FreehandCore
 @testable import FreehandWorkspace
 @testable import ScheduleBridge
 
@@ -61,7 +62,7 @@ final class ScheduleConversationTests: XCTestCase {
     }
 
     func testEditReviewSaveAndCollisionWithoutTranscript() throws {
-        let single = Conversation.examples[3]
+        let single = Conversation.releaseBuild
         var source = ScheduleConversation(single, turns: 1...1)
         source.selected = [source.messages[0].id]
         source.reads = ["context.md"]
@@ -78,7 +79,10 @@ final class ScheduleConversationTests: XCTestCase {
         XCTAssertEqual(request.content, draft.prompt)
         XCTAssertTrue(request.toml.contains("enabled = false"))
         XCTAssertTrue(request.toml.contains("read_files = [\"context.md\"]"))
-        for excluded in [single.title, single.reply(at: 1), "README.md", "allow_user_commands", "write_files"] {
+        for reply in source.messages where !source.selected.contains(reply.id) {
+            XCTAssertFalse(request.content.contains(reply.text))
+        }
+        for excluded in [single.title, "README.md", "allow_user_commands", "write_files"] {
             XCTAssertFalse(String(decoding: input, as: UTF8.self).contains(excluded))
         }
         XCTAssertTrue(book.save(review))
@@ -108,15 +112,109 @@ final class ScheduleConversationTests: XCTestCase {
             throw XCTSkip("Set WORKSPACE_TEST_PREVIEW to a trusted staged Preview app")
         }
         let resources = try XCTUnwrap(Bundle(path: path)?.resourceURL)
-        var source = ScheduleConversation(harbor, turns: 9961...9980)
-        source.selected = [source.messages[38].id, source.messages[39].id]
+        let pages = [ScheduleConversation(harbor, turns: 9961...9980), ScheduleConversation(.releaseBuild, turns: 1...1)]
+        for var source in pages {
+            source.selected = Set(source.messages.suffix(2).map(\.id))
+            source.reads = ["context.md"]
+            let draft = try XCTUnwrap(source.proposal)
+            let book = ScheduleDraftBook(folder: nil)
+            let review = try XCTUnwrap(book.review(draft, in: book.new(project: nil), now: ScheduleDraft.demoDate))
+            let matched = try await ScheduleDraftCheck.validate(review) { try ScheduleCapture.checkDraft($0, resources: resources) }
+            XCTAssertTrue(matched.matched)
+            XCTAssertEqual(matched.reviewID, review.id)
+            XCTAssertTrue(book.drafts.isEmpty)
+        }
+    }
+}
+
+extension ScheduleConversationTests {
+    func testMixedPageOnlyOffersExplicitTextWithIndependentIdentities() throws {
+        let sample = Conversation.releaseBuild
+        var source = ScheduleConversation(sample, turns: 1...1)
+        XCTAssertEqual(source.excluded, 10)
+        XCTAssertEqual(source.messages.map(\.text), [sample.request(at: 1), "**Release notes**\n- Tóm tắt thay đổi.",
+                                                    "```swift\nlet ready = true\n```"])
+        XCTAssertEqual(source.messages.map(\.role), [.request, .reply, .reply])
+        XCTAssertEqual(Set(source.messages.map(\.id)).count, 3)
+        XCTAssertTrue(source.selected.isEmpty)
+        XCTAssertTrue(source.reads.isEmpty)
+        source.reads = ["README.md"]
+        for message in source.messages {
+            source.selected = [message.id]
+            XCTAssertEqual(source.proposal?.prompt, message.text)
+        }
+        let old = source.selected
+        var reopened = ScheduleConversation(sample, turns: 1...1)
+        reopened.selected = old
+        reopened.reads = source.reads
+        XCTAssertNil(reopened.prompt)
+        XCTAssertNil(reopened.proposal)
+        source.selected.insert(.init(page: source.messages[0].id.page, turn: 1, position: 3))
+        XCTAssertNil(source.proposal, "A tool position cannot be smuggled into a valid selection")
+    }
+
+    func testIneligibleRecordsHaveNoTextFallback() throws {
+        let rejected: [ScheduleSampleEvent] = [
+            .init(kind: "system", text: "hidden"), .init(kind: "developer", text: "hidden"),
+            .init(kind: "assistant", context_only: true), .init(kind: "user", text: "hidden", context_only: true),
+            .init(kind: "assistant", text: "partial", truncated: true),
+            .init(kind: "assistant", text: "caption", attachments: ["file"]),
+            .init(kind: "user", metadata: "not a message"), .init(kind: "assistant", text: " \t\r\n"),
+            .init(kind: "user", text: "\u{001B}[31m"), .init(kind: "assistant", text: "a\u{202E}b"),
+            .init(kind: "assistant", text: "a\0b"), .init(kind: "user", text: "<context>unclosed"),
+            .init(kind: "user", text: "  <CONTEXT>hidden</CONTEXT>visible"),
+            .init(kind: "assistant", text: "visible\n<context>extra</context>"),
+            .init(kind: "user", text: String(repeating: "a", count: 65537))
+        ]
+        for event in rejected { XCTAssertNil(event.message(page: UUID(), turn: 1, position: 0)) }
+        for hidden in ["\u{200B}", "\u{200C}", "\u{200D}", "\u{E0061}", "\u{FE0F}", "\u{00AD}", "\u{FEFF}"] {
+            let event = ScheduleSampleEvent(kind: "assistant", text: "a\(hidden)b")
+            XCTAssertNil(event.message(page: UUID(), turn: 1, position: 0))
+        }
+        let queued = ScheduleSampleEvent(kind: "user", text: "  first\r\n\tsecond \n", queued: true)
+        XCTAssertEqual(queued.message(page: UUID(), turn: 1, position: 1)?.text, "first\n\tsecond")
+    }
+
+    func testEveryNonemptyMixedSelectionMatchesReviewAndPayloadByteForByte() throws {
+        let book = ScheduleDraftBook(folder: nil)
+        var source = ScheduleConversation(Conversation.releaseBuild, turns: 1...1)
         source.reads = ["context.md"]
-        let draft = try XCTUnwrap(source.proposal)
-        let book = ScheduleDraftBook()
-        let review = try XCTUnwrap(book.review(draft, in: book.new(project: nil), now: ScheduleDraft.demoDate))
-        let matched = try await ScheduleDraftCheck.validate(review) { try ScheduleCapture.checkDraft($0, resources: resources) }
-        XCTAssertTrue(matched.matched)
-        XCTAssertEqual(matched.reviewID, review.id)
+        for mask in 1...7 {
+            let picked = source.messages.enumerated().filter { mask & (1 << $0.offset) != 0 }.map(\.element)
+            source.selected = Set(picked.reversed().map(\.id))
+            let expected = Data(picked.map(\.text).joined(separator: "\n\n").utf8)
+            let draft = try XCTUnwrap(source.proposal)
+            let review = try XCTUnwrap(book.review(draft, in: book.new(project: nil), now: ScheduleDraft.demoDate))
+            let input = try ScheduleDraftCheck(review).input
+            let payload = try JSONDecoder().decode(ScheduleDraftCheck.Request.self, from: input)
+            XCTAssertEqual(Data(try XCTUnwrap(source.prompt).utf8), expected)
+            XCTAssertEqual(Data(review.proposed.prompt.utf8), expected)
+            XCTAssertEqual(Data(payload.content.utf8), expected)
+            XCTAssertFalse(String(decoding: input, as: UTF8.self).contains("HIDDEN-"))
+            XCTAssertTrue(payload.toml.contains("enabled = false"))
+        }
         XCTAssertTrue(book.drafts.isEmpty)
+    }
+
+    func testSyntheticJournalReaderVisibilityIsNotImportPermission() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let directory = root.appendingPathComponent("sessions/fixture")
+        let log = directory.appendingPathComponent("log")
+        try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sample = Conversation.releaseBuild
+        var journal = Data()
+        for event in sample.sampleEvents(at: 1) {
+            journal.append(try JSONEncoder().encode(event))
+            journal.append(10)
+        }
+        try journal.write(to: log.appendingPathComponent("journal.jsonl"))
+        let index = try JournalReader.index(sessionDirectory: directory.path)
+        let visible = try JournalReader.messages(index, range: 0..<index.entries.count, sessionDirectory: directory.path)
+        XCTAssertTrue(visible.contains { $0.text == "HIDDEN-CAPTION" })
+        XCTAssertFalse(visible.contains { $0.text == "HIDDEN-OUTPUT" })
+        let offered = ScheduleConversation(sample, turns: 1...1).messages.map(\.text)
+        XCTAssertFalse(offered.contains("HIDDEN-CAPTION"))
+        XCTAssertEqual(visible.map(\.text).filter { !$0.isEmpty && $0 != "HIDDEN-CAPTION" }, offered)
     }
 }

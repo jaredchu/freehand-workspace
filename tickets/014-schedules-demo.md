@@ -70,7 +70,7 @@ uses the current page only (up to 20 turns). It starts with no messages or
 sample documents selected. Each question and answer has its own checkbox.
 Messages appear newest first, but the literal prompt follows conversation
 order, with a blank line between selections. **Clear** clears the messages.
-Cancel and reopen to start over. Nothing reads a local transcript, contacts a
+Cancel the picker and reopen to start over. Nothing reads a local transcript, contacts a
 provider or copies the rest of a conversation into a draft.
 
 Check at least one sample document and one message, then **Use in draft**.
@@ -91,6 +91,42 @@ selected, in memory and in an opt-in encrypted Preview fixture. With SwiftUI
 `List` the synthetic second click was missed twice; the bounded scroll stack
 uses independent checkboxes. Recheck both click orders and the saved text
 before reconsidering a selectable list.
+
+## Mixed content
+
+**Demo only · December 31.** Choose **Orchard → Check the release build →
+Create schedule…**. [Generated records](../Sources/FreehandWorkspace/ScheduleSamplePage.swift)
+model one user question, a Vietnamese Markdown reply and a fenced Swift reply
+within a single turn. Ten other events are excluded before the demo displays
+the page. No raw content or paths from them enter the picker. Each checkbox
+uses the page instance, turn and record position, not just role and turn.
+Reopening starts with no selections. After **Use in draft**, cancelling now
+asks before discarding even an unedited import. A duplicate new ID prompts
+for a different ID, not an overwrite.
+
+- Only whole user/assistant text records are eligible. No tool calls,
+  results, terminal events, images, attachments (including captions),
+  reasoning, context-only, truncated, unknown or metadata records. Extra
+  metadata on an accepted message is not part of its text. Reject context
+  markers, Unicode format and default-ignorable scalars, and control codes
+  other than tab and line breaks. This conservative demo policy also rejects
+  legitimate joiners and variation selectors (including some emoji) instead
+  of silently changing what would be saved.
+- Each candidate uses the draft's line-ending normalization and outer
+  whitespace trimming **before** preview. Markdown and code stay literal.
+  This does not detect secrets or commands quoted in ordinary prose. Read
+  the text before saving; this is not a general-purpose redactor.
+- [Tests](../Tests/FreehandWorkspaceTests/ScheduleConversationTests.swift)
+  compare all seven nonempty combinations byte for byte through the review
+  and request payload. A separate temporary synthetic journal is read by
+  [JournalReader](../Sources/FreehandCore/Journal.swift): the caption remains
+  visible there, so flattened History text alone is not an import source.
+  The demo uses in-memory events, not an adapter for a real journal format.
+  Offscreen SwiftUI selected code before the question, skipped the Markdown
+  reply and saved only the two selected messages with one sample read in
+  both memory and an opt-in encrypted fixture. After importing without edits,
+  **Cancel → Keep editing** retained the form with an empty draft book;
+  another **Cancel → Discard** closed it with the book still empty.
 
 ## Preview engine check
 

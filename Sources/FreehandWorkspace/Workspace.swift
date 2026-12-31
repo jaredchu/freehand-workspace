@@ -135,16 +135,17 @@ struct Conversation: Identifiable, Hashable {
     var effort: String { project == "Orchard" ? "medium" : "low" }
 
     func request(at turn: Int) -> String {
-        if turns == 1 { return "Summarize release readiness from the sample notes." }
+        if self == Self.releaseBuild { return "Summarize release readiness from the sample notes." }
         if turns == 10_000 && turn == 9_980 { return "Explain the preview delay and suggest one fix." }
         return "Run preview check"
     }
 
+    static let releaseBuild = Conversation(project: "Orchard", title: "Check the release build", turns: 1)
     static let examples = [
         Conversation(project: "Harbor", title: "Trace the preview delay", turns: 10_000),
         Conversation(project: "Harbor", title: "Fix the preview delay", turns: 42),
         Conversation(project: "Orchard", title: "Trace the preview delay", turns: 13),
-        Conversation(project: "Orchard", title: "Check the release build", turns: 1)
+        releaseBuild
     ]
 
     func reply(at turn: Int) -> String {
@@ -165,22 +166,32 @@ struct History: View {
     private var first: Int { max(1, last - size + 1) }
 
     var body: some View {
+        let current = ScheduleConversation(session, turns: first...last)
         VStack(spacing: 0) {
             HStack {
                 ConversationHeading(project: session.project, title: session.title)
                 Spacer()
                 Text("SAMPLE DATA").font(WorkspaceType.badge).foregroundStyle(.orange)
                 Button("Create schedule…", systemImage: "calendar.badge.plus") {
-                    route = ScheduleDraftView.Route(editor: nil, conversation: ScheduleConversation(session, turns: first...last))
+                    route = ScheduleDraftView.Route(editor: nil, conversation: current)
                 }.fixedSize().help("Create schedule from sample messages…")
             }.padding()
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if current.excluded > 0 {
+                        Text("Mixed sample · \(current.excluded) non-importable events hidden")
+                            .foregroundStyle(.secondary)
+                    }
                     ForEach(first...last, id: \.self) { turn in
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("#\(turn)  ›  \(session.request(at: turn))").foregroundStyle(.mint)
-                            Text(session.reply(at: turn))
+                            ForEach(current.messages.filter { $0.id.turn == turn }, id: \.id.position) { message in
+                                if message.role == .request {
+                                    Text(verbatim: "#\(turn)  ›  \(message.text)").foregroundStyle(.mint)
+                                } else {
+                                    Text(verbatim: message.text)
+                                }
+                            }
                         }
                     }
                 }

@@ -9,12 +9,18 @@ desktop workspace.
 
 ## Next session
 
+**December 31 · [Mixed content](../tickets/014-schedules-demo.md#mixed-content).**
+The Orchard release demo offers three independently selectable messages
+from thirteen invented events. No local history connection. The synthetic
+journal test shows why displayed text alone is not import permission: a
+caption can survive without its attachment flag. Proposed next: test
+preserving eligibility and invalidating stale selections across re-reads
+and rewinds on disposable journal fixtures before any real-session trial.
+
 **December 31 · [Conversation drafts](../tickets/014-schedules-demo.md#conversation-drafts).**
 In `--demo`, select individual messages on one generated page and choose
 sample read access. Review the editable document-agent draft before saving.
-No local sessions or inherited permissions. Proposed next: exercise a
-separate text-only selection boundary with synthetic mixed-content fixtures
-before considering any connection to local history.
+No local sessions or inherited permissions.
 
 **December 31 · [Encrypted Preview library](../tickets/014-schedules-demo.md#encrypted-preview-library).**
 Preview `--demo` can opt into a private, passphrase-protected folder for

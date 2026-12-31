@@ -5,16 +5,18 @@ struct ScheduleConversation {
     struct Message: Identifiable {
         enum Role: String { case request = "You", reply = "Freehand" }
         struct ID: Hashable {
-            let conversation: String
+            let page: UUID
             let turn: Int
-            let role: Role
+            let position: Int
         }
         let id: ID
+        let role: Role
         let text: String
     }
 
     let project, model, effort: String
     let messages: [Message]
+    let excluded: Int
     var selected: Set<Message.ID> = []
     var reads: Set<String> = []
 
@@ -25,12 +27,23 @@ struct ScheduleConversation {
         guard turns.lowerBound >= 1, turns.upperBound <= sample.turns,
               turns.upperBound - turns.lowerBound < Conversation.pageSize else {
             messages = []
+            excluded = 0
             return
         }
-        messages = turns.flatMap { turn -> [Message] in
-            [Message(id: .init(conversation: sample.id, turn: turn, role: .request), text: sample.request(at: turn)),
-             Message(id: .init(conversation: sample.id, turn: turn, role: .reply), text: sample.reply(at: turn))]
+        let page = UUID()
+        var visible: [Message] = []
+        var skipped = 0
+        for turn in turns {
+            for (position, event) in sample.sampleEvents(at: turn).enumerated() {
+                if let message = event.message(page: page, turn: turn, position: position) {
+                    visible.append(message)
+                } else {
+                    skipped += 1
+                }
+            }
         }
+        messages = visible
+        excluded = skipped
     }
 
     // Selection order never changes prompt order. Use the same literal text for preview and import.
@@ -56,14 +69,19 @@ struct ScheduleConversationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Select messages from this page · newest first").font(.headline)
-            Text("Only checked text becomes the prompt. Replies may contain old results. No transcript, tools or permissions are imported.")
-                .foregroundStyle(.secondary)
+            if source.excluded > 0 {
+                Text("\(source.excluded) events excluded · No tool output, attachments or internal data. Check selected text for sensitive details.")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Only checked text becomes the prompt. Replies may contain old results. No transcript, tools or permissions are imported.")
+                    .foregroundStyle(.secondary)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(source.messages.reversed()) { message in
                         Toggle(isOn: membership(message.id, in: $source.selected)) {
                             HStack(alignment: .firstTextBaseline) {
-                                Text("#\(message.id.turn) · \(message.id.role.rawValue)")
+                                Text("#\(message.id.turn) · \(message.role.rawValue)")
                                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                     .frame(width: 115, alignment: .leading)
                                 Text(verbatim: message.text).fixedSize(horizontal: false, vertical: true)
