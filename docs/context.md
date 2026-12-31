@@ -9,11 +9,12 @@ desktop workspace.
 
 ## Next session
 
-**December 31 · [Offline timer controls](../tickets/014-schedules-demo.md#offline-engine-check).**
-The Swift confirmation and Python toggle path now meet in tests with fake
-launchd. The demo remains in memory. Local Schedules still cannot change
-timers. Next: seek separate permission for one disposable host fixture and
-its cleanup. No real timer, installation or migration changes.
+**December 31 · [One disposable LaunchAgent](../tickets/014-schedules-demo.md#single-agent-check).**
+The Python engine paused, recovered and resumed one inert service on macOS.
+The service and files were removed; its unique label retains an enabled
+override, not a loaded timer. The Swift connection still exists only in tests.
+Next: exercise the actual confirmation UI against a disposable backend,
+including missing replies. No installation, activation or migration approval.
 
 **December 31 · [Ask Freehand](../tickets/021-ask-freehand.md).** In local
 Schedules, pin a run or schedule sample and review before each explicit send.

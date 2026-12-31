@@ -149,3 +149,60 @@ class ControlTests(unittest.TestCase):
             fake.loaded, fake.disabled = True, False
             self.assertEqual(confirm().outcome, "refused")
             self.assertEqual(fake.mutations(), ["enable", "bootstrap"])
+
+    def test_interrupt_escapes_after_enable_and_consumes_confirmation(self):
+        with fixture("snapshot") as (fake, _):
+            confirm = ls.review_change("snapshot", "resume")
+
+            def interrupt():
+                raise KeyboardInterrupt()
+
+            fake.on_enable = interrupt
+            with self.assertRaises(KeyboardInterrupt):
+                confirm()
+            self.assertEqual(confirm().outcome, "refused")
+            self.assertEqual(fake.mutations(), ["enable"])
+            self.assertEqual(ls.probe(ls.checked_entry("snapshot")), ls.Probe(False, None, False, False))
+
+    def test_enable_error_with_observed_override_is_not_retried(self):
+        with fixture("snapshot") as (fake, _):
+            confirm = ls.review_change("snapshot", "resume")
+
+            def lose_reply(*args):
+                reply = fake(*args)
+                return (-1, "") if args[0] == "enable" else reply
+
+            with patch.object(ls, "launchctl", lose_reply):
+                result = confirm()
+            self.assertEqual(result, ls.ChangeResult("verified", ls.Probe(True, True, False, False)))
+            self.assertEqual(fake.mutations(), ["enable", "bootstrap"])
+
+    def test_unload_failure_leaves_disabled_but_loaded(self):
+        with fixture("catalog") as (fake, _):
+            confirm = ls.review_change("catalog", "pause")
+
+            def reject_unload(*args):
+                if args[0] == "bootout":
+                    fake.calls.append(args)
+                    return 5, ""
+                return fake(*args)
+
+            with patch.object(ls, "launchctl", reject_unload):
+                result = confirm()
+            self.assertEqual(result, ls.ChangeResult("partial", ls.Probe(True, True, False, True)))
+            self.assertEqual(confirm().outcome, "refused")
+            self.assertEqual(fake.mutations(), ["disable", "bootout"])
+
+    def test_lost_service_readback_blocks_bootstrap(self):
+        with fixture("snapshot") as (fake, _):
+            confirm = ls.review_change("snapshot", "resume")
+
+            def lose_service(*args):
+                reply = fake(*args)
+                return (-1, "") if args[0] == "print" and fake.mutations() else reply
+
+            with patch.object(ls, "launchctl", lose_service):
+                result = confirm()
+            self.assertEqual(result, ls.ChangeResult("unverified", ls.Probe(None)))
+            self.assertEqual(confirm().outcome, "refused")
+            self.assertEqual(fake.mutations(), ["enable"])

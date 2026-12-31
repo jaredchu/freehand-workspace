@@ -98,8 +98,43 @@ steps, engine success and a separate observation of the expected state.
 
 Run `swift test --filter ScheduleControlTests` with an isolated `FREEHAND_HOME`
 and Homebrew Python 3.14, plus the [engine tests](../Scheduler/README.md).
-Real launchd output, process exit between steps, persistence and races between
-the final probe and mutation remain unproven. The checks are not atomic.
-Before any host test, get separate approval for one disposable inert agent,
-its label, location and cleanup. Do not reuse installed jobs or alter their
-pause state.
+The checks are not atomic. Four additional offline regressions cover an
+interrupt escaping after enable, failure to unload, loss of service readback
+and an error return despite an observed override change. An escaped exception
+or missing final reply is unverified, not evidence of cancellation. Do not
+retry. An individual command error does not itself decide the outcome: the
+engine can continue when independent probes confirm the expected transition.
+
+## Single agent check
+
+December 31, macOS 27.3.1, arm64. One separately authorized disposable
+LaunchAgent ran only `/usr/bin/true`, with RunAtLoad and a 60-second interval.
+The private harness used a scratch registry, the source engine and the login
+GUI domain. It restricted mutations to this label and plist. No app UI,
+installed registry, real job, model or production timer was part of this test.
+
+- A linted plist on an external APFS volume with ownership disabled failed
+  bootstrap (status 5). The system log reported bad ownership or permissions
+  (122). No service or override appeared. This does not isolate the exact
+  filesystem check. With separate permission, only the plist was restaged in
+  a private temporary directory on ownership-enabled internal APFS under the
+  same label. The harness pointed the engine's agents directory there; no
+  volume permissions or production path defaults changed. Do not turn that
+  exception into a fallback. Recheck the intended installation path separately.
+- After loading, the host reported the expected service, path and executable,
+  one run, exit 0, idle state, zero active count and no PID. Reviewed pause
+  returned `verified` (disabled, unloaded). On resume, the harness deliberately
+  raised `InterruptedError` after real enable but before dispatching bootstrap.
+  The engine returned `partial` (enabled, unloaded). Explicit disable restored
+  disabled and unloaded. A new reviewed resume returned `verified` (enabled,
+  loaded). The reloaded service again reported one run, exit 0 and idle state.
+- Cleanup booted out the service and removed the plist, its private system
+  temporary directory and the test registry. A subsequent probe found no
+  service. The unique test label still had an explicit `enabled` override;
+  this does not load a service. Other override values matched the preflight
+  snapshot. Do not reuse the label or reset the domain to remove the entry.
+
+This checks one engine path, not repeated interval firing, reboot persistence,
+process death, atomicity, the installed app or a handoff of existing jobs.
+Keep local timer controls read-only. Any further host experiment or real
+transition needs separate authorization.
