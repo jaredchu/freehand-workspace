@@ -39,9 +39,11 @@ login Keychain draft; neither signed build could silently open the ad hoc
 fixture. Owner chose fresh disabled proposals, not ad hoc library migration.
 Preserve the original reader and data. [Service coordination](../tickets/022-native-schedules.md#service-coordination)
 now serializes one host's fixture admission and checks the live child and
-stored result separately. Next: helper-only execution key provisioning and
-noninteractive reads. Service authentication and process-tree shutdown
-remain open. No installation or live dispatch.
+stored result separately. [Execution key rehearsal](../tickets/022-native-schedules.md#execution-key-rehearsal)
+verified noninteractive reads across process restart in a disposable file
+Keychain, not the login Keychain. Next: choose supported helper key storage,
+protect the binding and verify signed role separation across upgrades. Service
+authentication and process-tree shutdown remain open. No installation or live dispatch.
 Keep previous registrations untouched;
 older handoff plans below are historical. No live trials or archive approved.
 
@@ -1228,7 +1230,9 @@ See [limitations](#limitations) before interpreting results.
 
 ## Tests
 
-`swift test` runs `FreehandCoreTests` (synthetic sessions, including the exact embedded
+`swift test` runs `ScheduleHelperTests` with in-memory key fixtures. Actual
+file Keychain behavior was tested only in the separate [private trial](../tickets/022-native-schedules.md#execution-key-rehearsal).
+It also runs `FreehandCoreTests` (synthetic sessions, including the exact embedded
 argv and environment) and `FreehandWorkspaceTests`. The latter drives `ResumeController`
 with stubbed checks (cancel, preflight failure, change after confirmation, duplicate
 requests, Terminal destination, quitting during the re-check after confirmation and while

@@ -18,6 +18,7 @@ let package = Package(
                 exclude: ["test_schedule_snapshot.py", "test_schedule_ask.py"], resources: [.copy("schedule_snapshot.py"), .copy("schedule_ask.py")]),
         .executableTarget(name: "FreehandWorkspace",
                           dependencies: ["FreehandCore", "ScheduleBridge", .product(name: "SwiftTerm", package: "SwiftTerm")]),
+        .testTarget(name: "ScheduleHelperTests", dependencies: ["ScheduleHelper"]),
         .testTarget(name: "FreehandCoreTests", dependencies: ["FreehandCore"]),
         // Resume flow and a real PTY run with a synthetic `freehand` script.
         .testTarget(name: "FreehandWorkspaceTests", dependencies: ["FreehandWorkspace", "FreehandCore", "ScheduleBridge"])

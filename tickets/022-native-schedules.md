@@ -86,7 +86,7 @@ add an explicit warning and recovery policy before live use. Do not use as a liv
 ledger. No guarantee of exactly-once external side effects. A real worker still
 needs independent permission, identity, timeout, recovery and key handling.
 
-Run `swift test --filter 'NativeScheduleCLITests|NativeRunLedgerTests|NativeRehearsalWorkerTests|NativeServiceRehearsalTests'` using
+Run `swift test --filter 'NativeScheduleCLITests|NativeRunLedgerTests|NativeRehearsalWorkerTests|NativeServiceRehearsalTests|NativeServiceCoordinatorTests|ExecutionKeychainTests'` using
 synthetic inputs. [CLI tests](../Tests/FreehandWorkspaceTests/NativeScheduleCLITests.swift)
 cover intake, consent separation, redaction and stale updates. [Ledger tests](../Tests/FreehandWorkspaceTests/NativeRunLedgerTests.swift)
 exercise concurrent observers, interrupted claims, outcomes, rollback,
@@ -238,6 +238,51 @@ and paused. The runner and reader were separate processes, not an installed
 Workspace quit or an authenticated service connection. The key dies with the
 fixture host. No persistent key recovery, child tree control, signing or
 service registration was exercised here.
+
+## Execution key rehearsal
+
+**December 31 · Disposable file Keychain only.** The [provider](../Sources/ScheduleHelper/ExecutionKeychain.swift)
+is internal to `ScheduleHelper`. Workspace does not depend on that target.
+The file Keychain adapter is compiled only with the standalone probe, not
+into the helper or app. The product entry point still accepts only its fixed
+sleep probe and never opens the provider. There is no enrollment, IPC, CLI or UI key operation.
+
+- Explicit provisioning chooses a new UUID and a random 256-bit key. Add
+  once, then check the exact key on readback. On any ambiguous outcome stop
+  with the slot for reconciliation. Never retry provisioning automatically,
+  overwrite an existing item or remove it after an uncertain write.
+- Reads use one explicit file Keychain and a helper-specific service, UUID
+  account and no sync. Check the slot-bound fingerprint against independently
+  trusted configuration. The binding is **not** a credential, proof of origin
+  or rollback protection. Do not trust one from the ledger or a caller. The
+  service still needs authenticated storage and lifecycle for that binding.
+- The disposable host disables interaction before any requests. The adapter
+  checks that policy and the unlocked state; it never unlocks or prompts by
+  design. Do not switch process-wide interaction policy concurrently. The
+  file Keychain APIs are deprecated; this is a compatibility trial, not a
+  production backend selection. Missing, denied, locked or substituted keys
+  do not cause insertion, draft-key lookup or password fallback.
+
+[Unit tests](../Tests/ScheduleHelperTests/ExecutionKeychainTests.swift) use
+memory only. The separate [probe](../Packaging/ExecutionKeyProbe.swift)
+sealed a fixed marker and required a fresh process to open it. On macOS
+27.3.1 arm64 the same ad hoc reader reopened it. Duplicate add failed without
+changing the original. Interactive mode, missing slot, changed fingerprint,
+a different ad hoc executable with the same identifier, and a locked file
+Keychain all failed. Restoring the reader or explicitly unlocking the test
+Keychain in the harness restored access. Unavailable errors are coarse;
+they do not independently establish the cause of an ACL denial.
+
+Private integration runs also used a test-only alternate entry point and a
+staged copy of `ExecutionFixtureKey` accepting the helper's key instead of
+creating an in-memory one. The native execution ledger reopened paused,
+without a permit or attempts. Its bytes were unchanged after the read trials.
+After moving the file adapter out of the helper target, the marker and ledger
+checks passed again. The final ledger run matched the item to the temporary
+Keychain by reference. All temporary Keychains were deleted; user-domain
+default and search list snapshots matched before and after each run. No login items, Developer ID signing,
+personal drafts, real permissions or dispatch in this rehearsal. No claim of
+production helper exclusivity, cross-upgrade access or trusted recovery.
 
 ## Preview helper check
 
@@ -810,9 +855,10 @@ one fictional agent and one script in memory. No real timer or AI was used.
 
 ## Proposed next steps
 
-1. Continue from [service coordination](#service-coordination). Design a
-   helper-only execution key provider with explicit provisioning, noninteractive
-   reads and no fallback on denial or loss. Keep signer custody, service
+1. After the [execution key rehearsal](#execution-key-rehearsal), select a
+   supported helper-only key boundary and protect the binding independently.
+   With separate approval, test signed helper upgrades and rejection of
+   Workspace and unrelated readers. Keep signer custody, service
    authentication and rollback checks separate. No draft key handoff to the helper,
    silent key creation on failed reads or real grants in the probe. Design
    containment and independently verifiable stop evidence for descendants. A fixture

@@ -23,7 +23,9 @@ and verification in each ticket before closing it.
   exchanged XPC challenges and reopened a same-signer fixture, not an ad hoc
   draft. [Service coordination](022-native-schedules.md#service-coordination)
   handles one synthetic wake at a time and verifies the recorded result
-  after observer exit. No service enrollment or live runner.
+  after observer exit. A [helper key rehearsal](022-native-schedules.md#execution-key-rehearsal)
+  reopened a fixture after process restart with a temporary file Keychain only.
+  No service enrollment or live runner.
 - [FW-021 · Ask Freehand](021-ask-freehand.md) — review a pinned sample
   before asking about a scheduled attempt or a short schedule history.
 - [FW-020 · Preview package](020-engine-package.md) — stage the app and test
