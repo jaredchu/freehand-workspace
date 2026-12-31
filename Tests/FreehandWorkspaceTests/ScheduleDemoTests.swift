@@ -6,17 +6,17 @@ final class ScheduleDemoTests: XCTestCase {
         let all = ScheduleDemo(project: nil).jobs
         let harbor = ScheduleDemo(project: "Harbor").jobs
         let orchard = ScheduleDemo(project: "Orchard").jobs
-        XCTAssertEqual(Set(all.map(\.id)).count, 9)
+        XCTAssertEqual(Set(all.map(\.id)).count, 10)
         XCTAssertEqual(harbor.map(\.id), ["mirror", "index", "ping", "sync"])
         XCTAssertEqual(orchard.map(\.id), ["brief", "archive", "scan", "catalog"])
-        XCTAssertEqual(all.filter { $0.project == nil }.map(\.projectName), ["Unassigned"])
+        XCTAssertEqual(all.filter { $0.project == nil }.map(\.projectName), ["Unassigned", "Unassigned"])
         XCTAssertTrue(ScheduleDemo(project: "Unknown").jobs.isEmpty)
     }
 
     func testPausedDriftAndUnknownActivityAreIndependentOfRunning() throws {
         var demo = ScheduleDemo(project: nil)
         demo.choose(.paused)
-        XCTAssertEqual(demo.rows.map(\.id), ["archive", "snapshot"])
+        XCTAssertEqual(demo.rows.map(\.id), ["archive", "snapshot", "digest"])
         let archive = try XCTUnwrap(demo.selected)
         XCTAssertTrue(archive.events.isEmpty)
         XCTAssertTrue(archive.summary.contains("Paused, configuration drift"))
@@ -79,6 +79,121 @@ final class ScheduleDemoTests: XCTestCase {
             XCTAssertEqual(demo.clock, "09:00:03")
             demo.simulate(.sample)
             XCTAssertEqual(demo.selected?.id, "brief")
+        }
+    }
+
+    func testPauseKeepsFailedAttemptAndResumeRetainsSelectedRow() throws {
+        var demo = ScheduleDemo(project: "Harbor")
+        demo.selection = "index"
+        demo.beginReview(for: "index")
+        let pause = try XCTUnwrap(demo.review)
+        XCTAssertEqual(pause.action, .pause)
+        XCTAssertEqual(demo.selected?.timer, .active)
+        demo.confirm(pause.id)
+        XCTAssertEqual(demo.selected?.timer, .paused)
+        XCTAssertEqual(demo.selected?.next, "Suppressed")
+        XCTAssertTrue(demo.selected?.summary.contains("Failed, Paused") == true)
+        XCTAssertEqual(demo.selected?.events.last?.title, "Input missing")
+        XCTAssertTrue(ScheduleDemo.Filter.attention.includes(try XCTUnwrap(demo.selected)))
+        demo.choose(.paused)
+        XCTAssertEqual(demo.matches.map(\.id), ["index"])
+        demo.beginReview(for: "index")
+        let resume = try XCTUnwrap(demo.review)
+        XCTAssertEqual(resume.action, .resume)
+        demo.confirm(pause.id)
+        XCTAssertEqual(demo.review?.id, resume.id)
+        demo.confirm(resume.id)
+        XCTAssertEqual(demo.selected?.timer, .active)
+        XCTAssertEqual(demo.selected?.next, "13 May · 08:30 ICT")
+        XCTAssertEqual(demo.selected?.status, .failed)
+        XCTAssertTrue(demo.matches.isEmpty)
+        XCTAssertEqual(demo.rows.map(\.id), ["index"])
+    }
+
+    func testCancelSelectionChangesSourceLossAndResetInvalidateReview() throws {
+        var demo = ScheduleDemo(project: nil)
+        demo.selection = "snapshot"
+        let changes: [(inout ScheduleDemo) -> Void] = [
+            { $0.cancelReview() }, { $0.selection = "catalog" }, { $0.choose(.paused) },
+            { $0.simulate(.stale) }, { $0.simulate(.unavailable) }, { $0.reset() }
+        ]
+        for change in changes {
+            demo.beginReview(for: "catalog")
+            XCTAssertNil(demo.review)
+            demo.beginReview(for: "snapshot")
+            let review = try XCTUnwrap(demo.review)
+            change(&demo)
+            XCTAssertNil(demo.review)
+            demo.confirm(review.id)
+            demo.simulate(.sample)
+            demo.selection = "snapshot"
+            demo.confirm(review.id)
+            XCTAssertEqual(demo.selected?.timer, .paused)
+        }
+    }
+
+    func testDeadlineCheckedOnConfirmEvenIfExpiryTaskHasNotRun() throws {
+        var demo = ScheduleDemo(project: nil)
+        demo.selection = "snapshot"
+        let now = ContinuousClock.now
+        demo.beginReview(for: "snapshot", now: now)
+        let first = try XCTUnwrap(demo.review)
+        demo.confirm(first.id, now: now.advanced(by: .seconds(60)))
+        XCTAssertEqual(demo.selected?.timer, .paused)
+        XCTAssertNil(demo.review)
+        XCTAssertTrue(demo.feedback?.contains("expired") == true)
+        demo.beginReview(for: "snapshot", now: now)
+        let second = try XCTUnwrap(demo.review)
+        demo.expireReview(first.id, now: first.deadline)
+        demo.confirm(second.id, now: now.advanced(by: .seconds(59)))
+        XCTAssertEqual(demo.selected?.timer, .active)
+        XCTAssertEqual(demo.selected?.hasAttempt, false)
+        XCTAssertTrue(demo.feedback?.contains("Verified") == true)
+        demo.reset()
+        XCTAssertEqual(demo.selected?.timer, .paused)
+        XCTAssertNil(demo.feedback)
+    }
+
+    func testDriftBusyUnclearAndCatchUpCannotStartReview() throws {
+        var demo = ScheduleDemo(project: nil)
+        for (id, reason) in [("archive", "drift"), ("mirror", "Busy"), ("brief", "Busy"),
+                             ("scan", "idle"), ("digest", "immediately")] {
+            demo.selection = id
+            let job = try XCTUnwrap(demo.selected)
+            XCTAssertTrue(demo.blocker(for: job)?.contains(reason) == true)
+            demo.beginReview(for: id)
+            XCTAssertNil(demo.review)
+        }
+        while !demo.finished { demo.advance() }
+        demo.selection = "mirror"
+        XCTAssertEqual(demo.selected?.status, .failed)
+        demo.beginReview(for: "mirror")
+        XCTAssertNil(demo.review, "Even after completion the slot is protected")
+    }
+
+    func testWindowIncludesBothBuffersAndWrapsMidnight() {
+        for (now, expected) in [(86_279, false), (86_280, true), (0, true), (600, true), (720, true), (721, false)] {
+            XCTAssertEqual(ScheduleDemo.protectedWindow(now: now, slot: 0, grace: 600), expected)
+        }
+        XCTAssertTrue(ScheduleDemo.protectedWindow(now: 60, slot: 86_100, grace: 600))
+    }
+
+    func testPartialChangeIsNeitherSuccessNorPausedAndDoesNotRetry() throws {
+        for (id, state) in [("catalog", ScheduleDemo.TimerState.stillLoaded), ("snapshot", .notLoaded)] {
+            var demo = ScheduleDemo(project: nil)
+            demo.selection = id
+            demo.beginReview(for: id)
+            let review = try XCTUnwrap(demo.review)
+            demo.confirm(review.id, simulatePartial: true)
+            demo.confirm(review.id)
+            demo.beginReview(for: id)
+            XCTAssertNil(demo.review)
+            XCTAssertTrue(demo.feedback?.contains("Could not verify") == true)
+            let job = try XCTUnwrap(demo.selected)
+            XCTAssertEqual(job.timer, state)
+            XCTAssertEqual(job.next, "Unknown")
+            XCTAssertFalse(ScheduleDemo.Filter.paused.includes(job))
+            XCTAssertTrue(ScheduleDemo.Filter.attention.includes(job))
         }
     }
 }

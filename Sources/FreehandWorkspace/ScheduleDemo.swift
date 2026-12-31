@@ -1,6 +1,6 @@
 import Foundation
 
-/// Fictional observations for --demo. No scheduler client, storage or actions.
+/// Fictional observations for --demo. No scheduler client, storage or real actions.
 struct ScheduleDemo {
     enum Source: String, CaseIterable {
         case sample = "Sample data", stale = "Stale snapshot"
@@ -13,23 +13,42 @@ struct ScheduleDemo {
         func includes(_ job: Job) -> Bool {
             switch self {
             case .all: return true
-            case .attention: return job.drift || job.status.needsAttention
+            case .attention: return job.drift || job.timer.partial || job.status.needsAttention
             case .running: return job.status == .running
-            case .paused: return job.paused
+            case .paused: return job.timer == .paused
             }
         }
     }
 
     enum Status: String {
         case running = "Running", failed = "Failed", succeeded = "Succeeded"
-        case missed = "Missed", paused = "Paused", interrupted = "Interrupted", uncertain = "Uncertain"
+        case missed = "Missed", noAttempt = "No attempt", interrupted = "Interrupted", uncertain = "Uncertain"
 
         var needsAttention: Bool {
             switch self {
-            case .running, .paused, .succeeded: return false
+            case .running, .noAttempt, .succeeded: return false
             case .failed, .missed, .interrupted, .uncertain: return true
             }
         }
+    }
+
+    enum TimerState: String {
+        case active = "Enabled · loaded", paused = "Disabled · unloaded"
+        case stillLoaded = "Disabled · loaded", notLoaded = "Enabled · unloaded"
+
+        var partial: Bool { self == .stillLoaded || self == .notLoaded }
+    }
+
+    enum Action: String {
+        case pause = "Pause", resume = "Resume"
+        var target: TimerState { self == .pause ? .paused : .active }
+    }
+
+    struct Review {
+        let id = UUID()
+        let jobID: Job.ID
+        let action: Action
+        let deadline: ContinuousClock.Instant
     }
 
     struct Event {
@@ -51,17 +70,31 @@ struct ScheduleDemo {
         let kind: String
         let slot: String
         let status: Status
-        var paused = false
+        var timer = TimerState.active
+        var catchUpMinutes = 10
         var drift = false
         var previous: String?
         var events: [Event] = []
         let explanation: String
 
         var projectName: String { project ?? "Unassigned" }
-        var hasAttempt: Bool { status != .missed && status != .paused }
+        var hasAttempt: Bool { status != .missed && status != .noAttempt }
         var cadence: String { "Daily \(slot) ICT" }
+        var timerLabel: String {
+            switch timer {
+            case .active: return "Enabled"
+            case .paused: return "Paused"
+            case .stillLoaded, .notLoaded: return "Partial"
+            }
+        }
+        var nextSlot: String { "13 May · \(slot) ICT" }
+        var next: String {
+            if timer.partial { return "Unknown" }
+            return timer == .paused ? "Suppressed" : nextSlot
+        }
+        var action: Action { timer == .paused ? .resume : .pause }
         var summary: String {
-            "\(name), \(projectName), \(kind), \(cadence), \(status.rawValue)" + (drift ? ", configuration drift" : "")
+            "\(name), \(projectName), \(kind), \(cadence), \(status.rawValue), \(timerLabel)" + (drift ? ", configuration drift" : "")
         }
     }
 
@@ -69,7 +102,14 @@ struct ScheduleDemo {
     private(set) var second = 3
     private(set) var source = Source.sample
     private(set) var filter = Filter.all
-    var selection: Job.ID?
+    private var timers: [Job.ID: TimerState] = [:]
+    private(set) var review: Review?
+    private(set) var feedback: String?
+    var selection: Job.ID? {
+        didSet {
+            if selection != oldValue { cancelReview() }
+        }
+    }
     var playing = false
 
     init(project: String?) {
@@ -81,22 +121,28 @@ struct ScheduleDemo {
     var finished: Bool { second == 11 }
     var jobs: [Job] {
         guard source == .sample else { return [] }
-        return samples.filter { project == nil || $0.project == project }
+        return samples.filter { project == nil || $0.project == project }.map { sample in
+            var job = sample
+            job.timer = timers[job.id] ?? sample.timer
+            return job
+        }
     }
     var selected: Job? { jobs.first { $0.id == selection } }
     var matches: [Job] { jobs.filter(filter.includes) }
-    // Keep an inspected failure visible without counting it as still running.
+    // Keep the selected row visible without changing the filter counts.
     var rows: [Job] {
         jobs.filter { $0.id == selection || filter.includes($0) }
     }
 
     mutating func choose(_ newFilter: Filter) {
+        cancelReview()
         filter = newFilter
         selection = matches.first?.id
     }
 
     mutating func simulate(_ newSource: Source) {
         playing = false
+        cancelReview()
         source = newSource
     }
 
@@ -109,6 +155,71 @@ struct ScheduleDemo {
     mutating func reset() {
         playing = false
         second = 3
+        timers.removeAll()
+        cancelReview()
+    }
+
+    // Fixed daily ICT fixtures. Match the inclusive buffer in local_script.in_window,
+    // not a general-purpose calendar or a substitute for the engine's own checks.
+    static func protectedWindow(now: Int, slot: Int, grace: Int) -> Bool {
+        let buffer = 120
+        let day = 86_400
+        let elapsed = (now - slot + day) % day
+        return elapsed <= grace + buffer || elapsed >= day - buffer
+    }
+
+    func blocker(for job: Job) -> String? {
+        guard source == .sample else { return "A fresh sample is required." }
+        if job.drift { return "Configuration drift. Resolve the mismatch first." }
+        if job.timer.partial { return "Timer change incomplete. Reset the demo before trying again." }
+        if job.status == .running { return "Busy. Wait for this run to finish. Pause does not stop a run." }
+        if job.status == .uncertain { return "Cannot verify that the runner is idle." }
+        let time = job.slot.split(separator: ":", omittingEmptySubsequences: false)
+        guard time.count == 2, let hour = Int(time[0]), (0...23).contains(hour),
+              let minute = Int(time[1]), (0...59).contains(minute) else { return "Schedule time unavailable." }
+        if Self.protectedWindow(now: 9 * 3600 + second, slot: hour * 3600 + minute * 60,
+                                grace: job.catchUpMinutes * 60) {
+            return "Too close to the \(job.slot) slot. Changes are blocked from 2 minutes before it through "
+                + "2 minutes after the \(job.catchUpMinutes)-minute catch-up window. Resuming could run it immediately."
+        }
+        return nil
+    }
+
+    mutating func beginReview(for id: Job.ID, now: ContinuousClock.Instant = .now) {
+        guard review == nil, let job = selected, job.id == id, blocker(for: job) == nil else { return }
+        feedback = nil
+        review = Review(jobID: id, action: job.action, deadline: now.advanced(by: .seconds(60)))
+    }
+
+    mutating func cancelReview() {
+        review = nil
+        feedback = nil
+    }
+
+    mutating func expireReview(_ id: UUID, now: ContinuousClock.Instant = .now) {
+        guard let review, review.id == id, now >= review.deadline else { return }
+        cancelReview()
+        feedback = "Review expired. Check the timer again."
+    }
+
+    mutating func confirm(_ id: UUID, simulatePartial: Bool = false, now: ContinuousClock.Instant = .now) {
+        expireReview(id, now: now)
+        guard let review, review.id == id else { return }
+        cancelReview()
+        guard let job = selected, job.id == review.jobID, review.action == job.action,
+              blocker(for: job) == nil else {
+            feedback = "Timer changed or unavailable. Nothing applied."
+            return
+        }
+        // Simulate setting the override, then loading/unloading. No dispatch, retry or run edits.
+        let pause = review.action == .pause
+        timers[job.id] = pause ? .stillLoaded : .notLoaded
+        if !simulatePartial { timers[job.id] = pause ? .paused : .active }
+        guard let observed = selected, observed.id == job.id, observed.timer == review.action.target else {
+            feedback = "Could not verify \(review.action.rawValue). No retry."
+            return
+        }
+        feedback = "Verified in demo: \(observed.timer.rawValue)."
     }
 
     private var samples: [Job] {
@@ -141,7 +252,7 @@ struct ScheduleDemo {
                          Event("08:10:00", "Window closed", "Complete history shows no scheduled attempt.")],
                 explanation: "No attempt today. The last success belongs to yesterday."),
             Job(id: "archive", name: "Gallery archive", project: "Orchard", kind: "Local timer", slot: "07:00",
-                status: .paused, paused: true, drift: true,
+                status: .noAttempt, timer: .paused, drift: true,
                 explanation: "The timer differs from its registration. No verified attempt history is available."),
             Job(id: "scan", name: "Scan references", project: "Orchard", kind: "Script", slot: "08:15", status: .uncertain,
                 events: [Event("08:15:00", "Script started", "Last recorded as running. No fresh activity or final result.")],
@@ -151,7 +262,10 @@ struct ScheduleDemo {
                          Event("07:30:09", "Exit 0", "The script completed without an error.")],
                 explanation: "Delivery unverified. Exit 0 does not confirm receipt."),
             Job(id: "snapshot", name: "Snapshot report", project: nil, kind: "Local timer", slot: "06:00",
-                status: .paused, paused: true, explanation: "No attempt expected while paused. No execution ledger."),
+                status: .noAttempt, timer: .paused, explanation: "No execution ledger. No attempt recorded in this sample."),
+            Job(id: "digest", name: "Draft digest", project: nil, kind: "AI agent", slot: "08:55",
+                status: .noAttempt, timer: .paused,
+                explanation: "Paused at the scheduled time. No slot claimed in this sample."),
             Job(id: "sync", name: "Sync previews", project: "Harbor", kind: "Script", slot: "06:30", status: .interrupted,
                 events: [Event("06:30:00", "Script started", "Prepared preview files."),
                          Event("06:31:12", "Interrupted", "Stopped during upload.")],

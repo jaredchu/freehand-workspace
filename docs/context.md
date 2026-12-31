@@ -9,6 +9,11 @@ desktop workspace.
 
 ## Next session
 
+**December 31 · [Timer controls demo](../tickets/014-schedules-demo.md#timer-controls).**
+Pause and resume are in-memory rehearsals in `--demo` only. Local Schedules
+remains read-only for timers. Next, exercise the engine with a simulated
+process manager before proposing any real LaunchAgent change.
+
 **December 31 · [Ask Freehand](../tickets/021-ask-freehand.md).** In local
 Schedules, pin a run or schedule sample and review before each explicit send.
 Text only via trusted uv Freehand 0.2.0, active ChatGPT login and plan quota.
@@ -161,8 +166,13 @@ project shell shutdown and new-session discovery. Keep automated tests in place.
 ## Feature backlog
 
 [FW-014 · Schedules demo](../tickets/014-schedules-demo.md) adds fictional
-script and agent timelines, slots without sessions and status filters. The
-December 30 isolated Swift suite passed 252 tests (195 Workspace, 57 Core).
+script and agent timelines, slots without sessions and status filters. On
+December 31, eleven model tests passed. An offscreen SwiftUI harness used
+synthetic clicks to cancel, pause and resume Rebuild index, inspected the
+Draft digest catch-up block and reproduced a partial Snapshot report resume.
+No real timer or installation checks.
+
+The December 30 isolated Swift suite passed 252 tests (195 Workspace, 57 Core).
 An offscreen AppKit harness hosted the sample SwiftUI views at 1020×680 and
 760×440. A synthetic down-arrow changed the inspected job; Orchard showed
 four jobs. Playing the Running filter through completion retained the failed

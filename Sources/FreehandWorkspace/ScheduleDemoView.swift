@@ -37,7 +37,7 @@ struct ScheduleDemoView: View {
                             .frame(width: wide ? 234 : nil, height: wide ? nil : min(170, geometry.size.height * 0.45))
                         Divider()
                         if let job = demo.selected {
-                            ScheduleInspection(job: job, second: demo.second).id(job.id)
+                            ScheduleInspection(job: job, demo: $demo).id(job.id)
                         } else {
                             ContentUnavailableView("No schedule selected", systemImage: "calendar",
                                 description: Text("Choose another filter or select a schedule."))
@@ -69,7 +69,7 @@ struct ScheduleDemoView: View {
             Button { demo.advance() } label: { Label("Step one second", systemImage: "forward.frame") }
                 .labelStyle(.iconOnly).help("Step one second").disabled(demo.playing || demo.finished)
             Button { demo.reset() } label: { Label("Reset demo", systemImage: "arrow.counterclockwise") }
-                .labelStyle(.iconOnly).help("Reset demo clock")
+                .labelStyle(.iconOnly).help("Reset demo clock and timers")
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
     }
@@ -93,6 +93,9 @@ struct ScheduleDemoView: View {
                     Spacer(minLength: 2)
                     Text(job.cadence).monospacedDigit()
                 }
+                if job.timer != .active {
+                    Label(job.timerLabel, systemImage: job.timer.partial ? "exclamationmark.circle" : "pause.circle")
+                }
                 if job.drift { Label("Configuration drift", systemImage: "exclamationmark.triangle") }
                 if !demo.filter.includes(job) { Text("Selected · outside filter").italic() }
             }
@@ -114,7 +117,7 @@ private func statusLabel(_ status: ScheduleDemo.Status) -> some View {
     case .succeeded: (symbol, color) = ("checkmark.circle", .green)
     case .failed: (symbol, color) = ("xmark.octagon", .red)
     case .missed: (symbol, color) = ("clock.badge.exclamationmark", .orange)
-    case .paused: (symbol, color) = ("pause.circle", .secondary)
+    case .noAttempt: (symbol, color) = ("minus.circle", .secondary)
     case .uncertain: (symbol, color) = ("questionmark.circle", .orange)
     case .interrupted: (symbol, color) = ("stop.circle", .orange)
     }
@@ -123,7 +126,7 @@ private func statusLabel(_ status: ScheduleDemo.Status) -> some View {
 
 private struct ScheduleInspection: View {
     let job: ScheduleDemo.Job
-    let second: Int
+    @Binding var demo: ScheduleDemo
     @State private var history = false
     @State private var showExample = false
 
@@ -133,16 +136,17 @@ private struct ScheduleInspection: View {
                 Text(job.name).font(.title2.bold())
                 HStack {
                     statusLabel(job.status).font(.headline)
-                    if job.status == .running { Text("\(second)s elapsed").monospacedDigit() }
+                    if job.status == .running { Text("\(demo.second)s elapsed").monospacedDigit() }
                 }
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
                     fact("Project", job.projectName + " · " + job.kind)
-                    fact("Timer", job.paused ? "Disabled · unloaded" : "Enabled · loaded")
+                    fact("Timer", job.timer.rawValue)
                     fact("Configuration", job.drift ? "Drift · mismatch" : "Matches")
                     fact("Schedule", job.cadence)
-                    fact("Next nominal", job.paused ? "Suppressed" : "13 May · \(job.slot) ICT")
+                    fact("Next nominal", job.next)
                 }
                 .font(.callout)
+                timerControls
                 Divider()
                 if !job.events.isEmpty {
                     Text(job.hasAttempt ? "Run timeline" : "Slot history").font(.headline)
@@ -175,6 +179,26 @@ private struct ScheduleInspection: View {
         }.accessibilityElement(children: .combine)
     }
 
+    private var timerControls: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label("Timer · demo only", systemImage: "clock").font(.headline)
+            if let feedback = demo.feedback {
+                Text(feedback).fontWeight(.medium)
+            }
+            if let reason = demo.blocker(for: job) {
+                Text(reason).foregroundStyle(.secondary)
+            } else if let review = demo.review, review.jobID == job.id {
+                TimerReview(job: job, review: review, demo: $demo).id(review.id)
+            } else {
+                Button("\(job.action.rawValue) timer…") { demo.beginReview(for: job.id) }
+            }
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+    }
+
     private var example: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Ask Freehand · example only", systemImage: "sparkles").font(.headline)
@@ -196,6 +220,38 @@ private struct ScheduleInspection: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             Text("Fictional data. No AI request.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct TimerReview: View {
+    let job: ScheduleDemo.Job
+    let review: ScheduleDemo.Review
+    @Binding var demo: ScheduleDemo
+    @State private var simulatePartial = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(review.action.rawValue) \(job.name)?").fontWeight(.semibold)
+            Text("\(job.timer.rawValue) → \(review.action.target.rawValue)")
+            if review.action == .pause {
+                Text("Suppress future slots, starting with \(job.next). This does not stop a run.")
+            } else {
+                Text("Next nominal: \(job.nextSlot). A real timer may start work on load or catch up immediately.")
+            }
+            Text("No job runs here. Review expires after 60 seconds.").foregroundStyle(.secondary)
+            Toggle("Simulate incomplete change", isOn: $simulatePartial).toggleStyle(.checkbox)
+            HStack {
+                Button("Cancel") { demo.cancelReview() }
+                Button("Confirm \(review.action.rawValue)") {
+                    demo.confirm(review.id, simulatePartial: simulatePartial)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .task(id: review.id) {
+            do { try await Task.sleep(until: review.deadline, clock: .continuous) } catch { return }
+            demo.expireReview(review.id)
         }
     }
 }
