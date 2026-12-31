@@ -282,6 +282,75 @@ serialize authorization changes with admission, enforce permissions outside
 the model, and verify containment and independent stop evidence. Never treat
 an XPC disconnect, a missing record or a timeout as permission to retry.
 
+## Local signing experiment
+
+**December 31 · Proof of concept only.** The owner approved a temporary local
+signing trial, not persistent enrollment. On macOS 27.3.1 (arm64), two
+separately built sample app / embedded XPC service pairs exchanged a random
+challenge under the same local certificate pin. This did not require an Apple
+Developer ID, adding a trusted root or changing system trust settings. The
+[standalone probe](../Packaging/LocalSigningProbe.swift) is not part of either
+SwiftPM product. It neither replaces the Developer ID policy above nor installs
+an agent, reads a draft or authorizes a run.
+
+**Fixture contract.** In an approved private lab only, compile the probe with
+`swiftc -parse-as-library -O` for the client and add `-DPROBE_HELPER` for the
+embedded service. Rebuild both with `-DPROBE_UPDATE` for version two. The host
+creates disposable, locally signed bundles with a fresh uppercase UUID string
+in `ProbeFamily`. The client ID is `local.freehand.probe.p` plus that UUID.
+Append `.helper` for the XPC service ID and place `<service ID>.xpc` under
+`Contents/XPCServices` with application scope. Sign inside out, hardened
+runtime, no timestamp. Each bundle's `ProbeLeaf` is the **expected peer's**
+40-character lowercase certificate fingerprint in Apple's requirement syntax.
+Pins come from the fixture builder before signing, never from an incoming
+message. The host verified the signatures, including nested code. No private
+key, certificate, credential or automatic trust enrollment is distributed here.
+
+**Observed checks.** The private harness used two different disposable,
+self-signed code-signing identities A and B, fixed role identifiers and a
+fresh test Keychain. `--check` evaluates each on-disk role against the
+client's single pin (same-pin fixtures only). `--echo` independently checks
+incoming messages at both ends with `setCodeSigningRequirement` before
+resuming the connection. Only the matching version and challenge count as
+success. A missing or timed-out reply is not proof of an identity mismatch.
+
+| Client / service | Pin stored in client / service bundle | Observed |
+| --- | --- | --- |
+| A / A, first build | A / A | Both static checks passed; version one echoed |
+| A / A, replaced at same path | A / A | Both CDHashes changed; checks passed; version two echoed |
+| B / A | A / A | Only client failed static check (−67050); XPC error 4097 |
+| A / B | A / A | Only service failed static check (−67050); XPC error 4102 |
+| B / A | A / B | Version two echoed with matching peer pins |
+| A / B | B / A | Version two echoed with matching peer pins |
+| A / A, restored pair | A / A | Both static checks passed; version two echoed |
+
+The host compared each executable’s code directory hash (CDHash) between
+builds. The XPC error numbers alone do not identify the cause. In particular,
+4097 can also indicate an interrupted connection. The paired static failures
+and successful mixed-signer controls support the signer mismatch explanation;
+the service did not report an independent rejection reason.
+
+No platform block remained for this fixture. An initial key import failed;
+the successful harness normalized the key format when needed and let macOS
+detect its format. An early mixed-signer control supplied a dictionary instead
+of a single pin per bundle and exited 64 before the exchange. The table uses
+the corrected seven-case run only.
+
+The host checked process exit and removed the temporary Keychain and signing
+directory. The default Keychain and search list matched the pre-trial snapshots
+after cleanup. This does not establish an unchanged search list during signing.
+The proof covers neither unattended launch nor access to existing Keychain
+items across updates. Embedded XPC is not an independent background runner.
+
+**Before relying on local signing:** choose how the owner independently
+approves the initial signer and app, restrict who can sign, and handle key
+loss, rotation and rollback without silent enrollment. Trusting pins inside
+an arbitrary replacement pair would let that pair choose its own authority.
+A pinned certificate does not distinguish older builds signed by the same
+key, authenticate the user, protect outbound data before verification, or
+grant execution permission. Test actual service transport and key custody
+separately. No long-lived signing identity has been approved or retained.
+
 ## Native dashboard
 
 Local **Schedules** starts on **Native**. The [dashboard](../Sources/FreehandWorkspace/NativeDashboard.swift)
@@ -412,8 +481,8 @@ one fictional agent and one script in memory. No real timer or AI was used.
 
 ## Proposed next steps
 
-1. Decide the real signing model, test an authenticated pair and provision
-   helper-only key custody separately from drafts: no draft key handoff,
+1. Decide whether to adopt [local signing](#local-signing-experiment),
+   test the actual service and provision helper-only keys separately from drafts: no draft key handoff,
    silent key creation on failed reads or real grants in the probe. Design
    containment and independently verifiable stop evidence for descendants. A fixture
    permit is not an execution grant. Test these before owner controls or

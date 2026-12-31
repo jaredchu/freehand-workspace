@@ -27,9 +27,11 @@ expiring fixture permits, explicit recovery and a read-only demo history.
 adds a signed, launch-constrained sleep probe in Native (macOS 14.4+). This
 checks build consistency, not host authority. [Authorization tests](../tickets/022-native-schedules.md#execution-authorization-rehearsal)
 exercise anonymous XPC rejection and a separate encrypted grant fixture.
-No trusted team configured. Next: choose a stable signer, test mutual identity,
-provision helper-only keys and verify process-tree shutdown before real service
-controls. No live dispatch.
+A [local signing experiment](../tickets/022-native-schedules.md#local-signing-experiment)
+verified a disposable pinned XPC pair across rebuilds, not Workspace service
+activation. No trusted team or permanent local signer configured. Next: agree
+on local enrollment and rotation, test actual service identity, isolate execution
+keys and verify process-tree shutdown. No live dispatch.
 Keep previous registrations untouched;
 older handoff plans below are historical. No live trials or archive approved.
 
