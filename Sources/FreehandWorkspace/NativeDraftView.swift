@@ -32,11 +32,11 @@ struct NativeDraftView: View {
     let home: String
     let projects: [String]
     let new: Bool
+    var keys: any NativeDraftKeys = NativeDraftKeychain()
     @Environment(\.dismiss) private var dismiss
     @State private var library: NativeDraftStore?
-    @State private var creating = false
+    @State private var legacy = false
     @State private var password = ""
-    @State private var confirmation = ""
     @State private var editing = false
     @State private var original: NativeDraft?
     @State private var plan = NativePlan()
@@ -73,19 +73,23 @@ struct NativeDraftView: View {
                         Button("Cancel") { reset() }
                         Button("Review draft", action: prepare).buttonStyle(.borderedProminent)
                     } else {
-                        Button("Lock and close") { dismiss() }
+                        Button("Close") { dismiss() }
                         Button("New schedule…") { edit(nil) }
                     }
                 } else {
                     Button("Cancel") { dismiss() }
-                    Button(creating ? "Create library" : "Unlock", action: openLibrary)
-                        .disabled(password.count < 12 || password.utf8.count > 1024 ||
-                                  (creating && !password.utf8.elementsEqual(confirmation.utf8)))
-                        .buttonStyle(.borderedProminent)
+                    if legacy {
+                        Button("Unlock", action: openLibrary)
+                            .disabled(password.count < 12 || password.utf8.count > 1024)
+                            .buttonStyle(.borderedProminent)
+                    } else if message != nil {
+                        Button("Retry", action: openLibrary)
+                    }
                 }
             }.padding()
         }
         .frame(width: 600, height: 540).disabled(busy).interactiveDismissDisabled()
+        .onAppear { if library == nil && !legacy && message == nil { openLibrary() } }
         .alert("Delete disabled draft?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
                presenting: deletion) { item in
             Button("Cancel", role: .cancel) {}
@@ -103,18 +107,13 @@ struct NativeDraftView: View {
 
     private var unlock: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Picker("Library", selection: $creating) {
-                Text("Unlock").tag(false)
-                Text("Create library").tag(true)
-            }.pickerStyle(.segmented).labelsHidden().onChange(of: creating) { password = ""; confirmation = ""; message = nil }
-            Text("Encrypted locally under your Freehand home. Separate from registered schedules and demo drafts.")
-            Text(verbatim: TextSafety.singleLine(home) + "/workspace-native-drafts").font(.caption.monospaced())
-            SecureField("Passphrase (12+ characters)", text: $password)
-            if creating {
-                SecureField("Repeat passphrase", text: $confirmation)
-                Text("Keep your passphrase safe. It cannot be recovered. Creating a library never replaces one.")
+            if legacy {
+                Text("This library uses its original passphrase. Opening it won't change how it's protected.")
+                SecureField("Library passphrase", text: $password)
+            } else if busy {
+                Text("Opening local drafts…")
             }
-            Text("Close the sheet to lock. No provider, script or project files are checked.").foregroundStyle(.secondary)
+            Text(verbatim: TextSafety.singleLine(home) + "/workspace-native-drafts").font(.caption.monospaced())
         }.textFieldStyle(.roundedBorder).frame(width: 440)
     }
 
@@ -159,9 +158,12 @@ struct NativeDraftView: View {
     }
 
     private func openLibrary() {
-        let secret = password, create = creating, path = home
-        password = ""; confirmation = ""
-        perform { try NativeDraftStore.openLibrary(home: path, password: secret, create: create) }
+        let secret = password, manual = legacy, path = home, keys = keys
+        password = ""
+        perform {
+            if manual { return try NativeDraftStore.openLibrary(home: path, password: secret, create: false) }
+            return try NativeDraftStore.automatic(home: path, allowNew: true, keys: keys)
+        }
     }
 
     private func perform(_ operation: @escaping @Sendable () throws -> NativeDraftStore) {
@@ -174,6 +176,10 @@ struct NativeDraftView: View {
                 library = try await Task.detached(priority: .userInitiated, operation: operation).value
                 reset()
                 if opening && new { edit(nil) }
+            } catch NativeDraftAccess.passphraseRequired {
+                legacy = true
+            } catch NativeDraftAccess.keyUnavailable {
+                message = NativeDraftAccess.keyMessage
             } catch NativeDraftStore.Failure.uncertain {
                 message = "Write not confirmed. Close and reopen the library to check before retrying."
             } catch NativeDraftStore.Failure.conflict {
@@ -181,7 +187,8 @@ struct NativeDraftView: View {
             } catch NativeDraftStore.Failure.size {
                 message = "Library full (4 MiB including revisions). Reduce input or remove unused drafts."
             } catch {
-                message = opening ? "Check the passphrase, library mode and folder permissions." : "Could not update the library. Check folder access."
+                message = opening ? (legacy ? "Check the original passphrase and folder permissions." :
+                    "Cannot open drafts. Check library integrity and folder permissions.") : "Could not update the library. Check folder access."
             }
         }
     }

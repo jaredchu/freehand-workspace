@@ -102,7 +102,7 @@ struct NativeDraftStore {
         return revisions.reversed().filter { seen.insert($0.id).inserted }
     }
 
-    static func openLibrary(home: String, password: String, create: Bool) throws -> Self {
+    private static func location(home: String, create: Bool) throws -> String {
         guard home.hasPrefix("/"), !home.utf8.contains(0), let resolved = realpath(home, nil) else { throw Failure.unavailable }
         defer { free(resolved) }
         let root = String(cString: resolved)
@@ -113,7 +113,25 @@ struct NativeDraftStore {
         guard fstat(dir, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o022 == 0 else { throw Failure.unavailable }
         let folder = EncryptedDraftFile.Domain.native.folder
         if create && mkdirat(dir, folder, 0o700) != 0 && errno != EEXIST { throw Failure.unavailable }
-        let (file, clear) = try EncryptedDraftFile.unlock(.native, path: root + "/" + folder, password: password, create: create)
+        return root + "/" + folder
+    }
+
+    static func automatic(home: String, allowNew: Bool, keys: any NativeDraftKeys = NativeDraftKeychain()) throws -> Self {
+        let path = try location(home: home, create: allowNew)
+        let (file, clear) = try EncryptedDraftFile.automatic(path: path, keys: keys)
+        guard clear != nil || allowNew else { throw Failure.unavailable }
+        return try decoded(file, clear)
+    }
+
+    /// Existing passphrase libraries keep the original format. New UI flows never request create here.
+    static func openLibrary(home: String, password: String, create: Bool) throws -> Self {
+        let path = try location(home: home, create: create)
+        let (file, clear) = try EncryptedDraftFile.unlock(.native, path: path, password: password, create: create)
+        let store = try decoded(file, clear)
+        return create ? try store.published() : store
+    }
+
+    private static func decoded(_ file: EncryptedDraftFile, _ clear: Data?) throws -> Self {
         let revisions = try clear.map { try JSONDecoder().decode([NativeDraft].self, from: $0) } ?? []
         var counts: [UUID: Int] = [:]
         for item in revisions {
@@ -122,9 +140,7 @@ struct NativeDraftStore {
                 throw Failure.validation
             }
         }
-        var store = Self(file: file, revisions: revisions)
-        if create { store = try store.published() }
-        return store
+        return Self(file: file, revisions: revisions)
     }
 
     func saving(_ review: NativeReview) throws -> Self {

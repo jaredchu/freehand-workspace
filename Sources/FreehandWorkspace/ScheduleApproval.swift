@@ -58,10 +58,11 @@ struct ScheduleApproval: View {
     let request: CLI.Request
     let onPublication: (Bool) -> Void
     let finish: (Result<Data, CLI.Issue>) -> Void
+    var keys: any NativeDraftKeys = NativeDraftKeychain()
     @StateObject private var catalog = SessionStore()
     @State private var password = ""
-    @State private var repeatPassword = ""
-    @State private var create = false
+    @State private var legacy = false
+    @State private var problem: CLI.Issue?
     @State private var busy = false
     @State private var pending: Pending?
 
@@ -106,37 +107,47 @@ struct ScheduleApproval: View {
                 Text("Returns name, ID, revision, type, cadence and disabled status to the caller.").foregroundStyle(.secondary)
             } else {
                 Spacer()
-                Text("Unlock locally to review. This does not authorize sharing or saving.")
-                if request.writes { Text("Unlock also checks the Projects list for this home.").foregroundStyle(.secondary) }
-                if case .create = request {
-                    Toggle("First use: create an empty encrypted library on unlock", isOn: $create)
-                        .onChange(of: create) { password = ""; repeatPassword = "" }
-                }
-                SecureField("Library passphrase (12+ characters)", text: $password)
-                if create {
-                    SecureField("Repeat passphrase", text: $repeatPassword)
-                    Text("No recovery. Cancelling after creation leaves the empty library in place.")
+                if let problem {
+                    Text(problem == .keyUnavailable ? NativeDraftAccess.keyMessage :
+                        "Cannot review this request (\(problem.rawValue)). Check the project and library, then try again.")
+                } else if legacy {
+                    Text("This library uses its original passphrase. Unlocking does not approve the request.")
+                    SecureField("Library passphrase", text: $password)
+                } else if busy || creating {
+                    Text("Preparing local review…")
+                } else {
+                    Text("Review locally. Nothing is shared or saved until you confirm.")
                 }
                 Spacer()
             }
             Divider()
             HStack {
                 if busy { ProgressView().controlSize(.small) }
-                // Never place an approval under the unlock button (including a rapid double-click).
-                if pending == nil {
-                    Button("Unlock to review", action: unlock)
-                        .disabled(password.count < 12 || password.utf8.count > 1024 ||
-                                  (create && !password.utf8.elementsEqual(repeatPassword.utf8)))
+                // Keep the review and approval targets separate even on a double click.
+                if pending == nil && problem == nil {
+                    if legacy {
+                        Button("Unlock to review", action: unlock)
+                            .disabled(password.count < 12 || password.utf8.count > 1024)
+                    } else if !creating {
+                        Button("Review request", action: unlock)
+                    }
                 }
                 Spacer()
-                Button("Cancel") { finish(.failure(.cancelled)) }.keyboardShortcut(.cancelAction)
                 if let pending {
                     Button(request.writes ? "Save disabled draft" : "Share summaries") { approve(pending) }
                         .buttonStyle(.borderedProminent)
                 }
+                Button(problem == nil ? "Cancel" : "Close") { finish(.failure(problem ?? .cancelled)) }
+                    .keyboardShortcut(.cancelAction)
             }
         }
         .padding(20).frame(width: 650, height: 600).disabled(busy).textFieldStyle(.roundedBorder)
+        .onAppear { if creating && !legacy && pending == nil && problem == nil { unlock() } }
+    }
+
+    private var creating: Bool {
+        if case .create = request { return true }
+        return false
     }
 
     private func unlock() {
@@ -144,19 +155,23 @@ struct ScheduleApproval: View {
         guard let home = catalog.home?.path, !TextSafety.containsControlCharacters(home) else {
             finish(.failure(.unavailable)); return
         }
-        let secret = password, creating = create
-        password = ""; repeatPassword = ""; busy = true; onPublication(creating)
+        let secret = password, manual = legacy, allowNew = creating, keys = keys
+        password = ""; busy = true
         Task { @MainActor in
             do {
                 let library = try await Task.detached {
-                    try NativeDraftStore.openLibrary(home: home, password: secret, create: creating)
+                    if manual { return try NativeDraftStore.openLibrary(home: home, password: secret, create: false) }
+                    return try NativeDraftStore.automatic(home: home, allowNew: allowNew, keys: keys)
                 }.value
-                onPublication(false)
                 let projects = try await projectSnapshot()
                 let decision = try CLI.prepare(request, in: library, projects: projects, now: Date())
                 pending = Pending(library: library, decision: decision)
-                busy = false
-            } catch { finish(.failure(CLI.issue(for: error))) }
+            } catch NativeDraftAccess.passphraseRequired {
+                legacy = true
+            } catch {
+                problem = CLI.issue(for: error)
+            }
+            busy = false
         }
     }
 
@@ -178,6 +193,11 @@ struct ScheduleApproval: View {
             do {
                 let data = try await Task.detached { try pending.decision.approve(in: pending.library) }.value
                 finish(.success(data))
+            } catch NativeDraftAccess.keyUnavailable {
+                onPublication(false)
+                self.pending = nil
+                problem = .keyUnavailable
+                busy = false
             } catch { finish(.failure(CLI.issue(for: error))) }
         }
     }

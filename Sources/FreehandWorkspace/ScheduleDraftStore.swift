@@ -79,7 +79,13 @@ struct EncryptedDraftFile {
     private static let limit = 4 * 1024 * 1024
     private let path: String
     private let key: SymmetricKey
-    private let salt: Data
+    private let prefix: Data
+    private let keys: (any NativeDraftKeys)?
+    private static let magic = Data("FreehandDrafts2\n".utf8)
+    private static func account(_ prefix: Data) -> String {
+        prefix.suffix(16).map { String(format: "%02x", $0) }.joined()
+    }
+    private var authenticatedHeader: Data { keys == nil ? domain.header : domain.header + prefix }
     private let device: dev_t
     private let inode: ino_t
     private var revision: SHA256.Digest?
@@ -113,6 +119,31 @@ struct EncryptedDraftFile {
         return data
     }
 
+    /// A blank library is only an in-memory candidate. Its first approved save installs
+    /// a new random key. An existing file never authorizes creation of a missing key.
+    static func automatic(path: String, keys: any NativeDraftKeys) throws -> (Self, Data?) {
+        let (dir, info) = try directory(path, .native)
+        defer { close(dir) }
+        let bytes = try readLibrary(dir)
+        let prefix: Data
+        let key: SymmetricKey
+        if let bytes {
+            guard bytes.starts(with: magic) else { throw NativeDraftAccess.passphraseRequired }
+            guard bytes.count >= magic.count + 16 + 28 else { throw Failure.unavailable }
+            prefix = Data(bytes.prefix(magic.count + 16))
+            key = try keys.read(account: account(prefix))
+            guard key.bitCount == 256 else { throw NativeDraftAccess.keyUnavailable }
+        } else {
+            prefix = magic + SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+            key = SymmetricKey(size: .bits256)
+        }
+        let file = Self(domain: .native, path: path, key: key, prefix: prefix, keys: keys,
+                        device: info.st_dev, inode: info.st_ino, revision: bytes.map { SHA256.hash(data: $0) })
+        guard let bytes else { return (file, nil) }
+        let box = try AES.GCM.SealedBox(combined: bytes.dropFirst(prefix.count))
+        return (file, try AES.GCM.open(box, using: key, authenticating: file.authenticatedHeader))
+    }
+
     // Derive once per unlock, off the main thread. Never keep the passphrase on the book.
     static func unlock(_ domain: Domain, path: String, password: String, create: Bool) throws -> (Self, Data?) {
         let (dir, info) = try directory(path, domain)
@@ -133,7 +164,7 @@ struct EncryptedDraftFile {
         }
         guard status == kCCSuccess else { throw Failure.unavailable }
         let key = SymmetricKey(data: derived)
-        let file = Self(domain: domain, path: path, key: key, salt: salt, device: info.st_dev, inode: info.st_ino,
+        let file = Self(domain: domain, path: path, key: key, prefix: salt, keys: nil, device: info.st_dev, inode: info.st_ino,
                         revision: bytes.map { SHA256.hash(data: $0) })
         guard let bytes else { return (file, nil) }
         let box = try AES.GCM.SealedBox(combined: bytes.dropFirst(16))
@@ -143,9 +174,9 @@ struct EncryptedDraftFile {
     func saving(_ clear: Data, beforePublish: () throws -> Void = {},
                 afterRename: () -> Void = {}, valid: () -> Bool = { true }) throws -> Self {
         var next = self
-        guard let sealed = try AES.GCM.seal(clear, using: key, authenticating: domain.header).combined,
-              sealed.count + salt.count <= Self.limit else { throw Failure.size }
-        let data = salt + sealed
+        guard let sealed = try AES.GCM.seal(clear, using: key, authenticating: authenticatedHeader).combined,
+              sealed.count + prefix.count <= Self.limit else { throw Failure.size }
+        let data = prefix + sealed
         try publish(data, valid: valid, beforePublish: beforePublish, afterRename: afterRename)
         next.revision = SHA256.hash(data: data)
         return next
@@ -157,6 +188,15 @@ struct EncryptedDraftFile {
         defer { close(dir) }
         guard device == info.st_dev, inode == info.st_ino, flock(dir, LOCK_EX | LOCK_NB) == 0 else {
             throw Failure.conflict
+        }
+        if let keys {
+            // Check for a competing first save before inserting. Recheck the snapshot
+            // below after any system dialog. Never remove a key on ambiguous publication.
+            let account = Self.account(prefix)
+            guard try Self.readLibrary(dir).map({ SHA256.hash(data: $0) }) == revision else { throw Failure.conflict }
+            try Task.checkCancellation()
+            if revision == nil { try keys.insert(key, account: account) }
+            guard try keys.read(account: account) == key else { throw NativeDraftAccess.keyUnavailable }
         }
         let temp = ".pending-" + UUID().uuidString
         let fd = openat(dir, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)

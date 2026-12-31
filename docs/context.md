@@ -15,7 +15,9 @@ automations as new disabled drafts, not a Python timer migration. The Swift
 calendar, [local encrypted library and editor](../tickets/022-native-schedules.md#local-disabled-drafts)
 are in source, not a release. Owner prefers [prompt-first CLI](../tickets/022-native-schedules.md#prompt-first-cli)
 with Workspace for review and monitoring; the form is secondary. Source now
-includes proposal intake and an [offline claim ledger](../tickets/022-native-schedules.md#offline-runner-kernel).
+uses [Keychain on first save](../tickets/022-native-schedules.md#local-disabled-drafts)
+for new libraries. Keep old passphrase libraries unchanged. It also includes
+proposal intake and an [offline claim ledger](../tickets/022-native-schedules.md#offline-runner-kernel).
 A [test-only worker exercise](../tickets/022-native-schedules.md#worker-rehearsal)
 now covers a fixed sleep child, stop intent and uncertain outcomes. Next:
 owner recovery, monitoring and separate grants before any real runner.

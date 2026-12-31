@@ -87,7 +87,9 @@ own ⌘F search. Ask your assistant to [propose a disabled schedule](tickets/022
 through the native CLI, then review it in the separate local window. No chat
 integration is installed automatically. For manual fallback choose **New schedule…**
 or **Drafts…** without reading registered schedules. The [native draft library](tickets/022-native-schedules.md#local-disabled-drafts)
-requires a separate passphrase, not Python. Nothing is registered or run.
+uses macOS Keychain on first save, not a separate passphrase or Python.
+Existing passphrase libraries still need their original passphrase. Nothing
+is registered or run.
 
 For the read-only inventory, [check the prerequisites](tickets/016-schedules-view.md#operational-boundary)
 for the trusted runtime (uv Scheduler 0.5.2 in `swift run`, Homebrew Python

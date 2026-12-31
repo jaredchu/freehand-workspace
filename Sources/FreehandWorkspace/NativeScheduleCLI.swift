@@ -3,7 +3,7 @@ import FreehandCore
 
 /// CLI requests are *not* authorization. Never pass a password on argv, stdin or the environment.
 enum NativeScheduleCLI {
-    enum Issue: String, Error { case usage, invalidProposal, invalidProject, staleOrMissing, unavailable, libraryFull, cancelled, uncertain }
+    enum Issue: String, Error { case usage, invalidProposal, invalidProject, staleOrMissing, unavailable, keyUnavailable, libraryFull, cancelled, uncertain }
     enum Request {
         case preview(NativePlan)
         case create(NativePlan)
@@ -130,6 +130,7 @@ enum NativeScheduleCLI {
     static func issue(for error: Error) -> Issue {
         switch error {
         case let issue as Issue: return issue
+        case NativeDraftAccess.keyUnavailable: return .keyUnavailable
         case NativeDraftStore.Failure.conflict: return .staleOrMissing
         case NativeDraftStore.Failure.size: return .libraryFull
         case NativeDraftStore.Failure.uncertain: return .uncertain

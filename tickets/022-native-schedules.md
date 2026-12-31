@@ -48,11 +48,13 @@ Default `kind` is `agent`: require `model`, `prompt`; `effort` defaults to
 window](../Sources/FreehandWorkspace/ScheduleApproval.swift) and wait. Only
 proceed on your own request with a trusted executable, caller and Freehand
 home. This is not isolation from a hostile process on the same account.
-Enter the passphrase only there, never send it to the assistant. Unlocking for
-writes reads the local project catalog, not prompt text from History. On first
-create the user can explicitly create an empty library at unlock; it remains
-if the proposal is rejected. Saving a disabled draft or sharing summaries
-requires a separate click. No execution permission follows. The output is a
+New proposals go straight to local review. For update, list or inspect,
+choose **Review request** before displaying existing data. Write requests
+check the local project catalog, not prompt text from History. Existing
+passphrase libraries still require the original passphrase in the local
+window only. Never send it to the assistant. Saving or sharing summaries
+always requires a separate click. No execution permission follows.
+The output is a
 JSON array of `id`, `revision`, `name`, `kind`, `cadence` and `disabled` only.
 Treat only a successful process with a valid receipt as confirmation. After
 an interruption, timeout or ambiguous write, inspect the library before
@@ -137,10 +139,27 @@ owner recovery UI or live worker exists yet.
 ## Local disabled drafts
 
 In local **Schedules** choose **New schedule…** or **Drafts…**. No need to
-read or watch registered schedules. On first use select **Create library**,
-enter and repeat a unique passphrase (12+ characters, up to 1024 UTF-8 bytes).
-This immediately writes an empty encrypted library. Later choose **Unlock**.
-Close the sheet to lock. No password recovery. Keep secrets out of drafts.
+read or watch registered schedules. New libraries use [macOS Keychain](../Sources/FreehandWorkspace/NativeDraftKeychain.swift).
+There is no passphrase setup. Project review can prepare the private folder,
+but only **Save disabled draft** creates the encrypted file and stores a key.
+Cancel before saving creates neither. Keep secrets out of drafts.
+
+- Each new library gets a random 256-bit key in a local, non-synchronizing
+  generic password item. The file header holds a random account ID, not the
+  key. The header is authenticated with the encrypted content. The app checks
+  key readback before publishing. No automatic update or deletion of keys.
+- macOS controls access. A different build (including an ad-hoc Preview)
+  may prompt again or be denied. Only approve requests from trusted builds.
+  Closing the sheet does not lock the system Keychain. This does not protect
+  against a hostile process with access to the same account or an unlocked app.
+- The file alone cannot restore a Keychain library. A lost key means drafts
+  cannot be decrypted. For denied or missing access (`keyUnavailable`), check
+  Keychain and the original app before retrying. Do not delete or replace the
+  file or key. Interruption between key insertion and publication can leave
+  an unused Keychain item. Never infer a saved draft from the item alone.
+- Existing passphrase libraries prompt as before. No automatic conversion,
+  reset or recovery. Older builds cannot read a new Keychain-backed library.
+  Demo libraries and the rehearsal ledger use their existing formats.
 
 1. Pick a project from the Projects snapshot at sheet opening. If missing,
    refresh Projects and reopen the sheet. The folder path is a proposal, not
@@ -160,7 +179,7 @@ Close the sheet to lock. No password recovery. Keep secrets out of drafts.
    draft removed before another edit can fit. Confirm
    **Delete…** to remove all revisions of just that ID from this library.
    This does not erase backups. On conflicting or uncertain writes, close
-   and unlock again to check before retrying. Unsaved edits are not retained.
+   and reopen to check before retrying. Unsaved edits are not retained.
 
 [Storage](../Sources/FreehandWorkspace/NativeDraft.swift) uses the resolved
 Freehand home (existing, user-owned, not group/world writable) and a private
@@ -170,7 +189,12 @@ uses a distinct authenticated format from Preview samples, a directory lock,
 a snapshot digest and atomic replacement. No fallback on a bad passphrase.
 [Local editor](../Sources/FreehandWorkspace/NativeDraftView.swift) and
 [synthetic checks](../Tests/FreehandWorkspaceTests/NativeDraftTests.swift):
-`swift test --filter NativeDraftTests`. Use disposable inputs only.
+`swift test --filter NativeDraft`. Use disposable inputs only. The
+[Keychain tests](../Tests/FreehandWorkspaceTests/NativeDraftKeychainTests.swift)
+inject an in-memory substitute. A separate December 31 check used a signed
+helper with the actual adapter and one unique test account: insertion, readback,
+removal and absence verification passed. This is not a real draft or cross-build
+Keychain authorization test.
 
 December 31 synthetic verification: store tests covered create, reopen,
 revision history, deletion, conflict, invalid inputs and storage isolation.
