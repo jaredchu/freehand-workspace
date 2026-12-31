@@ -59,10 +59,11 @@ To try [disabled drafts](tickets/014-schedules-demo.md#disabled-drafts), choose
 turn off Wednesday. Choose **Review draft** to compare the changes and see
 three upcoming sample times. **Save disabled draft** adds it to **Drafts**
 for this demo window by default. It never changes or activates a timer.
-Ordinary builds say **Form only**. In a [staged Preview](tickets/020-engine-package.md#offline-checks)
-launched with `--demo`, [Review also checks the sample TOML](tickets/014-schedules-demo.md#preview-engine-check)
-against the bundled Python engine. Preview can also [keep encrypted drafts across launches](tickets/014-schedules-demo.md#encrypted-preview-library)
-in a dedicated test directory. Use fictional inputs only.
+[Native Swift preview](tickets/022-native-schedules.md) uses the demo clock,
+not a Python scheduler. AI agent is the default; scripts are independent.
+Only the opt-in [encrypted Preview library](tickets/014-schedules-demo.md#encrypted-preview-library)
+still needs the legacy [TOML check](tickets/014-schedules-demo.md#preview-engine-check)
+for these drafts. Use fictional inputs only.
 
 To [start from a sample conversation](tickets/014-schedules-demo.md#conversation-drafts),
 open Harbor’s 10,000-turn history, choose **Older** → **Create schedule…**,

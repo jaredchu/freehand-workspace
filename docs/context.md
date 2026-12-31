@@ -9,6 +9,13 @@ desktop workspace.
 
 ## Next session
 
+**December 31 · [Native schedules](../tickets/022-native-schedules.md).**
+Owner chose Swift, AI by default and independent scripts. Recreate selected
+automations as new disabled drafts, not a Python timer migration. The Swift
+calendar and in-memory demo review are in source only. Next: native disabled
+storage and editing before any runner. Keep previous registrations untouched;
+older handoff plans below are historical. No live trials or archive approved.
+
 **December 31 · [Failure diagnostics](../tickets/016-schedules-view.md#diagnostics)**
 are in source after Build 22, not installed. Read and Watch distinguish the
 latest scheduled failure from the current registration checks. The reader
@@ -65,8 +72,8 @@ requires both a matching review and a new local parser check. Default demos
 keep drafts in memory. Registration and activation remain separate.
 
 **December 31 · [Preview engine check](../tickets/014-schedules-demo.md#preview-engine-check).**
-Review compares one standalone disabled sample against the bundled Python
-parsers in Preview. Other demos are explicitly form-only.
+Now limited to the opt-in encrypted Preview library. Its review checks one
+standalone disabled sample against the bundled Python parsers.
 
 **December 31 · [Disabled drafts](../tickets/014-schedules-demo.md#disabled-drafts).**
 Create and revise sample scripts and document agents, compare changes and

@@ -8,6 +8,34 @@ final class ScheduleDraftTests: XCTestCase {
         ScheduleDraft(id: "daily-brief", name: "Daily brief", prompt: "Summarize the changes.")
     }
 
+    func testNativeReviewKeepsAgentDefaultAndScriptIndependent() throws {
+        let book = ScheduleDraftBook(folder: nil)
+        XCTAssertFalse(book.requiresLegacyCheck)
+        let editor = book.new(project: nil)
+        XCTAssertEqual(editor.initial.kind, .agent)
+        var value = agent()
+        // Larger than the old TOML transport envelope but within the Swift form limit.
+        value.prompt = String(repeating: "x", count: 18000)
+        let ai = try XCTUnwrap(book.review(value, in: editor, now: clock))
+        XCTAssertEqual(ai.proposed.prompt, value.prompt)
+        XCTAssertTrue(book.save(ai))
+        value.kind = .script
+        value.id = "sample-mirror"
+        let script = try XCTUnwrap(book.review(value, in: book.new(project: nil), now: clock))
+        XCTAssertEqual(script.slots, ai.slots)
+        XCTAssertEqual(script.slots.count, 3)
+        XCTAssertTrue(script.slots.allSatisfy { $0 > clock })
+        XCTAssertTrue(script.proposed.prompt.isEmpty && script.proposed.model.isEmpty && script.proposed.reads.isEmpty)
+        XCTAssertTrue(book.save(script))
+        XCTAssertEqual(book.drafts.map(\.kind), [.agent, .script])
+        let legacy = ScheduleDraftBook(folder: "unopened")
+        XCTAssertTrue(legacy.requiresLegacyCheck)
+        XCTAssertFalse(legacy.save(ai))
+        legacy.lock()
+        XCTAssertTrue(legacy.requiresLegacyCheck)
+        XCTAssertFalse(legacy.save(script))
+    }
+
     func testCalendarUsesLocalWeekdayAndStrictlyFutureDates() {
         var draft = agent()
         draft.weekdays = ["Tue"]

@@ -111,7 +111,7 @@ struct ScheduleDraftView: View {
     }
 
     @MainActor private func check(_ current: ScheduleDraftBook.Review) async {
-        guard ScheduleDraftCheck.required else { return }
+        guard book.requiresLegacyCheck else { return }
         do {
             let result = try await ScheduleDraftCheck.validate(current)
             guard !Task.isCancelled, current.id == review?.id else { return }
@@ -131,7 +131,7 @@ struct ScheduleDraftView: View {
     }
 
     private func canSave(_ current: ScheduleDraftBook.Review) -> Bool {
-        !ScheduleDraftCheck.required || verified?.reviewID == current.id
+        !book.requiresLegacyCheck || verified?.reviewID == current.id
     }
 
     private func open(_ next: ScheduleDraftBook.Editor) {
@@ -294,7 +294,7 @@ struct ScheduleDraftView: View {
                 Picker("Time zone", selection: $value.zone) {
                     ForEach(ScheduleDraft.zones, id: \.self) { Text(verbatim: $0) }
                 }
-                TextField("Catch-up (minutes)", text: $value.grace)
+                TextField("Grace (minutes)", text: $value.grace)
                 TextField("Timeout (seconds)", text: $value.timeout)
             }
             if value.kind == .agent {
@@ -347,8 +347,10 @@ struct ScheduleDraftView: View {
                         Text(verbatim: verified.toml).font(.caption.monospaced()).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                } else if !ScheduleDraftCheck.required {
-                    Text("Form only · no engine check in this build.").font(.headline)
+                } else if !book.requiresLegacyCheck {
+                    Label("Native Swift preview · disabled", systemImage: "calendar.badge.clock").font(.headline)
+                    Text(draft.kind == .agent ? "AI agent · Would start a new Freehand session with the reviewed inputs."
+                                              : "Script · Would run directly without an AI session.")
                 } else if message == nil {
                     HStack { ProgressView().controlSize(.small); Text("Checking with the local Preview engine…") }
                 }
@@ -358,7 +360,10 @@ struct ScheduleDraftView: View {
                 }
                 Text("Next three nominal times · \(draft.zone)").font(.headline)
                 ForEach(review.slots, id: \.self) { slot in Text(formatter.string(from: slot)).monospacedDigit() }
-                Text("After \(formatter.string(from: now)) on the demo clock. Missing local times are skipped; repeated times use the first occurrence. A real timer could catch up immediately when enabled.")
+                Text("After \(formatter.string(from: review.clock)) on the demo clock. Missing times are skipped; repeated times use the first occurrence.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text(book.requiresLegacyCheck ? "A legacy timer could catch up immediately when enabled."
+                                              : "Future slots only. No catch-up on activation. Saving this draft never schedules a run.")
                     .font(.callout).foregroundStyle(.secondary)
                 Divider()
                 if review.editor.previous != nil {

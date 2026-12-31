@@ -58,7 +58,7 @@ prompt and at least one sample document to read. Use invented data only.
 - [The form](../Sources/FreehandWorkspace/ScheduleDraftView.swift) asks before
   discarding changes with **Cancel**. It shows literal comparisons with line
   endings normalized and outer whitespace removed from prompts. On-failure
-  assistance is a preference only. Ordinary builds say **Form only**.
+  assistance is a preference only. In-memory review now uses [native Swift](022-native-schedules.md).
 
 December 31: the [draft tests](../Tests/FreehandWorkspaceTests/ScheduleDraftTests.swift)
 cover zone offsets, DST gaps and folds, validation, inactive fields, ID
@@ -83,8 +83,8 @@ The new document agent suggests the sample project, model and effort; no
 permissions come from history. Edit old results out of replies before review.
 The suggested ID is per project: change it if already used. Switching to a
 script removes the prompt and document access from the reviewed proposal.
-**Review draft** and **Save disabled draft** use the existing form checks,
-[Preview parser](#preview-engine-check) and optional [library](#encrypted-preview-library).
+**Review draft** and **Save disabled draft** use the existing form checks.
+Only the opt-in [library](#encrypted-preview-library) uses the [Preview parser](#preview-engine-check).
 No timer is created.
 
 December 31: [tests](../Tests/FreehandWorkspaceTests/ScheduleConversationTests.swift)
@@ -351,8 +351,10 @@ trust, register a schedule or change a timer.
 
 ## Preview engine check
 
+After [FW-022](022-native-schedules.md) this check applies only to the
+[encrypted library](#encrypted-preview-library), not default in-memory drafts.
 Use a trusted [staged Preview](020-engine-package.md#offline-checks) with
-`--demo` and fictional inputs. **Review draft** starts a local parser check.
+`--demo`, a dedicated library and fictional inputs. **Review draft** starts a local parser check.
 **Save disabled draft** stays unavailable until **Engine matched · disabled**.
 Expand **Standalone sample TOML** with the disclosure arrow. **Back** discards
 that result; a new review needs a new check. A missing engine, timeout,
@@ -470,7 +472,7 @@ rows directly, not a decoder for any scheduler format. Labels, stages,
 progress, timer state and delivery evidence are fictional observations.
 [The view](../Sources/FreehandWorkspace/ScheduleDemoView.swift) advances the
 clock in memory. The demo connects to no running scheduler, session or
-notification service. Only Preview uses the local parser described above.
+notification service. Only the opt-in encrypted Preview library uses the local parser.
 
 Run `swift test --filter ScheduleDemoTests` with an isolated `FREEHAND_HOME`.
 [Tests](../Tests/FreehandWorkspaceTests/ScheduleDemoTests.swift) cover scopes,

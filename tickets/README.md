@@ -9,6 +9,8 @@ and verification in each ticket before closing it.
 
 ## In current source
 
+- [FW-022 · Native schedules](022-native-schedules.md) — Swift calendar and
+  in-memory review for disabled sample agents and scripts. No live runner.
 - [FW-021 · Ask Freehand](021-ask-freehand.md) — review a pinned sample
   before asking about a scheduled attempt or a short schedule history.
 - [FW-020 · Preview package](020-engine-package.md) — stage the app and test

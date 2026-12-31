@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import ScheduleBridge
 
-/// Only the Preview app has the Workspace engine. A check is bound to one immutable review.
+/// Compatibility check for the opt-in encrypted Preview fixture, bound to one immutable review.
 struct ScheduleDraftCheck {
     struct Request: Codable {
         let project: String
@@ -92,7 +92,9 @@ struct ScheduleDraftCheck {
         }
     }
 
-    static var required: Bool { ScheduleCapture.isPreview }
+    static var previewLibrary: String? {
+        ScheduleCapture.isPreview ? ProcessInfo.processInfo.environment["WORKSPACE_PREVIEW_DRAFT_DIR"] : nil
+    }
 
     static func validate(_ review: ScheduleDraftBook.Review,
                          engine: (Data) async throws -> Data = { try await ScheduleCapture.checkDraft($0) }) async throws -> Self {

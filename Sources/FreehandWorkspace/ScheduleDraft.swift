@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Observation
+import FreehandCore
 import ScheduleBridge
 
 /// Proposals only. There is no enabled state, launch label, file handle or command input.
@@ -14,9 +15,8 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
         var digest: String { SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined() }
     }
     static let projects = ["Harbor", "Orchard"]
-    static let days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    static let zones = ["Asia/Ho_Chi_Minh", "Etc/UTC", "Asia/Tokyo", "Asia/Kolkata", "Europe/London",
-                        "Europe/Berlin", "America/New_York", "America/Los_Angeles", "Australia/Sydney"]
+    static let days = NativeSchedule.days
+    static let zones = NativeSchedule.zones
     static let efforts = ["none", "low", "medium", "high", "xhigh", "max"]
     static let documents = ["README.md", "context.md"]
     static let demoDate = Date(timeIntervalSince1970: 1_778_551_200) // 12 May 2026, 09:00 ICT
@@ -57,8 +57,6 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
         return draft
     }
 
-    private var validTime: Bool { at.range(of: #"\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z"#, options: .regularExpression) != nil }
-
     var effectivePrompt: String { Self.normalizedPrompt(prompt) }
 
     static func normalizedPrompt(_ prompt: String) -> String {
@@ -79,9 +77,9 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
         }
         if !Self.projects.contains(project) { result.append("Choose a sample project.") }
         if weekdays.isEmpty || !weekdays.isSubset(of: Self.days) { result.append("Select at least one weekday.") }
-        if !validTime { result.append("Use 24-hour time (HH:mm).") }
+        if !NativeSchedule.validTime(at) { result.append("Use 24-hour time (HH:mm).") }
         if !Self.zones.contains(zone) || TimeZone(identifier: zone) == nil { result.append("Choose a supported time zone.") }
-        if !number(grace, max: maxGrace) { result.append("Catch-up must be 1–\(maxGrace) minutes.") }
+        if !number(grace, max: maxGrace) { result.append("Grace must be 1–\(maxGrace) minutes.") }
         if !number(timeout, max: maxTimeout) { result.append("Timeout must be 1–\(maxTimeout) seconds.") }
         if kind == .agent {
             if effectivePrompt.isEmpty || prompt.contains("\0") {
@@ -97,28 +95,8 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
         return result
     }
 
-    /// Match the engine's nominal calendar: skip missing wall times and use the first fold only.
     func upcoming(after now: Date) -> [Date] {
-        guard validTime, let hour = Int(at.prefix(2)), let minute = Int(at.suffix(2)),
-              Self.zones.contains(zone), let zone = TimeZone(identifier: zone) else { return [] }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = zone
-        var result: [Date] = []
-        for offset in 0...35 {
-            guard let day = calendar.date(byAdding: .day, value: offset, to: now),
-                  weekdays.contains(Self.days[(calendar.component(.weekday, from: day) + 5) % 7]) else { continue }
-            var match = calendar.dateComponents([.year, .month, .day], from: day)
-            match.hour = hour
-            match.minute = minute
-            match.second = 0
-            let start = calendar.startOfDay(for: day).addingTimeInterval(-1)
-            if let date = calendar.nextDate(after: start, matching: match, matchingPolicy: .strict,
-                                            repeatedTimePolicy: .first), date > now {
-                result.append(date)
-                if result.count == 3 { break }
-            }
-        }
-        return result
+        NativeSchedule(weekdays: weekdays, at: at, zone: zone)?.nextThree(after: now) ?? []
     }
 
     struct Field: Identifiable {
@@ -129,7 +107,7 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
 
     var fields: [Field] {
         var rows = [Field("Name", name), Field("Job ID", id), Field("Project", project), Field("Type", kind.rawValue),
-                    Field("Schedule", cadence), Field("Catch-up", "\(grace) min"), Field("Timeout", "\(timeout) sec"),
+                    Field("Schedule", cadence), Field("Grace", "\(grace) min"), Field("Timeout", "\(timeout) sec"),
                     Field("AI assistance", assistance.rawValue + " · preference only")]
         switch kind {
         case .agent:
@@ -190,7 +168,10 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
     var locked: Bool { folder != nil && store == nil }
     var persistent: Bool { store != nil }
 
-    init(folder: String? = ScheduleDraftCheck.required ? ProcessInfo.processInfo.environment["WORKSPACE_PREVIEW_DRAFT_DIR"] : nil) {
+    // Bind routing to the requested library, not the transient lock state or engine availability.
+    var requiresLegacyCheck: Bool { folder != nil }
+
+    init(folder: String? = ScheduleDraftCheck.previewLibrary) {
         self.folder = folder
     }
 
