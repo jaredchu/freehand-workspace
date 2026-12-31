@@ -132,9 +132,8 @@ for a different ID, not an overwrite.
 
 **December 31 · synthetic files only.** [Fixture tests](../Tests/FreehandWorkspaceTests/ScheduleJournalDraftTests.swift)
 write invented events to a temporary journal. The existing History reader
-applies rewinds and supplies turn numbers, byte offsets and truncation flags.
-The fixture matches offsets to the original generated events, not to displayed
-text. A caption identical to an eligible reply is still excluded. In this
+applies rewinds and supplies turn numbers and byte offsets. The fixture
+now [reads the records directly](#bounded-journal-pages), not displayed text. A caption identical to an eligible reply is still excluded. In this
 fixture History counts the context-wrapped user line as a second turn even
 though the picker excludes it. Respect that boundary instead of renumbering
 replies after filtering.
@@ -142,7 +141,7 @@ replies after filtering.
 - The [picker](../Sources/FreehandWorkspace/ScheduleConversation.swift) passes
   a page check to the editor and its immutable review. The test adapter
   invalidates the previous page on navigation, checks a separate title file,
-  and compares the journal snapshot and fixture bytes. Even an append requires
+  and checks the journal snapshot, not a copy of its bytes. Even an append requires
   reselection. A failed check stays failed. A fresh picker starts empty.
 - Check at handoff, review, around engine validation and before committing
   to memory or replacing the encrypted library. A changed source cannot
@@ -157,10 +156,37 @@ replies after filtering.
 These checks are not a watcher or a transaction with the source: a change
 and reversal between reads or a change after the last check can go unnoticed.
 Only the frozen, reviewed proposal is saved. The app demo has immutable
-samples, not the test adapter. Before connecting local History, test a bounded
-raw-record eligibility reader on synthetic journals without the test's event
-map or whole-file rereads. Keep file work off the UI thread and verify actual
-session identity, title and page lifecycle separately.
+samples, not the test adapter. To include both journal tests that exercise
+engine validation and encrypted publication, set `WORKSPACE_TEST_PREVIEW`
+to the absolute path of a [trusted staged Preview](020-engine-package.md#offline-checks)
+when running `swift test`. Otherwise those tests skip.
+
+## Bounded journal pages
+
+**December 31 · synthetic files only.** The [page reader](../Sources/FreehandCore/ScheduleJournal.swift)
+uses the existing History index. Building the index still scans the full
+journal once. Reading a page checks the snapshot before and after, reads
+only indexed candidate offsets and needs no table of expected events. A
+same-length rewrite invalidates the old review; a fresh selection can use
+the new text. A change just before Review gives the reopen warning.
+
+- Refuse an incomplete index, skipped lines, invalid ranges, more than 64
+  indexed entries or more than 512 KiB to read. Skip individual records over
+  128 KiB before allocation. Exclusions count indexed entries only, not tool
+  events already ignored by History.
+- Accept only a narrow flat sample schema. Check role and queue status against
+  the index. Drop ambiguous keys, unsupported fields, attachments, context,
+  truncated text and prelude messages. A sample metadata string never enters
+  the prompt. This is not secret detection or proof of real CLI schema parity.
+- [Core tests](../Tests/FreehandCoreTests/ScheduleJournalTests.swift) exercise
+  escaped keys, malformed flags, rewinds, limits and mutation during reading.
+  The large fixture reuses one index for 20 reads of the final 20 turns of a
+  10,000-turn journal. Byte counts measure record payload requested by the
+  reader, not filesystem traffic or time spent indexing.
+
+Before any real History connection, exercise session identity, title changes,
+page replacement and cancellation with synthetic session metadata and reads
+off the UI thread. Do not enable local imports or change timers in this test.
 
 ## Preview engine check
 

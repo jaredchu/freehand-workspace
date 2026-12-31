@@ -218,7 +218,10 @@ struct ScheduleDraftView: View {
                 }
                 Button("Review draft") {
                     review = book.review(value, in: editor, now: now)
-                    message = review == nil ? "Could not preview this schedule. Check the form." : nil
+                    message = nil
+                    if review == nil {
+                        message = editor.current ? "Could not preview this schedule. Check the form." : ScheduleConversation.Origin.warning
+                    }
                 }.disabled(!errors.isEmpty).buttonStyle(.borderedProminent)
             } else {
                 Button("New schedule") { open(book.new(project: project)) }

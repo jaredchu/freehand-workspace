@@ -49,7 +49,8 @@ struct ScheduleConversation {
         } : [], origin: Origin { true })
     }
 
-    init(_ sample: Conversation, records: [(turn: Int, event: ScheduleSampleEvent)], origin: Origin) {
+    init(_ sample: Conversation, records: [(turn: Int, event: ScheduleSampleEvent)], origin: Origin,
+         alreadyExcluded: Int = 0) {
         project = sample.project
         model = sample.model
         effort = sample.effort
@@ -58,7 +59,7 @@ struct ScheduleConversation {
         messages = records.enumerated().compactMap { position, record in
             record.event.message(page: page, turn: record.turn, position: position)
         }
-        excluded = records.count - messages.count
+        excluded = alreadyExcluded + records.count - messages.count
     }
 
     var editor: ScheduleDraftBook.Editor? {

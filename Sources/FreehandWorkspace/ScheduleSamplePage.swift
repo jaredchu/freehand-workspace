@@ -1,4 +1,5 @@
 import Foundation
+import FreehandCore
 
 /// Invented journal-shaped records. No file URL, session adapter or generic transcript decoder.
 struct ScheduleSampleEvent: Encodable {
@@ -20,14 +21,7 @@ struct ScheduleSampleEvent: Encodable {
         default: return nil
         }
         guard !context_only, !truncated, attachments == nil, let text,
-              text.utf8.count <= 65_536,
-              text.range(of: "<context", options: .caseInsensitive) == nil,
-              text.range(of: "</context", options: .caseInsensitive) == nil,
-              !text.unicodeScalars.contains(where: { scalar in
-                  // Reject the entire sample rather than silently changing joiners or variants.
-                  scalar.properties.isDefaultIgnorableCodePoint || scalar.properties.generalCategory == .format ||
-                      (scalar.properties.generalCategory == .control && ![9, 10, 13].contains(scalar.value))
-              }) else { return nil }
+              ScheduleJournalPage.permitsText(text) else { return nil }
         let visible = ScheduleDraft.normalizedPrompt(text)
         guard !visible.isEmpty else { return nil }
         return .init(id: .init(page: page, turn: turn, position: position), role: role, text: visible)

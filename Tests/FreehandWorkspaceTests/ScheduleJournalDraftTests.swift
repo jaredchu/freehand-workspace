@@ -3,26 +3,22 @@ import FreehandCore
 @testable import FreehandWorkspace
 @testable import ScheduleBridge
 
-/// A closed set of authored records, not a decoder for user journals. Match original
-/// events by byte offset only after verifying the fixture bytes and History snapshot.
+/// Disposable journal only. The picker gets no access to the generator or original events.
 private final class FixturePage {
     let directory: URL
     var file: URL { directory.appendingPathComponent("log/journal.jsonl") }
     var title: URL { directory.appendingPathComponent("title") }
-    private var bytes = Data()
-    private var events: [UInt64: ScheduleSampleEvent] = [:]
     private var active: ScheduleConversation.Origin?
 
     init(_ root: URL) throws {
         directory = root.appendingPathComponent("sessions/fictional")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(Conversation.releaseBuild.title.utf8).write(to: title)
-        try bytes.write(to: file)
+        try Data().write(to: file)
         for event in Conversation.releaseBuild.sampleEvents(at: 1) { try append(event) }
     }
 
     func append(_ event: ScheduleSampleEvent) throws {
-        events[UInt64(bytes.count)] = event
         try write(JSONEncoder().encode(event) + Data([10]))
     }
 
@@ -31,32 +27,28 @@ private final class FixturePage {
         defer { try? handle.close() }
         try handle.seekToEnd()
         try handle.write(contentsOf: data)
-        bytes.append(data)
     }
 
     // History counts the sample's second, context-wrapped user line as a new
     // turn even though the picker offers no text for it. Keep original turn numbers.
     func open(turns: ClosedRange<Int> = 1...2) throws -> ScheduleConversation {
         active?.invalidate()
-        let path = directory.path, name = title, journal = file, expected = bytes
+        let path = directory.path, name = title
         let label = try Data(contentsOf: name)
         let index = try JournalReader.index(sessionDirectory: path)
-        guard !index.incompleteTail, index.skippedLines == 0,
-              let start = index.promptPosition(turn: turns.lowerBound) else { throw WorkspaceError.journalChanged }
+        guard let start = index.promptPosition(turn: turns.lowerBound) else { throw WorkspaceError.journalChanged }
         let end = index.promptPosition(turn: turns.upperBound + 1) ?? index.entries.count
-        let messages = try JournalReader.messages(index, range: start..<end, sessionDirectory: path)
-        let records = try messages.map { row -> (Int, ScheduleSampleEvent) in
-            guard var event = events[row.id], event.kind == row.role.rawValue else { throw WorkspaceError.journalChanged }
-            event.truncated = event.truncated || row.truncated
-            return (row.turn, event) // not flattened History text (may be a caption)
+        let result = try ScheduleJournalPage.read(index, range: start..<end, sessionDirectory: path)
+        let records = result.messages.map { row in
+            (row.turn, ScheduleSampleEvent(kind: row.role.rawValue, text: row.text, queued: row.queued))
         }
+        let snapshot = index.snapshot
         let origin = ScheduleConversation.Origin {
-            JournalReader.isCurrent(index.snapshot, sessionDirectory: path) &&
-                (try? Data(contentsOf: journal)) == expected && (try? Data(contentsOf: name)) == label
+            JournalReader.isCurrent(snapshot, sessionDirectory: path) && (try? Data(contentsOf: name)) == label
         }
         guard origin.current else { throw WorkspaceError.journalChanged }
         active = origin
-        return ScheduleConversation(.releaseBuild, records: records, origin: origin)
+        return ScheduleConversation(.releaseBuild, records: records, origin: origin, alreadyExcluded: result.excluded)
     }
 }
 
@@ -103,6 +95,7 @@ final class ScheduleJournalDraftTests: XCTestCase {
         try page.append(.init(kind: "assistant", text: reply, attachments: ["ignored"]))
         try page.append(.init(kind: "assistant", text: String(repeating: "a", count: 20_001)))
         let source = try selected()
+        XCTAssertEqual(source.excluded, 4)
         XCTAssertEqual(source.messages.map(\.id.turn), [1, 2, 2])
         XCTAssertEqual(source.messages.map(\.text), [Conversation.releaseBuild.request(at: 1), reply,
                                                     "```swift\nlet ready = true\n```"])
@@ -166,13 +159,18 @@ final class ScheduleJournalDraftTests: XCTestCase {
         try data.write(to: page.file, options: .atomic)
         XCTAssertFalse(book.save(review))
         let second = try reviewed()
+        let snapshot = try JournalReader.index(sessionDirectory: page.directory.path).snapshot
         let handle = try FileHandle(forWritingTo: page.file)
         defer { try? handle.close() }
         let index = try XCTUnwrap(data.range(of: Data("Summarize".utf8)))
         try handle.seek(toOffset: UInt64(index.lowerBound))
         try handle.write(contentsOf: Data("REWRITTEN".utf8))
+        XCTAssertFalse(JournalReader.isCurrent(snapshot, sessionDirectory: page.directory.path))
         XCTAssertFalse(book.save(second))
-        XCTAssertThrowsError(try page.open())
+        // No side table: a newly opened page can now offer the rewritten text.
+        let reopened = try page.open()
+        XCTAssertTrue(try XCTUnwrap(reopened.messages.first).text.hasPrefix("REWRITTEN"))
+        XCTAssertTrue(reopened.selected.isEmpty)
         XCTAssertTrue(book.drafts.isEmpty)
     }
 

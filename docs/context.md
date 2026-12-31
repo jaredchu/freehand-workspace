@@ -9,12 +9,12 @@ desktop workspace.
 
 ## Next session
 
-**December 31 · [Journal changes](../tickets/014-schedules-demo.md#journal-changes).**
-A test-only adapter checks disposable journals through selection, parser
-validation and saving. Observed changes require a new selection; saved
-drafts stand alone. The app still uses only generated conversations for this
-flow. Next: test strict raw-record eligibility without a fixture side table
-on synthetic files. No live import or timer changes.
+**December 31 · [Bounded journal pages](../tickets/014-schedules-demo.md#bounded-journal-pages).**
+The synthetic draft adapter reads candidate JSONL records by History offset,
+without a side table or full-file rereads. [Source checks](../tickets/014-schedules-demo.md#journal-changes)
+continue through saving; saved drafts stand alone. The app still uses only
+generated conversations for this flow. Next: test off-main reads, session
+identity and page lifecycle with synthetic metadata. No live import or timer changes.
 
 **December 31 · [Mixed content](../tickets/014-schedules-demo.md#mixed-content).**
 The Orchard release demo offers three independently selectable messages
