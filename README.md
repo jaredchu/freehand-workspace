@@ -86,7 +86,8 @@ Quit with **⌘Q** before switching to local mode.
 In current source (not v0.6.0), **Projects** and **Schedules** are tabs at
 the top of the local sidebar. **Schedules → Native** opens the
 [native dashboard](tickets/022-native-schedules.md#native-dashboard) for saved,
-disabled drafts. Select a row to preview its calendar. Refresh after a save
+disabled drafts. Select a row to see its calendar and [execution status](tickets/022-native-schedules.md#execution-authorization-rehearsal).
+Requested access is not granted access. Refresh after a save
 from another process. **Registered** is a separate read-only view of existing
 registrations. Switching to Native stops registered Watch. Use ⌘F to search. Ask your assistant to [propose a disabled schedule](tickets/022-native-schedules.md#prompt-first-cli)
 through the native CLI, then review it in the separate local window. No chat

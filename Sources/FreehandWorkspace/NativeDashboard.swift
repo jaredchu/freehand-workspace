@@ -235,6 +235,16 @@ struct NativeScheduleDetail: View {
                 Button("Overview", systemImage: "chevron.left") { dashboard.select(nil) }
                 Text(verbatim: row.name).font(.title2.bold())
                 Label("Disabled · Not registered", systemImage: "pause.circle").font(.headline)
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Label("Execution not authorized", systemImage: "lock").font(.headline)
+                        Text("Revision \(row.revision) is saved only. No access has been granted.")
+                        if NativeExecutionIdentity.configured == nil {
+                            Text("Background execution is unavailable in this build. No trusted service identity is configured.")
+                                .foregroundStyle(.secondary)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(5)
+                }
                 Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 8) {
                     fact("Project", row.project)
                     fact("Type", row.kind)
@@ -254,7 +264,7 @@ struct NativeScheduleDetail: View {
                         }
                     }.environment(\.timeZone, TimeZone(identifier: row.zone) ?? .gmt)
                 }
-                Text("Preview only. This draft has no execution permission or run history.")
+                Text("Calendar only. These times are not scheduled runs.")
                     .foregroundStyle(.secondary).font(.callout)
             }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
         }

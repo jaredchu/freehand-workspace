@@ -230,6 +230,58 @@ fixtures: missing claim times or missing times for recorded stops fail closed.
 Regression tests also remove the permit stamp and race a worker completion
 against expiry. This ledger is not opened by **Test helper**.
 
+## Execution authorization rehearsal
+
+**December 31 · Offline only.** In Native, saved revisions show **Execution
+not authorized**. Requested access is not granted access. There is no owner
+approval action, service registration, permission inherited from saving, or
+way for an AI or script to run from a draft. The fixed Preview helper check
+remains separate. Two independent tests prepare for a future service:
+
+1. **Peer identity.** The [candidate signing policy](../Sources/FreehandWorkspace/NativeExecutionIdentity.swift)
+   requires an Apple Developer ID Application certificate, an explicitly
+   trusted team and a different exact identifier for each role. The anonymous
+   listener checks the Workspace client before accepting it. The connection
+   requires a signed helper for incoming messages. Set both before resuming.
+   No team is configured. Do not derive it from the peer, an environment
+   setting or the draft. [Tests](../Tests/FreehandWorkspaceTests/NativeExecutionIdentityTests.swift)
+   exercised a same-process anonymous echo control and each rejection on
+   macOS 27.3.1. Neither ad hoc Preview binary met either role. Ad hoc fixtures with the
+   exact role identifiers also failed the policy despite valid signatures.
+   This is not a positive test of a trusted pair. Before sharing data,
+   verify both peers with a non-sensitive handshake. No real service exports an interface. No certificate was provisioned.
+2. **Grant lifecycle.** [NativeExecution](../Sources/FreehandWorkspace/NativeExecution.swift)
+   tests explicit bootstrap, registration of one immutable revision per vault,
+   separate time-limited approval, then separate enable. Reopen on each
+   request. Recovered stamps are not instructions to replay. Match the exact
+   ledger permit and the effective plan fingerprint, UUID and revision from
+   a trusted fixture source, not a caller's claim of freshness. Sample the
+   source before publishing registration, grants, activation and claims.
+   An edit or deletion observed there prevents admission. It does not erase the old ledger; revoke
+   separately even if the draft is gone. Do not block terminal writes or
+   revocation on the draft. Only the rehearsal worker's fixed sleep can run.
+
+Use a separate directory and key slot per schedule in this rehearsal.
+All writes check the whole file. A second registration could otherwise
+invalidate an unrelated worker’s pending completion. Revision replacement
+and multi-schedule storage with history continuity remain future work.
+
+The [encrypted file](../Sources/FreehandWorkspace/ScheduleDraftStore.swift)
+uses a separate private directory, authenticated format and configured key
+slot. A read-only test provider supplies an independent random 256-bit key.
+No draft key, password fallback, real Keychain access or implicit creation
+on read failure. Check the key again during publication. [Tests](../Tests/FreehandWorkspaceTests/NativeExecutionTests.swift)
+cover CLI save/edit/delete, changed access, missing or replaced keys, lost
+revision during admission, stale permits, expiry and reopening without replay.
+
+These are cooperating fixtures. There is no atomic transaction across the
+revision source, key provider and ledger, no protection against restoring
+an old snapshot, and no proof of current executable identity, trusted time,
+actual owner consent or reliable process-tree termination. Before dispatch,
+serialize authorization changes with admission, enforce permissions outside
+the model, and verify containment and independent stop evidence. Never treat
+an XPC disconnect, a missing record or a timeout as permission to retry.
+
 ## Native dashboard
 
 Local **Schedules** starts on **Native**. The [dashboard](../Sources/FreehandWorkspace/NativeDashboard.swift)
@@ -360,8 +412,8 @@ one fictional agent and one script in memory. No real timer or AI was used.
 
 ## Proposed next steps
 
-1. Before using the helper for jobs, establish a stable signer and authenticated
-   clients. Keep execution keys separate from drafts: no draft key handoff,
+1. Decide the real signing model, test an authenticated pair and provision
+   helper-only key custody separately from drafts: no draft key handoff,
    silent key creation on failed reads or real grants in the probe. Design
    containment and independently verifiable stop evidence for descendants. A fixture
    permit is not an execution grant. Test these before owner controls or

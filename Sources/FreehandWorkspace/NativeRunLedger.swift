@@ -97,9 +97,27 @@ struct NativeRunLedger {
     enum Failure: Error { case invalid, missing, unresolved, unauthorized }
     private var file: EncryptedDraftFile
     private var records: [Record]
+    private var current: (@Sendable (UUID) throws -> RehearsalApproval?)?
+
+    private func verify(_ expected: RehearsalApproval) throws {
+        if let current, try current(expected.id) != expected { throw Failure.unauthorized }
+    }
 
     static func open(path: String, password: String, create: Bool = false) throws -> Self {
         let (file, clear) = try EncryptedDraftFile.unlock(.rehearsal, path: path, password: password, create: create)
+        return try decode(file, clear, create: create)
+    }
+
+    static func execution(path: String, slot: UUID, keys: any ExecutionFixtureKeys, create: Bool,
+                          current: @escaping @Sendable (UUID) throws -> RehearsalApproval?) throws -> Self {
+        let (file, clear) = try EncryptedDraftFile.execution(path: path, slot: slot, keys: keys, create: create)
+        var ledger = try decode(file, clear, create: create)
+        guard ledger.records.count <= 1, ledger.records.allSatisfy({ $0.approval != nil }) else { throw Failure.invalid }
+        ledger.current = current
+        return ledger
+    }
+
+    private static func decode(_ file: EncryptedDraftFile, _ clear: Data?, create: Bool) throws -> Self {
         let records = try clear.map { try JSONDecoder().decode([Record].self, from: $0) } ?? []
         guard records.allSatisfy(\.valid), Set(records.map(\.id)).count == records.count else { throw Failure.invalid }
         var ledger = Self(file: file, records: records)
@@ -124,6 +142,7 @@ struct NativeRunLedger {
     }
 
     mutating func register(_ id: UUID, rule: CalendarRule, at now: Date) throws {
+        guard current == nil else { throw Failure.unauthorized }
         try register(id, rule: rule, approval: nil, at: now)
     }
 
@@ -134,7 +153,14 @@ struct NativeRunLedger {
 
     private mutating func register(_ id: UUID, rule: CalendarRule, approval: RehearsalApproval?, at now: Date) throws {
         guard rule.schedule != nil, !records.contains(where: { $0.id == id }) else { throw Failure.invalid }
-        try persist(records + [Record(id: id, rule: rule, approval: approval, paused: true, observedThrough: try Self.minute(now))])
+        // All writes compare the whole file. Keep unrelated schedules out of a
+        // worker's execution vault so they cannot invalidate a pending completion.
+        guard current == nil || records.isEmpty else { throw Failure.invalid }
+        let record = Record(id: id, rule: rule, approval: approval, paused: true, observedThrough: try Self.minute(now))
+        let snapshot = self
+        try persist(records + [record], beforePublish: {
+            if let approval { try snapshot.verify(approval) }
+        })
     }
 
     private func index(_ id: UUID) throws -> Int {
@@ -143,6 +169,12 @@ struct NativeRunLedger {
     }
 
     func history(_ id: UUID) throws -> [Attempt] { records[try index(id)].history }
+
+    func admission(_ id: UUID) throws -> (RehearsalApproval, Permit)? {
+        let record = records[try index(id)]
+        guard let approval = record.approval, let permit = record.permit else { return nil }
+        return (approval, permit)
+    }
 
     /// A separate explicit decision, only while paused and with no pending attempt.
     /// A permit never enables the schedule or refreshes its own expiry.
@@ -155,7 +187,8 @@ struct NativeRunLedger {
         var next = records
         next[i].permit = permit
         next[i].observedThrough = try Self.minute(now)
-        try persist(next)
+        let snapshot = self
+        try persist(next, beforePublish: { try snapshot.verify(approval) })
         return permit
     }
 
@@ -211,7 +244,10 @@ struct NativeRunLedger {
         }
         next[i].paused = paused
         next[i].observedThrough = max(records[i].observedThrough, try Self.minute(now))
-        try persist(next)
+        let snapshot = self
+        try persist(next, beforePublish: {
+            if !paused, let approval = next[i].approval { try snapshot.verify(approval) }
+        })
     }
 
     private mutating func check(_ permit: Permit, index i: Int, at now: Date) throws {
@@ -248,7 +284,11 @@ struct NativeRunLedger {
         }
         let claim = Claim(scheduleID: id, slotUTC: minute, owner: UUID())
         next[i].history.append(Attempt(claim: claim, permit: permit, claimedAt: now))
-        try persist(next, beforePublish: beforePublish, afterRename: afterRename)
+        let snapshot = self
+        try persist(next, beforePublish: {
+            try beforePublish()
+            if let approval { try snapshot.verify(approval) }
+        }, afterRename: afterRename)
         return claim
     }
 

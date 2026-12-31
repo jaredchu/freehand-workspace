@@ -25,9 +25,11 @@ now covers a fixed sleep child, stop intent and uncertain outcomes.
 expiring fixture permits, explicit recovery and a read-only demo history.
 [Preview helper check](../tickets/022-native-schedules.md#preview-helper-check)
 adds a signed, launch-constrained sleep probe in Native (macOS 14.4+). This
-checks build consistency, not host authority. Next: stable signing, service
-authentication, isolated execution keys and verified process-tree shutdown
-before any real service or owner controls.
+checks build consistency, not host authority. [Authorization tests](../tickets/022-native-schedules.md#execution-authorization-rehearsal)
+exercise anonymous XPC rejection and a separate encrypted grant fixture.
+No trusted team configured. Next: choose a stable signer, test mutual identity,
+provision helper-only keys and verify process-tree shutdown before real service
+controls. No live dispatch.
 Keep previous registrations untouched;
 older handoff plans below are historical. No live trials or archive approved.
 

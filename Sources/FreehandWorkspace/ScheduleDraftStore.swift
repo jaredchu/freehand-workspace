@@ -57,12 +57,13 @@ struct ScheduleDraftStore {
 /// Same publication safeguards, distinct directories and authenticated formats.
 struct EncryptedDraftFile {
     enum Domain {
-        case sample, native, rehearsal
+        case sample, native, rehearsal, execution
         var folder: String {
             switch self {
             case .sample: return "workspace-preview-drafts"
             case .native: return "workspace-native-drafts"
             case .rehearsal: return "workspace-run-rehearsal"
+            case .execution: return "workspace-execution-fixture"
             }
         }
         var header: Data {
@@ -70,6 +71,7 @@ struct EncryptedDraftFile {
             case .sample: return Data("Workspace disabled samples v1\n".utf8)
             case .native: return Data("Workspace native disabled drafts v1\n".utf8)
             case .rehearsal: return Data("Workspace simulated claims v1\n".utf8)
+            case .execution: return Data("Workspace isolated execution fixture v1\n".utf8)
             }
         }
     }
@@ -85,7 +87,8 @@ struct EncryptedDraftFile {
     private static func account(_ prefix: Data) -> String {
         prefix.suffix(16).map { String(format: "%02x", $0) }.joined()
     }
-    private var authenticatedHeader: Data { keys == nil ? domain.header : domain.header + prefix }
+    private var authenticatedHeader: Data { keys == nil && domain != .execution ? domain.header : domain.header + prefix }
+    private var validateExecutionKey: (@Sendable () throws -> Void)?
     private let device: dev_t
     private let inode: ino_t
     private var revision: SHA256.Digest?
@@ -144,8 +147,29 @@ struct EncryptedDraftFile {
         return (file, try AES.GCM.open(box, using: key, authenticating: file.authenticatedHeader))
     }
 
+    // Separate path, format, authenticated slot and key source. Reuse only the
+    // conflict-safe publication mechanism. Never look up a slot supplied by a file.
+    static func execution(path: String, slot: UUID, keys: any ExecutionFixtureKeys, create: Bool) throws -> (Self, Data?) {
+        let (dir, info) = try directory(path, .execution)
+        defer { close(dir) }
+        let bytes = try readLibrary(dir)
+        guard create == (bytes == nil) else { throw Failure.unavailable }
+        let prefix = Data(("ExecutionFixture1:" + slot.uuidString + "\n").utf8)
+        guard bytes?.starts(with: prefix) != false else { throw Failure.unavailable }
+        let key = try keys.read(slot: slot).material
+        var file = Self(domain: .execution, path: path, key: key, prefix: prefix, keys: nil,
+                        device: info.st_dev, inode: info.st_ino, revision: bytes.map { SHA256.hash(data: $0) })
+        file.validateExecutionKey = {
+            guard try keys.read(slot: slot).material == key else { throw Failure.unavailable }
+        }
+        guard let bytes else { return (file, nil) }
+        let box = try AES.GCM.SealedBox(combined: bytes.dropFirst(prefix.count))
+        return (file, try AES.GCM.open(box, using: key, authenticating: file.authenticatedHeader))
+    }
+
     // Derive once per unlock, off the main thread. Never keep the passphrase on the book.
     static func unlock(_ domain: Domain, path: String, password: String, create: Bool) throws -> (Self, Data?) {
+        guard domain != .execution else { throw Failure.unavailable }
         let (dir, info) = try directory(path, domain)
         defer { close(dir) }
         let bytes = try readLibrary(dir)
@@ -207,6 +231,7 @@ struct EncryptedDraftFile {
         let count = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
         guard count == data.count, fsync(fd) == 0 else { throw Failure.unavailable }
         try beforePublish()
+        try validateExecutionKey?()
         try Task.checkCancellation()
         // A moved directory or replaced staging file is not the location we reviewed.
         let (fresh, latest) = try Self.directory(path, domain)
