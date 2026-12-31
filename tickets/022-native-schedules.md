@@ -136,6 +136,35 @@ not a power-loss or reboot test. Releasing a reference is **not quitting the
 app**. No process-group containment, force-kill policy, unattended key access,
 owner recovery UI or live worker exists yet.
 
+## Native dashboard
+
+Local **Schedules** starts on **Native**. The [dashboard](../Sources/FreehandWorkspace/NativeDashboard.swift)
+reads the latest revision of each disabled schedule in this Freehand home.
+Overview counts the visible rows by route. Use ⌘F for name, project folder
+name, type, cadence or ID. Select a row for the requested access, timeout,
+revision, UUID and three calendar previews in the schedule's time zone.
+These are not dispatches or evidence of execution. An older registered job
+with a similar name is independent. No registration, activation or history
+lookup follows from a draft. Use its UUID to distinguish similar entries.
+
+- The snapshot loads when entering this view, after closing its editor and
+  on **Refresh**. Refresh after a save through the CLI or another window.
+  This is not a live subscription. The read time is in Mac local time.
+- The dashboard reads existing files only, including automatic Keychain
+  access for a new-format library. macOS may ask permission. A legacy library
+  requires its original passphrase on each read. A failed read is not a zero
+  count. Navigating away drops the rows and ignores late read results. A
+  pending system request may still finish. No key, store, prompt, arguments
+  or complete project path is needed in the row model.
+- **Registered** keeps the previous read-only inventory, Watch and Ask.
+  Select it and choose **Read schedules** or **Watch** explicitly. Switching
+  back to **Native** stops that Watch, including Watch in Projects. Moving
+  directly from Registered to Projects still honors Watch in Projects.
+  The local dashboard does not change the separate Projects activity reader.
+- [Synthetic tests](../Tests/FreehandWorkspaceTests/NativeDashboardTests.swift):
+  `swift test --filter NativeDashboardTests`. Use disposable homes and a fake
+  Keychain. Keep provider calls and actual execution separate.
+
 ## Local disabled drafts
 
 In local **Schedules** choose **New schedule…** or **Drafts…**. No need to

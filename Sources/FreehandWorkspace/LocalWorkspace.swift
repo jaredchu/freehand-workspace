@@ -1158,6 +1158,8 @@ struct ParkedProject {
 struct LocalWorkspace: View {
     @State private var tab = WorkspaceTab.projects
     @State private var inventory = ScheduleInventory()
+    @State private var dashboard = NativeDashboard()
+    @State private var source = ScheduleSource.native
     @State private var parked: ParkedProject?
     @State private var investigation: Investigation?
     @State private var draftRoute: NativeDraftActions.Route?
@@ -1197,6 +1199,7 @@ struct LocalWorkspace: View {
 
     private func showProjects() {
         guard tab != .projects else { return }
+        dashboard.close()
         inventory.leaveSchedules()
         parked = nil
         tab = .projects
@@ -1422,16 +1425,18 @@ struct LocalWorkspace: View {
         workspace
             .task(id: request) { await inventory.read(request) }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
-                if let window = note.object as? NSWindow, window === resume.window { inventory.stop() }
+                if let window = note.object as? NSWindow, window === resume.window { dashboard.close(); inventory.stop() }
             }
-            .sheet(item: $draftRoute) { entry in
+            .sheet(item: $draftRoute, onDismiss: {
+                if tab == .schedules && source == .native { dashboard.refresh(home: store.home?.path) }
+            }) { entry in
                 NativeDraftView(home: entry.home, projects: entry.projects, new: entry.new)
             }
             .sheet(item: $investigation) { ScheduleAsk(pin: $0) }
             .onChange(of: scheduledItems, initial: true) { _, items in
                 if resume.scheduledActivity != items { resume.scheduledActivity = items }
             }
-            .onDisappear { inventory.stop(); resume.scheduledActivity = [] }
+            .onDisappear { dashboard.close(); inventory.stop(); resume.scheduledActivity = [] }
             .onReceive(resume.openScheduled) { openScheduled($0) }
             .onReceive(resume.reviewScheduled) { if resume.canSwitch { pendingReview = $0 } }
             .alert("Mark all scheduled results as reviewed?", isPresented: Binding(
@@ -1542,14 +1547,33 @@ struct LocalWorkspace: View {
         }
     }
 
+    private func changeSource(_ next: ScheduleSource) {
+        guard next != source else { return }
+        if next == .native { inventory.stop() } else { dashboard.close() }
+        source = next
+    }
+
     private var workspace: some View {
         WorkspaceSplit(tab: Binding(get: { tab }, set: changeTab),
-                       query: tab == .projects ? $query : $inventory.query,
+                       query: tab == .projects ? $query : (source == .native ? $dashboard.query : $inventory.query),
                        canSwitch: canChangeTab, localToolbar: true) {
             if tab == .projects {
                 projectSidebar
             } else {
-                ScheduleSidebar(inventory: inventory)
+                VStack(spacing: 8) {
+                    Picker("Schedule source", selection: Binding(get: { source }, set: changeSource)) {
+                        Text("Native").tag(ScheduleSource.native)
+                        Text("Registered").tag(ScheduleSource.registered)
+                    }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 12)
+                    if inventory.watching && source == .registered {
+                        Text("Switching to Native stops Watch.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if source == .native {
+                        NativeScheduleSidebar(dashboard: dashboard)
+                    } else {
+                        ScheduleSidebar(inventory: inventory)
+                    }
+                }
             }
         } actions: {
             if tab == .projects {
@@ -1571,8 +1595,11 @@ struct LocalWorkspace: View {
                 ZStack {
                     projectDetail
                     if tab == .schedules {
-                        ScheduleDetail(inventory: inventory, investigation: $investigation,
-                                       store: store, draftRoute: $draftRoute)
+                        if source == .native {
+                            NativeScheduleDetail(dashboard: dashboard, store: store, draftRoute: $draftRoute)
+                        } else {
+                            ScheduleDetail(inventory: inventory, investigation: $investigation)
+                        }
                     }
                 }
             }

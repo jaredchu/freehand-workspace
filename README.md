@@ -81,9 +81,11 @@ Quit with **⌘Q** before switching to local mode.
 ## Browse and resume local sessions
 
 In current source (not v0.6.0), **Projects** and **Schedules** are tabs at
-the top of the local sidebar. **Schedules** lists read-only, account-wide
-results on the left and Overview or a selected job on the right. Each tab keeps its
-own ⌘F search. Ask your assistant to [propose a disabled schedule](tickets/022-native-schedules.md#prompt-first-cli)
+the top of the local sidebar. **Schedules → Native** opens the
+[native dashboard](tickets/022-native-schedules.md#native-dashboard) for saved,
+disabled drafts. Select a row to preview its calendar. Refresh after a save
+from another process. **Registered** is a separate read-only view of existing
+registrations. Switching to Native stops registered Watch. Use ⌘F to search. Ask your assistant to [propose a disabled schedule](tickets/022-native-schedules.md#prompt-first-cli)
 through the native CLI, then review it in the separate local window. No chat
 integration is installed automatically. For manual fallback choose **New schedule…**
 or **Drafts…** without reading registered schedules. The [native draft library](tickets/022-native-schedules.md#local-disabled-drafts)
@@ -91,7 +93,7 @@ uses macOS Keychain on first save, not a separate passphrase or Python.
 Existing passphrase libraries still need their original passphrase. Nothing
 is registered or run.
 
-For the read-only inventory, [check the prerequisites](tickets/016-schedules-view.md#operational-boundary)
+For **Schedules → Registered**, [check the prerequisites](tickets/016-schedules-view.md#operational-boundary)
 for the trusted runtime (uv Scheduler 0.5.2 in `swift run`, Homebrew Python
 3.14 in [packaged local apps](tickets/020-engine-package.md#local-workspace)). Choose **Read schedules** once while idle, or
 [Watch](tickets/017-watch-schedules.md) to follow a run timeline. Returning to

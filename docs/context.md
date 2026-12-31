@@ -17,7 +17,8 @@ are in source, not a release. Owner prefers [prompt-first CLI](../tickets/022-na
 with Workspace for review and monitoring; the form is secondary. Source now
 uses [Keychain on first save](../tickets/022-native-schedules.md#local-disabled-drafts)
 for new libraries. Keep old passphrase libraries unchanged. It also includes
-proposal intake and an [offline claim ledger](../tickets/022-native-schedules.md#offline-runner-kernel).
+the [native dashboard](../tickets/022-native-schedules.md#native-dashboard),
+separate from Registered, and an [offline claim ledger](../tickets/022-native-schedules.md#offline-runner-kernel).
 A [test-only worker exercise](../tickets/022-native-schedules.md#worker-rehearsal)
 now covers a fixed sleep child, stop intent and uncertain outcomes. Next:
 owner recovery, monitoring and separate grants before any real runner.

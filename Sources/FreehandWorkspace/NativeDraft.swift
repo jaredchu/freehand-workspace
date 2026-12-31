@@ -123,6 +123,25 @@ struct NativeDraftStore {
         return try decoded(file, clear)
     }
 
+    /// Unlike the editor, browsing an empty home must not create even a directory.
+    static func dashboard(home: String, password: String? = nil,
+                          keys: any NativeDraftKeys = NativeDraftKeychain()) throws -> [NativeDashboardRow] {
+        let path = try location(home: home, create: false)
+        var info = stat()
+        if lstat(path, &info) != 0 {
+            guard errno == ENOENT else { throw Failure.unavailable }
+            return []
+        }
+        let library: Self
+        if let password {
+            library = try openLibrary(home: home, password: password, create: false)
+        } else {
+            let (file, clear) = try EncryptedDraftFile.automatic(path: path, keys: keys)
+            library = try decoded(file, clear)
+        }
+        return library.drafts.map(NativeDashboardRow.init)
+    }
+
     /// Existing passphrase libraries keep the original format. New UI flows never request create here.
     static func openLibrary(home: String, password: String, create: Bool) throws -> Self {
         let path = try location(home: home, create: create)
