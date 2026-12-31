@@ -78,9 +78,9 @@ public enum ScheduleCapture {
             let python = home + "/.local/share/uv/tools/freehand-ai/bin/python3"
             guard FileManager.default.isExecutableFile(atPath: python) else { throw Failure.missingRuntime }
             let script = try checkedScript([Bundle.main.resourceURL, Bundle.main.executableURL?.deletingLastPathComponent()],
-                                           "schedule_ask.py", "f263d3cc6a132a96d7f301c988590d856cc64f6817e6a5ae796f12eaf47ff82c")
+                                           "schedule_ask.py", "c6d6de04ac53faa2368a7eb11ec8ff0334c1190d0aa1b9706bcb7a5d84c74f0d")
             let input = try JSONEncoder().encode(["instruction": instruction, "text": text, "model": askModel])
-            let data = try run(executable: python, arguments: ["-IB", "-c", script], home: home,
+            let data = try run(executable: python, arguments: ["-IB", "-c", script, String(getpid())], home: home,
                                timeout: .seconds(90), input: input, profile: profile.path)
             guard !data.isEmpty, data.count <= 16384, let reply = String(data: data, encoding: .utf8) else {
                 throw Failure.failed

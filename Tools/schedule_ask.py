@@ -1,14 +1,34 @@
 """One reviewed text request via the local Freehand runtime. No agent loop."""
 import json
+import os
 import signal
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 MODEL = 'gpt-6-astra'
 
 
-def ask(data):
+def check_parent(parent):
+    # Workspace supplies its own PID: we may already be orphaned at startup.
+    if parent <= 1 or os.getppid() != parent:
+        raise SystemExit(1)
+
+
+def watch_parent(parent):
+    # The app cannot cancel a blocked helper after a crash. Allow the same
+    # short credential/cleanup grace as Swift, then exit even if TERM is masked.
+    while os.getppid() == parent:
+        time.sleep(0.25)
+    os.kill(os.getpid(), signal.SIGTERM)
+    time.sleep(0.5)
+    os._exit(1)
+
+
+def ask(data, parent):
+    check_parent(parent)
     if len(data) > 16384:
         raise ValueError
     payload = json.loads(data)
@@ -24,6 +44,7 @@ def ask(data):
     class Investigation(Agent):
         # Freehand's normal sending hook writes a full trace. Validate instead.
         def sending(self, body, key, cache_points=None):
+            check_parent(parent)
             if (key != 'input' or body['tools'] != [] or body['model'] != MODEL or body['store'] is not False
                     or body['instructions'] != instruction or body[key] != expected):
                 raise ValueError
@@ -47,12 +68,15 @@ def ask(data):
         # cancellation. A pending TERM is delivered before the provider call.
         mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
         try:
+            check_parent(parent)
             token, kind = agent.credentials()
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         if not token or kind != 'chatgpt':
             raise ValueError
+        check_parent(parent)
         response = agent.provider.send(request, token, kind)
+        check_parent(parent)
         if response['status'] != 'completed' or any(item['type'] not in ('message', 'reasoning')
                                                    for item in response['output']):
             raise ValueError
@@ -68,6 +92,19 @@ if __name__ == '__main__':
 
     signal.signal(signal.SIGTERM, stop)
     try:
-        sys.stdout.buffer.write(ask(sys.stdin.buffer.read(16385)).encode())
+        parent = int(sys.argv[1])
+        check_parent(parent)
+        # Last resort, independent of the UI's 90 s timeout and Python threads.
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.alarm(95)
+        # Only the main thread should receive TERM while updating credentials.
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+        try:
+            threading.Thread(target=watch_parent, args=(parent,), daemon=True).start()
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        reply = ask(sys.stdin.buffer.read(16385), parent)
+        check_parent(parent)
+        sys.stdout.buffer.write(reply.encode())
     except Exception:
         sys.exit(1)

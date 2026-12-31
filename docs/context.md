@@ -13,8 +13,10 @@ desktop workspace.
 Schedules, pin a run or schedule sample and review before each explicit send.
 Text only via trusted uv Freehand 0.2.0, active ChatGPT login and plan quota.
 No tools, automatic analysis, replay or saved investigation. Detached Ask
-helpers now receive cancellation during authentication. Tested offline;
-a live synthetic send needs separate permission. No installation or cutover.
+helpers receive cancellation during authentication and check for parent loss.
+A standalone Swift harness sent one approved fictional question via the plan
+and got the expected answer. No real schedule data, live UI trial, installation
+or cutover. No further live tests approved. A crash cannot recall a request.
 
 **December 31 · [Preview package](../tickets/020-engine-package.md).**
 Ad hoc local Preview pairs Workspace with its headless Python modules using
