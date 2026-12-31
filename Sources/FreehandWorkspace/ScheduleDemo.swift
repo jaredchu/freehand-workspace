@@ -202,15 +202,20 @@ struct ScheduleDemo {
         feedback = "Review expired. Check the timer again."
     }
 
-    mutating func confirm(_ id: UUID, simulatePartial: Bool = false, now: ContinuousClock.Instant = .now) {
+    mutating func takeReview(_ id: UUID, now: ContinuousClock.Instant = .now) -> Review? {
         expireReview(id, now: now)
-        guard let review, review.id == id else { return }
+        guard let review, review.id == id else { return nil }
         cancelReview()
         guard let job = selected, job.id == review.jobID, review.action == job.action,
               blocker(for: job) == nil else {
             feedback = "Timer changed or unavailable. Nothing applied."
-            return
+            return nil
         }
+        return review
+    }
+
+    mutating func confirm(_ id: UUID, simulatePartial: Bool = false, now: ContinuousClock.Instant = .now) {
+        guard let review = takeReview(id, now: now), let job = selected else { return }
         // Simulate setting the override, then loading/unloading. No dispatch, retry or run edits.
         let pause = review.action == .pause
         timers[job.id] = pause ? .stillLoaded : .notLoaded

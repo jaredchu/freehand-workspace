@@ -9,10 +9,11 @@ desktop workspace.
 
 ## Next session
 
-**December 31 · [Timer controls demo](../tickets/014-schedules-demo.md#timer-controls).**
-Pause and resume are in-memory rehearsals in `--demo` only. Local Schedules
-remains read-only for timers. Next, exercise the engine with a simulated
-process manager before proposing any real LaunchAgent change.
+**December 31 · [Offline timer controls](../tickets/014-schedules-demo.md#offline-engine-check).**
+The Swift confirmation and Python toggle path now meet in tests with fake
+launchd. The demo remains in memory. Local Schedules still cannot change
+timers. Next: seek separate permission for one disposable host fixture and
+its cleanup. No real timer, installation or migration changes.
 
 **December 31 · [Ask Freehand](../tickets/021-ask-freehand.md).** In local
 Schedules, pin a run or schedule sample and review before each explicit send.

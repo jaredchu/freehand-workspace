@@ -9,6 +9,10 @@ records optional [runner evidence](../tickets/019-runner-health.md) on macOS.
 The source CLI and Python entry point remain independent of SwiftUI.
 This is not a separate release or a migration of existing installations.
 
+The [offline confirmation tests](../tickets/014-schedules-demo.md#offline-engine-check)
+exercise the toggle functions with simulated launchd. They do not enable
+controls in the app or add a registry command.
+
 For the optional local app bundle and cross-version ledger checks, see
 [Preview packaging](../tickets/020-engine-package.md).
 

@@ -63,6 +63,43 @@ Run `swift test --filter ScheduleDemoTests` with an isolated `FREEHAND_HOME`.
 counts, spoken summaries, evidence differences, selection, source loss, expired
 or replayed confirmations, window boundaries and partial changes.
 See [project context](../docs/context.md#feature-backlog) for native checks.
-[Local Schedules](016-schedules-view.md) still has no timer controls. Before
-real activation, exercise the engine with a disposable process manager and
-verify fresh identity, state and failure handling without calling launchd.
+[Local Schedules](016-schedules-view.md) still has no timer controls.
+
+## Offline engine check
+
+December 31: the [Swift test driver](../Tests/FreehandWorkspaceTests/ScheduleControlTests.swift)
+opens a [test-only exchange](../Scheduler/tests/control_fixture.py) for Catalog
+export or Snapshot report. It waits for Python to prepare the review before
+consuming the same Swift confirmation as the demo. Cancel closes the pipe.
+Only matching confirmations reach the real `disable` or `enable` functions.
+The child uses a temporary private registry, pinned files, fake time and
+simulated launchd. Subprocess creation in the fixture is blocked. Neither
+app mode runs the driver. No new CLI command, persistent control service or
+change to the existing CLI recovery policy.
+
+The [engine](../Scheduler/freehand_scheduler/local_script.py) binds a single-use
+confirmation to the effective registration, service target, plist, action and
+next slot. It checks again at confirmation and before each mutation, including
+both clocks (60 seconds), the buffered window and the expected intermediate
+state. A loaded service must have matching identity, path, zero active count,
+no PID and explicit idle state before pause. Resume requires a disabled override
+and service not found. These observations are about the registered service,
+not proof that no detached or manually launched process exists. Absence of
+history is not idle evidence.
+
+[Engine tests](../Scheduler/tests/test_controls.py) cover a new busy signal,
+changed pins, contradictory or unavailable probes, expiry, window entry,
+interrupted resume and a successful return contradicted by fresh readback.
+`refused` means no mutation was sent; `partial` means observed mixed flags;
+`unverified` means the requested transition could not be confirmed. Never
+retry automatically. The interrupted fixture required a separate explicit
+disable to restore the disabled, unloaded state. `verified` requires both
+steps, engine success and a separate observation of the expected state.
+
+Run `swift test --filter ScheduleControlTests` with an isolated `FREEHAND_HOME`
+and Homebrew Python 3.14, plus the [engine tests](../Scheduler/README.md).
+Real launchd output, process exit between steps, persistence and races between
+the final probe and mutation remain unproven. The checks are not atomic.
+Before any host test, get separate approval for one disposable inert agent,
+its label, location and cleanup. Do not reuse installed jobs or alter their
+pause state.

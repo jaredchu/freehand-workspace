@@ -17,9 +17,11 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
+from threading import Lock
 from time import monotonic
 from zoneinfo import ZoneInfo
 
@@ -659,17 +661,23 @@ def disabled_overrides(output: str) -> dict[str, bool] | None:
     return found if seen and depth == 0 else None
 
 
-def probe(entry: Entry) -> Probe:
+def probe(entry: Entry, *, reviewed: bool = False) -> Probe:
     code, out = launchctl("print", f"{domain()}/{entry.label}")
     if code == NOT_FOUND:
         loaded, path_ok, running = False, None, False
     elif code == 0 and (top := top_level(out)) is not None and "state" in top:
+        if reviewed and (not out.startswith(f"{domain()}/{entry.label} = {{\n")
+                         or top.get("type") != "LaunchAgent"
+                         or (top["state"] == "not running" and top.get("active count") != "0")):
+            return Probe(None)
         loaded = True
         path_ok = top.get("path") == str(plist_path(entry))
         running = top["state"] != "not running" or "pid" in top
     else:
         return Probe(None)
     code, out = launchctl("print-disabled", domain())
+    if reviewed and out.lstrip().startswith("gui/") and not out.lstrip().startswith(f"{domain()} = {{\n"):
+        return Probe(None)
     overrides = disabled_overrides(out) if code == 0 else None
     disabled = None if overrides is None else overrides.get(entry.label, False)
     return Probe(loaded, path_ok, running, disabled)
@@ -842,7 +850,83 @@ def checked_entry(ident: str) -> Entry:
     return entry
 
 
-def disable(ident: str) -> int:
+@dataclass(frozen=True)
+class ChangeResult:
+    outcome: str  # verified, refused (no dispatch), partial, or unverified
+    observed: Probe | None
+
+
+def review_change(ident: str, action: str) -> Callable[[], ChangeResult]:
+    """Prepare one in-process confirmation. No new CLI or live Workspace entry point.
+
+    Bind the effective registry entry and next slot, not just the name. Recheck
+    against launchd, not a ledger, even if the timer has no run history.
+    """
+    require(action in ("pause", "resume"), "Invalid timer action")
+    pause = action == "pause"
+    started, wall = monotonic(), utcnow()
+    entry = checked_entry(ident)
+    target = f"{domain()}/{entry.label}"
+    path = plist_path(entry)
+    slot = next_slot(entry, wall)
+    require(slot is not None, "No upcoming slot")
+    initial = Probe(True, True, False, False) if pause else Probe(False, None, False, True)
+    middle = Probe(True, True, False, True) if pause else Probe(False, None, False, False)
+    commands = (("disable", target), ("bootout", target)) if pause else (
+        ("enable", target), ("bootstrap", domain(), str(path)))
+
+    def observe() -> Probe:
+        state = probe(entry, reviewed=True)
+        require(checked_entry(ident) == entry and plist_path(entry) == path
+                and f"{domain()}/{entry.label}" == target, "Registration changed")
+        return state
+
+    def check(expected: Probe) -> None:
+        require(observe() == expected, "Timer changed, busy or unknown")
+        now = utcnow()
+        require(0 <= monotonic() - started < 60 and wall <= now < wall + timedelta(seconds=60),
+                "Timer review expired")
+        require(next_slot(entry, now) == slot and not in_window(entry, now), "Slot changed or protected")
+
+    check(initial)
+    used = Lock()  # One-shot latch: never release, even on refusal or interruption.
+    attempts = 0
+
+    def guarded(*args: str):
+        nonlocal attempts
+        require(attempts < len(commands) and args == commands[attempts], "Unexpected transition")
+        check(initial if attempts == 0 else middle)
+        attempts += 1
+        return launchctl(*args)
+
+    def confirm() -> ChangeResult:
+        if not used.acquire(blocking=False):
+            return ChangeResult("refused", None)
+        try:
+            check(initial)
+            code = (disable if pause else enable)(ident, mutate=guarded)
+        except (ValueError, OSError, KeyError, TypeError):
+            code = None
+        if not attempts:
+            return ChangeResult("refused", None)
+        # Even a successful CLI return is insufficient. Re-read the same target;
+        # never repair, replay or infer success after an interrupted transition.
+        try:
+            final = observe()
+        except (ValueError, OSError, KeyError, TypeError):
+            return ChangeResult("unverified", None)
+        if attempts == 2 and code == 0 and classify(final) == ("disabled" if pause else "active"):
+            return ChangeResult("verified", final)
+        partial = (final.loaded is not None and final.disabled == final.loaded
+                   and (not final.loaded or final.path_ok))
+        return ChangeResult("partial" if partial else "unverified", final)
+
+    return confirm
+
+
+def disable(ident: str, *, mutate=None) -> int:
+    if mutate is None:
+        mutate = launchctl
     entry = checked_entry(ident)
     target = f"{domain()}/{entry.label}"
     p = probe(entry)
@@ -857,7 +941,7 @@ def disable(ident: str) -> int:
     require(not p.loaded or not in_window(entry, utcnow()),
             f"{entry.id}: refusing inside a due or catch-up window; retry later")
     if not p.disabled:
-        code, _ = launchctl("disable", target)
+        code, _ = mutate("disable", target)
         p = probe(entry)
         if p.disabled is not True:
             print(f"{entry.id}: launchctl disable not confirmed (status {code}); observed state {classify(p)}",
@@ -869,7 +953,7 @@ def disable(ident: str) -> int:
             print(f"{entry.id}: PARTIAL: disable override set but the service is still loaded "
                   "(busy, unclear or due); rerun disable later", file=sys.stderr)
             return 3
-        code, _ = launchctl("bootout", target)
+        code, _ = mutate("bootout", target)
         p = probe(entry)
         if classify(p) != "disabled":
             print(f"{entry.id}: PARTIAL: override set but unload not confirmed (status {code}; state {classify(p)})",
@@ -882,7 +966,9 @@ def disable(ident: str) -> int:
     return 0
 
 
-def enable(ident: str) -> int:
+def enable(ident: str, *, mutate=None) -> int:
+    if mutate is None:
+        mutate = launchctl
     entry = checked_entry(ident)
     p = probe(entry)
     state = classify(p)
@@ -891,7 +977,7 @@ def enable(ident: str) -> int:
         return 0
     require(state == "disabled", f"{entry.id}: refusing; only verified disabled entries can be enabled (state {state})")
     require(not in_window(entry, utcnow()), f"{entry.id}: refusing inside a due or catch-up window; retry later")
-    code, _ = launchctl("enable", f"{domain()}/{entry.label}")
+    code, _ = mutate("enable", f"{domain()}/{entry.label}")
     p = probe(entry)
     if not (p.disabled is False and p.loaded is False):
         print(f"{entry.id}: launchctl enable not confirmed (status {code}); observed state {classify(p)}",
@@ -907,7 +993,7 @@ def enable(ident: str) -> int:
         print(f"{entry.id}: PARTIAL: override cleared but not loaded ({reason}); run disable to restore "
               "the disabled state, then enable outside the window", file=sys.stderr)
         return 3
-    code, _ = launchctl("bootstrap", domain(), str(plist_path(entry)))
+    code, _ = mutate("bootstrap", domain(), str(plist_path(entry)))
     p = probe(entry)
     if classify(p) != "active":
         print(f"{entry.id}: PARTIAL: override cleared but load not confirmed (status {code}; state {classify(p)}); "
