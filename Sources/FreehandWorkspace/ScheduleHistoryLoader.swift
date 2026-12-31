@@ -1,11 +1,13 @@
 import Foundation
 import FreehandCore
 
-/// Offline lifecycle harness; not connected to the local History UI. No default home.
+/// Offline lifecycle harness; opt-in for synthetic History only. No default home.
 @MainActor
 final class ScheduleHistoryLoader {
     struct Page {
         let content: ScheduleJournalPage
+        let snapshot: FileSnapshot
+        let range: Range<Int>
         let origin: ScheduleConversation.Origin
     }
 
@@ -27,7 +29,7 @@ final class ScheduleHistoryLoader {
         cache = nil
     }
 
-    private func revokePage() {
+    func revokePage() {
         request = UUID()
         work?.cancel()
         work = nil
@@ -68,7 +70,9 @@ final class ScheduleHistoryLoader {
         try Task.checkCancellation()
         let (source, content) = try result.get()
         let stamp = source.stamp
-        let loaded = Page(content: content, origin: .init { stamp.current })
+        let loaded = Page(content: content, snapshot: source.index.snapshot,
+                          range: HistoryPages.range(page: number, count: source.index.entries.count),
+                          origin: .init { stamp.current })
         cache = source
         page = loaded
         return loaded

@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Observation
+import ScheduleBridge
 
 /// Proposals only. There is no enabled state, launch label, file handle or command input.
 struct ScheduleDraft: Identifiable, Equatable, Codable {
@@ -160,6 +161,8 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
         }
 
         var current: Bool { origin?.current ?? true }
+        var revoked: Bool { origin?.revoked ?? false }
+        func recheck() async -> Bool { await origin?.recheck() ?? !Task.isCancelled }
         func requiresDiscardConfirmation(_ value: ScheduleDraft) -> Bool { origin != nil || value != initial }
     }
     struct Review {
@@ -183,6 +186,7 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
     private(set) var drafts: [ScheduleDraft] = []
     let folder: String?
     private var store: ScheduleDraftStore?
+    private var lockGeneration = UUID()
     var locked: Bool { folder != nil && store == nil }
     var persistent: Bool { store != nil }
 
@@ -192,15 +196,18 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
 
     @MainActor func unlock(password: String, create: Bool) async throws {
         guard let folder, locked else { throw ScheduleDraftStore.Failure.unavailable }
+        let generation = lockGeneration
         let library = try await Task.detached(priority: .userInitiated) {
             try ScheduleDraftStore.openLibrary(path: folder, password: password, create: create)
         }.value
         try Task.checkCancellation()
+        guard generation == lockGeneration, locked else { throw ScheduleDraftStore.Failure.conflict }
         store = library
         drafts = library.drafts
     }
 
     func lock() {
+        lockGeneration = UUID()
         store = nil
         drafts = []
     }
@@ -210,11 +217,15 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
         return Editor(previous: draft, saved: true, initial: prior)
     }
 
-    @MainActor func persist(_ review: Review, checked: ScheduleDraftCheck?) async throws {
+    @MainActor func persist(_ review: Review, checked: ScheduleDraftCheck?,
+                            engine: (Data) async throws -> Data = { try await ScheduleCapture.checkDraft($0) }) async throws {
         guard let store, errors(review.proposed, in: review.editor).isEmpty else {
             throw ScheduleDraftStore.Failure.conflict
         }
-        let updated = try await store.saving(review, checked: checked)
+        let generation = lockGeneration
+        let updated = try await store.saving(review, checked: checked, engine: engine)
+        // Locking cannot roll back an approved write. Never repopulate a locked or reopened library.
+        guard generation == lockGeneration else { throw ScheduleDraftStore.Failure.uncertain }
         self.store = updated
         drafts = updated.drafts
     }
@@ -231,7 +242,7 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
     }
 
     func errors(_ draft: ScheduleDraft, in editor: Editor) -> [String] {
-        guard editor.current else { return [ScheduleConversation.Origin.warning] }
+        guard !editor.revoked else { return [ScheduleConversation.Origin.warning] }
         var errors = draft.errors
         if let previous = editor.previous {
             if draft.id != previous.id || draft.kind != previous.kind { errors.append("Keep the original job ID and type.") }
@@ -245,6 +256,16 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
     }
 
     func review(_ draft: ScheduleDraft, in editor: Editor, now: Date) -> Review? {
+        guard editor.current else { return nil }
+        return makeReview(draft, in: editor, now: now)
+    }
+
+    @MainActor func checkedReview(_ draft: ScheduleDraft, in editor: Editor, now: Date) async -> Review? {
+        guard await editor.recheck() else { return nil }
+        return makeReview(draft, in: editor, now: now)
+    }
+
+    private func makeReview(_ draft: ScheduleDraft, in editor: Editor, now: Date) -> Review? {
         guard errors(draft, in: editor).isEmpty else { return nil }
         let slots = draft.upcoming(after: now)
         guard slots.count == 3 else { return nil }
@@ -263,6 +284,16 @@ struct ScheduleDraft: Identifiable, Equatable, Codable {
     }
 
     func save(_ review: Review) -> Bool {
+        guard review.editor.current else { return false }
+        return saveInMemory(review)
+    }
+
+    @MainActor func checkedSave(_ review: Review) async -> Bool {
+        guard await review.editor.recheck() else { return false }
+        return saveInMemory(review)
+    }
+
+    private func saveInMemory(_ review: Review) -> Bool {
         let proposal = review.proposed
         guard folder == nil, errors(proposal, in: review.editor).isEmpty else { return false }
         if let index = drafts.firstIndex(where: { $0.id == proposal.id }) { drafts[index] = proposal }

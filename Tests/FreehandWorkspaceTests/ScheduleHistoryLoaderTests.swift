@@ -1,5 +1,6 @@
 import XCTest
 import FreehandCore
+@testable import ScheduleBridge
 @testable import FreehandWorkspace
 
 final class ScheduleHistoryLoaderTests: XCTestCase {
@@ -9,7 +10,11 @@ final class ScheduleHistoryLoaderTests: XCTestCase {
     private let second = "20261231-100001-bbbbbb"
 
     override func setUpWithError() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        // Use the canonical test root; the draft store refuses symlink ancestors.
+        let tmp = ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory()
+        let resolved = try XCTUnwrap(realpath(tmp, nil))
+        defer { free(resolved) }
+        root = URL(fileURLWithPath: String(cString: resolved)).appendingPathComponent(UUID().uuidString)
         home = FreehandHome(path: root.path)
     }
 
@@ -162,5 +167,176 @@ final class ScheduleHistoryLoaderTests: XCTestCase {
         } catch WorkspaceError.journalChanged {}
         XCTAssertNil(loader.page)
         XCTAssertNil(loader.cache)
+    }
+
+    @MainActor private func displayed(_ model: PreviewModel) async throws -> UUID {
+        for _ in 0..<500 {
+            if let page = model.displayedPage { return page }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw WorkspaceError.journalChanged
+    }
+
+    private func orchard() throws -> LocalSession {
+        let session = try make(first)
+        let dir = URL(fileURLWithPath: session.directory)
+        let file = dir.appendingPathComponent("session.json")
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        fields["title"] = Conversation.releaseBuild.title
+        try JSONSerialization.data(withJSONObject: fields).write(to: file)
+        return try SessionDiscovery.load(home: home, id: first)
+    }
+
+    @MainActor func testNativeDisplayToEncryptedDraftAndReopen() async throws {
+        guard let path = ProcessInfo.processInfo.environment["WORKSPACE_TEST_PREVIEW"],
+              let resources = Bundle(path: path)?.resourceURL else { throw XCTSkip("Requires staged Preview") }
+        let session = try orchard()
+        XCTAssertNil(PreviewModel(session: session, home: home).sampleLoader)
+        let file = URL(fileURLWithPath: session.directory).appendingPathComponent("log/journal.jsonl")
+        let events = Conversation.releaseBuild.sampleEvents(at: 1)
+        let bytes = try events.reduce(into: Data()) { $0 += try JSONEncoder().encode($1) + Data([10]) }
+        try bytes.write(to: file)
+        let model = PreviewModel(session: session, home: home, sampleImport: true)
+        model.load()
+        let display = try await displayed(model)
+        XCTAssertTrue(model.messages.contains { $0.text == "HIDDEN-CAPTION" })
+        var source = try await model.sampleConversation(for: display)
+        XCTAssertEqual(source.messages.count, 3)
+        XCTAssertTrue(source.selected.isEmpty)
+        XCTAssertTrue(source.reads.isEmpty)
+        source.selected = [source.messages[2].id, source.messages[0].id]
+        source.reads = ["context.md"]
+        let imported = await source.checkedEditor()
+        let editor = try XCTUnwrap(imported)
+        let book = ScheduleDraftBook(folder: nil)
+        let checked = await book.checkedReview(editor.initial, in: editor, now: ScheduleDraft.demoDate)
+        let review = try XCTUnwrap(checked)
+        let expected = Conversation.releaseBuild.request(at: 1) + "\n\n```swift\nlet ready = true\n```"
+        XCTAssertTrue(review.proposed.prompt.utf8.elementsEqual(expected.utf8))
+        let folder = root.appendingPathComponent("workspace-preview-drafts")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        func engine(_ input: Data) async throws -> Data { try ScheduleCapture.checkDraft(input, resources: resources) }
+        let check = try await ScheduleDraftCheck.validate(review, engine: engine)
+        XCTAssertTrue(check.toml.contains("enabled = false"))
+        let password = "made up example only"
+        let store = try ScheduleDraftStore.openLibrary(path: folder.path, password: password, create: true)
+        _ = try await store.saving(review, checked: check, engine: engine)
+        model.cancel()
+        XCTAssertTrue(editor.revoked)
+        try FileManager.default.removeItem(at: file)
+        let restored = try ScheduleDraftStore.openLibrary(path: folder.path, password: password, create: false)
+        XCTAssertEqual(restored.drafts, [review.proposed])
+        XCTAssertEqual(restored.drafts.first?.reads, ["context.md"])
+    }
+
+    @MainActor func testLockWhileRecheckingSaveDoesNotReopenLibrary() async throws {
+        _ = try orchard()
+        guard let path = ProcessInfo.processInfo.environment["WORKSPACE_TEST_PREVIEW"],
+              let resources = Bundle(path: path)?.resourceURL else { throw XCTSkip("Requires staged Preview") }
+        let folder = root.appendingPathComponent("workspace-preview-drafts")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let book = ScheduleDraftBook(folder: folder.path)
+        let password = "fictional fixture only"
+        try await book.unlock(password: password, create: true)
+        let draft = ScheduleDraft(id: "example-only", name: "Sample", prompt: "Question")
+        let review = try XCTUnwrap(book.review(draft, in: book.new(project: nil), now: ScheduleDraft.demoDate))
+        let check = try await ScheduleDraftCheck.validate(review) { input in
+            try ScheduleCapture.checkDraft(input, resources: resources)
+        }
+        do {
+            try await book.persist(review, checked: check) { input in
+                await MainActor.run { book.lock() }
+                return try ScheduleCapture.checkDraft(input, resources: resources)
+            }
+            XCTFail("Consumed a late result after lock")
+        } catch ScheduleDraftStore.Failure.uncertain {}
+        XCTAssertTrue(book.locked)
+        XCTAssertTrue(book.drafts.isEmpty)
+        try await book.unlock(password: password, create: false)
+        XCTAssertEqual(book.drafts, [review.proposed])
+    }
+
+    @MainActor func testIdenticalJournalReplacementBetweenDisplayAndClickBlocksPicker() async throws {
+        let session = try orchard()
+        let model = PreviewModel(session: session, home: home, sampleImport: true)
+        model.load()
+        let page = try await displayed(model)
+        let file = URL(fileURLWithPath: session.directory).appendingPathComponent("log/journal.jsonl")
+        try Data(contentsOf: file).write(to: file, options: .atomic)
+        do { _ = try await model.sampleConversation(for: page); XCTFail("Imported from different snapshot") }
+        catch WorkspaceError.journalChanged {}
+        XCTAssertNil(model.sampleLoader?.page)
+        model.load()
+        let fresh = try await displayed(model)
+        XCTAssertNotEqual(fresh, page)
+        let source = try await model.sampleConversation(for: fresh)
+        XCTAssertEqual(source.messages.count, 30)
+        model.show(page: 1)
+        XCTAssertNil(model.displayedPage)
+        XCTAssertFalse(source.current)
+        let older = try await displayed(model)
+        let olderSource = try await model.sampleConversation(for: older)
+        XCTAssertEqual(olderSource.messages.count, 10)
+        try await model.jump(to: 20, whilePresented: { true })
+        XCTAssertFalse(olderSource.current)
+        do { _ = try await model.sampleConversation(for: fresh); XCTFail("Old page revived") }
+        catch WorkspaceError.journalChanged {}
+        let jumped = try await model.sampleConversation(for: XCTUnwrap(model.displayedPage))
+        model.findQuery = "Q1"
+        model.find()
+        XCTAssertTrue(model.findBusy)
+        do { _ = try await model.sampleConversation(for: XCTUnwrap(model.displayedPage)); XCTFail("Import during Find") }
+        catch WorkspaceError.journalChanged {}
+        for _ in 0..<500 where model.findBusy { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(jumped.current)
+        model.cancel()
+        XCTAssertNil(model.sampleLoader?.cache)
+    }
+
+    @MainActor func testNavigationOrCloseDuringPickerReadRevokesRequest() async throws {
+        let session = try orchard()
+        for close in [false, true] {
+            let model = PreviewModel(session: session, home: home, sampleImport: true)
+            model.load()
+            let page = try await displayed(model)
+            let ready = expectation(description: "Read completed")
+            let gate = AsyncStream<Void>.makeStream()
+            let work = Task {
+                try await model.sampleConversation(for: page) {
+                    ready.fulfill()
+                    await Task.detached { for await _ in gate.stream {} }.value
+                }
+            }
+            await fulfillment(of: [ready], timeout: 5)
+            if close { model.cancel() } else { model.show(page: 1) }
+            gate.continuation.finish()
+            do { _ = try await work.value; XCTFail("Opened obsolete picker") } catch is CancellationError {}
+            XCTAssertNil(model.sampleLoader?.page)
+            model.cancel()
+        }
+    }
+
+    @MainActor func testSlowProbeCannotBlockRevocationOrReviveSelection() async throws {
+        _ = try orchard()
+        let started = expectation(description: "Probe started")
+        let gate = DispatchSemaphore(value: 0)
+        let origin = ScheduleConversation.Origin {
+            XCTAssertFalse(Thread.isMainThread)
+            started.fulfill()
+            _ = gate.wait(timeout: .now() + 5)
+            return true
+        }
+        var source = ScheduleConversation(.releaseBuild, records: [(1, .init(kind: "user", text: "Sample"))], origin: origin)
+        source.selected = [try XCTUnwrap(source.messages.first).id]
+        source.reads = ["context.md"]
+        let work = Task { await source.checkedEditor() }
+        await fulfillment(of: [started], timeout: 3)
+        let start = ContinuousClock.now
+        origin.invalidate()
+        gate.signal()
+        XCTAssertLessThan(start.duration(to: .now), .seconds(1))
+        let result = await work.value
+        XCTAssertNil(result)
+        XCTAssertTrue(origin.revoked)
     }
 }

@@ -157,7 +157,7 @@ replies after filtering.
 These checks are not a watcher or a transaction with the source: a change
 and reversal between reads or a change after the last check can go unnoticed.
 Only the frozen, reviewed proposal is saved. The app demo has immutable
-samples, not the test adapter. To include both journal tests that exercise
+samples, not the test adapter. To include the journal tests that exercise
 engine validation and encrypted publication, set `WORKSPACE_TEST_PREVIEW`
 to the absolute path of a [trusted staged Preview](020-engine-package.md#offline-checks)
 when running `swift test`. Otherwise those tests skip.
@@ -188,7 +188,7 @@ the new text. A change just before Review gives the reopen warning.
 ## Session lifecycle
 
 **December 31 · offline only.** The [loader](../Sources/FreehandWorkspace/ScheduleHistoryLoader.swift)
-is exercised by tests, not connected to local History. The demo still uses
+is connected to [synthetic History](#synthetic-history-picker) only. The demo still uses
 invented conversations. No setting enables real-session imports.
 
 - [Session checks](../Sources/FreehandCore/ScheduleSession.swift) bind the
@@ -216,12 +216,42 @@ invented conversations. No setting enables real-session imports.
   over 20 page changes in a 10,000-turn fixture. The separate draft tests
   now use full synthetic session metadata and the same cached reader.
 
-Before live use, test the loader and picker together against disposable
-sessions. Wire explicit close and navigation, compare the displayed History
-snapshot with the import snapshot and keep synchronous origin probes off
-the UI thread. Move the probe outside the origin lock and recheck revocation
-under the lock afterward, so a slow probe cannot stall close. The loader's
-last check is not atomic with display or saving.
+## Synthetic History picker
+
+**December 31 · offline only.** An offscreen test host supplies a sample
+library to `LocalHistory` for a disposable Orchard session. No app caller
+supplies it, and there is no switch to enable this in personal History.
+The ordinary demo remains generated in memory.
+
+- The [picker](../Sources/FreehandWorkspace/ScheduleHistoryPicker.swift)
+  requires a completed page. The strict import must match the displayed
+  journal snapshot and range. Compare each eligible row by offset, role,
+  turn, queue flag and literal UTF-8 text before prompt normalization. The
+  display is not a source of prompt text. Suggestions use fictional presets.
+- Page navigation, a successful search or outline jump, reload and close
+  revoke the old page. File probes run off the UI thread and outside the
+  revocation lock. A late positive result cannot undo revocation. This does
+  not interrupt a disk syscall or make the last check atomic with saving.
+- [Tests](../Tests/FreehandWorkspaceTests/ScheduleHistoryLoaderTests.swift)
+  cover a blocked probe, cancellation during import, replacement with equal
+  bytes before clicking, and an encrypted draft reopened without its journal.
+  The latter needs the trusted staged Preview described [above](#journal-changes).
+- Synthetic clicks in the native History view selected code before the
+  request, skipped the intervening reply and chose only `context.md`. With
+  the Preview engine and a pre-unlocked sample library, the saved disabled
+  draft reopened with the request followed by code. Replacing the journal
+  with identical bytes before **Use in draft** or **Save disabled draft**
+  showed the reopen warning and left each new library empty.
+- Wait for Find to finish before opening the picker. Distinguish an empty
+  eligible set from a read failure. Locking a library during a save prevents
+  a late result from repopulating it. It does not cancel an approved write;
+  unlock again to inspect it. The lock regression also needs staged Preview.
+
+The click harness is private, not XCTest coverage. Before live use, add
+repeatable sheet dismissal and window disappearance checks. Before
+considering real History, establish which CLI record shapes can be
+trusted and how to bind a non-sample project without inheriting permissions.
+Do not point the sample adapter at a personal home.
 
 ## Preview engine check
 

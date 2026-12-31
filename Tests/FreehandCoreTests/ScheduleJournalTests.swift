@@ -67,6 +67,9 @@ final class ScheduleJournalTests: XCTestCase {
         for userLine in [
             #"{"kind":"user","text":"Old","text":null}"#,
             #"{"kind":"user","text":3,"te\u0078t":"Old"}"#,
+            #"{"kind":"user","text":"Old","queued":1}"#,
+            #"{"kind":"user","text":"Old","queued":null}"#,
+            #"{"kind":"user","text":"Old","context_only":"false"}"#,
             #"{"kind":"user","text":"Old","context_only":true,"context_only":false}"#
         ] {
             assertFails(try index([user("First"), userLine, assistant("Old"), rewind(1), user("Replacement")])) {

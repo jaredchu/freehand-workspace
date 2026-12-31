@@ -679,11 +679,22 @@ final class PreviewModel: ObservableObject {
     private var findTask: Task<HistoryFindResult, Error>?
     private var findToken = 0
     private var generation = 0
-    private var pageToken = 0
+    // Only the disposable History harness supplies a draft library. The local app
+    // neither constructs a loader nor reads additional data for this experiment.
+    let sampleLoader: ScheduleHistoryLoader?
+    @Published private(set) var displayedPage: UUID?
+    private var pageToken = 0 {
+        didSet {
+            guard let sampleLoader else { return }
+            sampleLoader.revokePage()
+            displayedPage = nil
+        }
+    }
     private var indexTask: Task<JournalIndex, Error>?
     private var pageTask: Task<[JournalMessage], Error>?
 
-    init(session: LocalSession, home: FreehandHome) {
+    init(session: LocalSession, home: FreehandHome, sampleImport: Bool = false) {
+        sampleLoader = sampleImport ? ScheduleHistoryLoader(home: home) : nil
         self.session = session
         self.home = home
     }
@@ -722,6 +733,7 @@ final class PreviewModel: ObservableObject {
         pageError = nil
         page = result.page
         messages = result.messages
+        if sampleLoader != nil { displayedPage = UUID() }
         promptTarget = PromptTarget(turn: turn, messageID: result.target.id)
     }
 
@@ -781,7 +793,9 @@ final class PreviewModel: ObservableObject {
             let result = await task.result
             guard current == generation, token == pageToken else { return }
             switch result {
-            case .success(let loaded): messages = loaded
+            case .success(let loaded):
+                messages = loaded
+                if sampleLoader != nil { displayedPage = UUID() }
             case .failure(let error):
                 messages = []
                 pageError = describe(error)
@@ -833,6 +847,7 @@ final class PreviewModel: ObservableObject {
                     pageError = nil
                     page = found.page
                     messages = found.messages
+                    if sampleLoader != nil { displayedPage = UUID() }
                 }
                 findResult = found
             case .failure(let error):
@@ -843,6 +858,8 @@ final class PreviewModel: ObservableObject {
     }
 
     func cancel() {
+        sampleLoader?.close()
+        if displayedPage != nil { displayedPage = nil }
         promptTarget = nil
         clearFind()
         generation += 1
@@ -853,6 +870,7 @@ final class PreviewModel: ObservableObject {
 
 struct LocalHistory: View {
     @StateObject private var model: PreviewModel
+    private let sampleDrafts: ScheduleDraftBook?
     @State private var showingFind = false
     @State private var showingOutline = false
     @Binding private var pin: PinnedHistory?
@@ -873,13 +891,14 @@ struct LocalHistory: View {
 
     init(session: LocalSession, home: FreehandHome, resume: ResumeController, reserved: Bool, live: EmbeddedTerminal?,
          held: Bool, showLive: @escaping () -> Void, pin: Binding<PinnedHistory?>,
-         unreadResult: ScheduledRun?, markRead: @escaping (ScheduledRun) -> Void) {
+         unreadResult: ScheduledRun?, markRead: @escaping (ScheduledRun) -> Void, sampleDrafts: ScheduleDraftBook? = nil) {
+        self.sampleDrafts = sampleDrafts
         self.unreadResult = unreadResult
         self.markRead = markRead
         self.held = held
         _pin = pin
         self.session = session
-        _model = StateObject(wrappedValue: PreviewModel(session: session, home: home))
+        _model = StateObject(wrappedValue: PreviewModel(session: session, home: home, sampleImport: sampleDrafts != nil))
         self.resume = resume
         self.reserved = reserved
         self.live = live
@@ -959,7 +978,9 @@ struct LocalHistory: View {
                 .buttonStyle(.accessoryBar)
                 .fixedSize()
                 // A live session is reached through the switch, never a second Resume.
-                if live == nil { resumeAction }
+                if let sampleDrafts {
+                    ScheduleHistoryPicker(model: model, book: sampleDrafts)
+                } else if live == nil { resumeAction }
             }.paneHeaderRow(singleLine: true)
             Divider()
             if showingFind {

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Only generated History has this type. Never take a local session, tool event or transcript.
+/// Generated samples or strictly filtered synthetic History. Never take a raw transcript.
 struct ScheduleConversation {
     struct Message: Identifiable {
         enum Role: String { case request = "You", reply = "Freehand" }
@@ -23,11 +23,21 @@ struct ScheduleConversation {
 
         init(_ probe: @escaping @Sendable () -> Bool) { self.probe = probe }
 
+        /// Rendering and cancellation consult only the revocation bit, never the filesystem.
+        var revoked: Bool { lock.withLock { probe == nil } }
+
         var current: Bool {
-            lock.withLock {
-                guard probe?() == true else { probe = nil; return false }
-                return true
+            guard let check = lock.withLock({ probe }) else { return false }
+            let valid = check()
+            return lock.withLock {
+                if !valid { probe = nil }
+                return probe != nil
             }
+        }
+
+        func recheck() async -> Bool {
+            let valid = await Task.detached(priority: .userInitiated) { self.current }.value
+            return valid && !Task.isCancelled && !revoked
         }
 
         func invalidate() { lock.withLock { probe = nil } }
@@ -62,6 +72,11 @@ struct ScheduleConversation {
         excluded = alreadyExcluded + records.count - messages.count
     }
 
+    @MainActor func checkedEditor() async -> ScheduleDraftBook.Editor? {
+        guard let candidate, await origin.recheck(), !origin.revoked else { return nil }
+        return .init(previous: nil, saved: false, initial: candidate, origin: origin)
+    }
+
     var editor: ScheduleDraftBook.Editor? {
         guard let proposal else { return nil }
         return .init(previous: nil, saved: false, initial: proposal, origin: origin)
@@ -90,6 +105,7 @@ struct ScheduleConversation {
 struct ScheduleConversationView: View {
     @State var source: ScheduleConversation
     let use: (ScheduleDraftBook.Editor) -> Void
+    @State private var checking = false
     @State private var stale = false
     @Environment(\.dismiss) private var dismiss
 
@@ -143,11 +159,18 @@ struct ScheduleConversationView: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Text("\(source.selected.count) selected").foregroundStyle(.secondary)
-                Button("Use in draft") {
-                    if let editor = source.editor { use(editor) }
-                    else { stale = !source.current }
-                }.buttonStyle(.borderedProminent).disabled(stale || source.candidate == nil)
+                if checking { ProgressView().controlSize(.small) }
+                Button("Use in draft") { checking = true }
+                    .buttonStyle(.borderedProminent).disabled(stale || source.candidate == nil)
             }
         }.padding()
+        .disabled(checking)
+        .task(id: checking) {
+            guard checking else { return }
+            let editor = await source.checkedEditor()
+            guard !Task.isCancelled else { return }
+            checking = false
+            if let editor { use(editor) } else { stale = true }
+        }
     }
 }

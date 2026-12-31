@@ -84,7 +84,7 @@ struct ScheduleDraftView: View {
             verified = result
         } catch {
             guard !Task.isCancelled, current.id == review?.id else { return }
-            guard current.editor.current else { message = ScheduleConversation.Origin.warning; return }
+            guard !current.editor.revoked else { message = ScheduleConversation.Origin.warning; return }
             switch error {
             case ScheduleDraftCheck.Failure.tooLarge:
                 message = "Preview request exceeds 16 KiB. Go back and shorten the prompt."
@@ -138,14 +138,14 @@ struct ScheduleDraftView: View {
         defer { busy = false }
         do {
             if book.persistent { try await book.persist(current, checked: verified) }
-            else if !book.save(current) { throw ScheduleDraftStore.Failure.conflict }
+            else if !(await book.checkedSave(current)) { throw ScheduleDraftStore.Failure.conflict }
             message = "Saved \(current.proposed.id) · Disabled. No timer changed."
             review = nil
             verified = nil
             editor = nil
         } catch ScheduleDraftStore.Failure.uncertain {
             message = "Save could not be confirmed. Lock and reopen to check before another edit."
-        } catch where !current.editor.current {
+        } catch where current.editor.revoked {
             message = ScheduleConversation.Origin.warning
             verified = nil
         } catch ScheduleDraftStore.Failure.conflict {
@@ -217,10 +217,15 @@ struct ScheduleDraftView: View {
                     Text(first).foregroundStyle(.secondary).font(.callout).lineLimit(2).help(errors.joined(separator: "\n"))
                 }
                 Button("Review draft") {
-                    review = book.review(value, in: editor, now: now)
+                    guard !busy else { return }
+                    busy = true
                     message = nil
-                    if review == nil {
-                        message = editor.current ? "Could not preview this schedule. Check the form." : ScheduleConversation.Origin.warning
+                    Task { @MainActor [value] in
+                        defer { busy = false }
+                        review = await book.checkedReview(value, in: editor, now: now)
+                        if review == nil {
+                            message = editor.revoked ? ScheduleConversation.Origin.warning : "Could not preview this schedule. Check the form."
+                        }
                     }
                 }.disabled(!errors.isEmpty).buttonStyle(.borderedProminent)
             } else {

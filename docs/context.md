@@ -13,8 +13,10 @@ desktop workspace.
 Synthetic session tests now check identity, ambiguous rewinds, index reuse,
 background paging and cancellation. [Bounded page reads](../tickets/014-schedules-demo.md#bounded-journal-pages)
 and [draft checks](../tickets/014-schedules-demo.md#journal-changes) share
-metadata and journal snapshots. Next: exercise the loader with the picker
-and displayed History snapshot on disposable inputs. No live import or timer changes.
+metadata and journal snapshots. The [native picker check](../tickets/014-schedules-demo.md#synthetic-history-picker)
+now covers displayed-page matching, background probes and saving into an
+isolated encrypted library. Next: verify CLI schema and project mapping on
+synthetic fixtures before considering local import. No live import or timer changes.
 
 **December 31 · [Mixed content](../tickets/014-schedules-demo.md#mixed-content).**
 The Orchard release demo offers three independently selectable messages
