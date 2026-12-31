@@ -61,6 +61,14 @@ final class NativeRunLedgerTests: XCTestCase {
         XCTAssertThrowsError(try restarted.finish(winner, outcome: .failed, at: now))
     }
 
+    func testInterruptedBeforeRenameDoesNotPublishClaim() throws {
+        var book = try fixture()
+        XCTAssertThrowsError(try book.tick(id, at: slot, beforePublish: { throw CancellationError() })) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        XCTAssertTrue(try open().history(id).isEmpty)
+    }
+
     func testUncertainPublicationNeverReturnsClaimOrReplays() throws {
         var book = try fixture()
         let data = folder.appendingPathComponent("drafts.v1")

@@ -64,8 +64,8 @@ before publication. Other errors also use exit 1; no output is not success.
 ## Offline runner kernel
 
 [NativeRunLedger](../Sources/FreehandWorkspace/NativeRunLedger.swift) is a
-simulation component, not a service. It has no link to an actual draft,
-executable, CLI session or host timer. It uses a separate authenticated fixture
+simulation component, not a service. It does not read a draft library,
+execute job inputs, open a CLI session or manage a host timer. It uses a separate authenticated fixture
 in a pre-created private `workspace-run-rehearsal` directory. Registration
 starts paused. A sample can claim **only the current UTC minute** if it matches
 the local calendar and is strictly later than registration, resume and prior
@@ -83,7 +83,7 @@ add an explicit warning and recovery policy before live use. Do not use as a liv
 ledger. No guarantee of exactly-once external side effects. A real worker still
 needs independent permission, identity, timeout, recovery and key handling.
 
-Run `swift test --filter 'NativeScheduleCLITests|NativeRunLedgerTests'` using
+Run `swift test --filter 'NativeScheduleCLITests|NativeRunLedgerTests|NativeRehearsalWorkerTests'` using
 synthetic inputs. [CLI tests](../Tests/FreehandWorkspaceTests/NativeScheduleCLITests.swift)
 cover intake, consent separation, redaction and stale updates. [Ledger tests](../Tests/FreehandWorkspaceTests/NativeRunLedgerTests.swift)
 exercise concurrent observers, interrupted claims, outcomes, rollback,
@@ -100,6 +100,39 @@ packaged interactive command still needs an owner trial. Three separate
 process races each produced one claim
 and three conflicts; after abrupt owner exit, a fresh process blocked a later
 slot. This tested no real dispatch, launchd or system sleep.
+
+## Worker rehearsal
+
+The [actor](../Sources/FreehandWorkspace/NativeRehearsalWorker.swift) runs
+only in tests. A synthetic approval binds the same ID, positive revision and
+fingerprint of the effective plan in two supplied draft values. Effective
+means LF-normalized prompt, inactive route cleared and weekdays ordered for
+encoding. The ledger stores the fingerprint, calendar, timeout and identity,
+not executable text, arguments, prompt or the library key. This is a fixture
+for matching inputs, **not** proof of consent, current revision, file identity
+or a cross-version serialization contract. No endpoint imports approvals.
+
+One worker accepts one fresh claim at a time. It starts only `/bin/sleep 3`
+with no job inputs, empty environment, null streams and working directory `/`.
+The claim precedes launch. A start record means launch returned, not ongoing
+liveness. The continuous clock drives a best-effort timeout and advances the
+injected sample for event times. Backward minute samples return `clockBehind`.
+A stop request is recorded separately before signalling; a natural exit wins
+if it beat termination. A matching SIGTERM after a request is classified by
+that request, not proof of who sent it. Publication errors invalidate the worker;
+it may stop its own child for cleanup but never infer a terminal result. Reopen
+the fixture for evidence. Never act on a remembered PID or replay a claim.
+
+[Tests](../Tests/FreehandWorkspaceTests/NativeRehearsalWorkerTests.swift)
+cover revision matching, cancellation, timeout, stale writers, persisted stop
+intent and releasing the caller's reference. On December 31 a separate local
+harness exited during claim publication before rename, just after rename, or
+after recording a synthetic stop (three trials each). A fresh process saw no
+claim in the first case; in both others the unresolved claim blocked the next
+slot. A pre-rename interruption may leave an encrypted staging file. This was
+not a power-loss or reboot test. Releasing a reference is **not quitting the
+app**. No process-group containment, force-kill policy, unattended key access,
+owner recovery UI or live worker exists yet.
 
 ## Local disabled drafts
 
@@ -180,10 +213,10 @@ one fictional agent and one script in memory. No real timer or AI was used.
 
 ## Proposed next steps
 
-1. Define the approved runtime snapshot and the boundary between a worker
-   and the locked draft library. Test claim recovery after actual process
-   interruption during publication and durable cancellation. Never backfill
-   on activation or resume. Keep any dispatch gated separately.
+1. Specify owner resolution of uncertain attempts without replay and show
+   rehearsal history in a read-only monitoring fixture. Design a separate
+   revocable grant, key custody and process isolation for actual execution.
+   Never backfill on activation or resume. Keep dispatch gated separately.
 2. A background Swift runner, independent of the window, would start a fresh
    Freehand CLI session for an agent, or a separately approved executable with
    explicit arguments for a script. No shell interpolation, silent repinning

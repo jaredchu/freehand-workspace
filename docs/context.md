@@ -16,8 +16,10 @@ calendar, [local encrypted library and editor](../tickets/022-native-schedules.m
 are in source, not a release. Owner prefers [prompt-first CLI](../tickets/022-native-schedules.md#prompt-first-cli)
 with Workspace for review and monitoring; the form is secondary. Source now
 includes proposal intake and an [offline claim ledger](../tickets/022-native-schedules.md#offline-runner-kernel).
-Next: define separately approved execution snapshots, owner recovery and
-runtime isolation before any real runner. Keep previous registrations untouched;
+A [test-only worker exercise](../tickets/022-native-schedules.md#worker-rehearsal)
+now covers a fixed sleep child, stop intent and uncertain outcomes. Next:
+owner recovery, monitoring and separate grants before any real runner.
+Keep previous registrations untouched;
 older handoff plans below are historical. No live trials or archive approved.
 
 **December 31 · [Failure diagnostics](../tickets/016-schedules-view.md#diagnostics)**

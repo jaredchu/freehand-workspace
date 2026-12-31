@@ -15,25 +15,38 @@ struct NativeRunLedger {
         let slotUTC: Int64
         let owner: UUID
     }
-    enum Outcome: String, Codable { case succeeded, failed, cancelled }
+    enum Outcome: String, Codable { case succeeded, failed, cancelled, timedOut }
+    enum Stop: String, Codable { case cancel, timeout }
     struct Attempt: Codable, Equatable {
         let claim: Claim
+        var started: Date?
+        var stopRequested: Stop?
+        var finished: Date?
         var outcome: Outcome?
     }
     private struct Record: Codable {
         let id: UUID
         let rule: CalendarRule
+        let approval: RehearsalApproval?
         var paused: Bool
         var observedThrough: Int64
         var history: [Attempt] = []
 
         var valid: Bool {
             guard rule.schedule != nil, NativeRunLedger.validMinute(observedThrough) else { return false }
+            if let approval { guard approval.id == id, approval.rule == rule, approval.valid else { return false } }
             var last: Int64?
             for attempt in history {
                 let slot = attempt.claim.slotUTC
                 guard id == attempt.claim.scheduleID, NativeRunLedger.validMinute(slot), slot <= observedThrough,
                       slot > (last ?? .min), attempt.outcome != nil || slot == history.last?.claim.slotUTC else { return false }
+                if approval != nil {
+                    guard (attempt.finished == nil) == (attempt.outcome == nil),
+                          attempt.started != nil || (attempt.stopRequested == nil &&
+                              (attempt.outcome == nil || attempt.outcome == .failed)),
+                          attempt.outcome != .timedOut || attempt.stopRequested == .timeout,
+                          attempt.outcome != .cancelled || attempt.stopRequested == .cancel else { return false }
+                }
                 last = slot
             }
             return true
@@ -62,14 +75,24 @@ struct NativeRunLedger {
         return Int64(seconds / 60) * 60
     }
 
-    private mutating func persist(_ next: [Record], afterRename: () -> Void = {}) throws {
-        file = try file.saving(JSONEncoder().encode(next), afterRename: afterRename)
+    private mutating func persist(_ next: [Record], beforePublish: () throws -> Void = {},
+                                  afterRename: () -> Void = {}) throws {
+        file = try file.saving(JSONEncoder().encode(next), beforePublish: beforePublish, afterRename: afterRename)
         records = next
     }
 
     mutating func register(_ id: UUID, rule: CalendarRule, at now: Date) throws {
+        try register(id, rule: rule, approval: nil, at: now)
+    }
+
+    mutating func register(_ approval: RehearsalApproval, at now: Date) throws {
+        guard approval.valid else { throw Failure.invalid }
+        try register(approval.id, rule: approval.rule, approval: approval, at: now)
+    }
+
+    private mutating func register(_ id: UUID, rule: CalendarRule, approval: RehearsalApproval?, at now: Date) throws {
         guard rule.schedule != nil, !records.contains(where: { $0.id == id }) else { throw Failure.invalid }
-        try persist(records + [Record(id: id, rule: rule, paused: true, observedThrough: try Self.minute(now))])
+        try persist(records + [Record(id: id, rule: rule, approval: approval, paused: true, observedThrough: try Self.minute(now))])
     }
 
     private func index(_ id: UUID) throws -> Int {
@@ -90,8 +113,10 @@ struct NativeRunLedger {
 
     /// Sample the current minute only. A claim is returned only after durable publication.
     /// Reload on conflict. An interrupted publication is never permission to retry a run.
-    mutating func tick(_ id: UUID, at now: Date, afterRename: () -> Void = {}) throws -> Claim? {
+    mutating func tick(_ id: UUID, at now: Date, approval: RehearsalApproval? = nil,
+                       beforePublish: () throws -> Void = {}, afterRename: () -> Void = {}) throws -> Claim? {
         let i = try index(id), record = records[i], minute = try Self.minute(now)
+        guard record.approval == approval else { throw Failure.invalid }
         guard !record.paused else { return nil }
         if let last = record.history.last, last.outcome == nil { throw Failure.unresolved }
         guard minute > record.observedThrough else { return nil }
@@ -105,16 +130,46 @@ struct NativeRunLedger {
         }
         let claim = Claim(scheduleID: id, slotUTC: minute, owner: UUID())
         next[i].history.append(Attempt(claim: claim))
-        try persist(next, afterRename: afterRename)
+        try persist(next, beforePublish: beforePublish, afterRename: afterRename)
         return claim
     }
 
-    mutating func finish(_ claim: Claim, outcome: Outcome, at now: Date) throws {
+    /// An observation is a snapshot, not a live process check.
+    func clockBehind(_ id: UUID, at now: Date) throws -> Bool {
+        try Self.minute(now) < records[index(id)].observedThrough
+    }
+
+    private mutating func change(_ claim: Claim, at now: Date, approval: RehearsalApproval?,
+                                 _ edit: (inout Attempt) throws -> Void) throws {
         let i = try index(claim.scheduleID)
-        guard let last = records[i].history.last, last.claim == claim, last.outcome == nil else { throw Failure.invalid }
+        guard records[i].approval == approval, var last = records[i].history.last,
+              last.claim == claim, last.outcome == nil else { throw Failure.invalid }
+        try edit(&last)
         var next = records
-        next[i].history[records[i].history.count - 1].outcome = outcome
+        next[i].history[records[i].history.count - 1] = last
         next[i].observedThrough = max(records[i].observedThrough, try Self.minute(now))
+        guard next[i].valid else { throw Failure.invalid }
         try persist(next)
+    }
+
+    mutating func started(_ claim: Claim, approval: RehearsalApproval, at now: Date) throws {
+        try change(claim, at: now, approval: approval) { attempt in
+            guard attempt.started == nil else { throw Failure.invalid }
+            attempt.started = now
+        }
+    }
+
+    mutating func requestStop(_ claim: Claim, approval: RehearsalApproval, reason: Stop, at now: Date) throws {
+        try change(claim, at: now, approval: approval) { attempt in
+            guard attempt.started != nil, attempt.stopRequested == nil else { throw Failure.invalid }
+            attempt.stopRequested = reason
+        }
+    }
+
+    mutating func finish(_ claim: Claim, outcome: Outcome, at now: Date, approval: RehearsalApproval? = nil) throws {
+        try change(claim, at: now, approval: approval) { attempt in
+            attempt.outcome = outcome
+            attempt.finished = now
+        }
     }
 }
