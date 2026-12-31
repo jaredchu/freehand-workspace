@@ -13,6 +13,8 @@ struct ScheduleDraftView: View {
     @State private var editor: ScheduleDraftBook.Editor?
     @State private var value: ScheduleDraft
     @State private var review: ScheduleDraftBook.Review?
+    @State private var verified: ScheduleDraftCheck?
+    @State private var discard = false
     @State private var message: String?
 
     init(book: ScheduleDraftBook, project: String?, now: Date, route: Route) {
@@ -38,7 +40,9 @@ struct ScheduleDraftView: View {
                 Label("Draft · Disabled", systemImage: "lock.fill").foregroundStyle(.secondary)
             }.padding()
             Divider()
-            if let review { comparison(review) }
+            if let review {
+                comparison(review).task(id: review.id) { await check(review) }
+            }
             else if let editor { form(editor).id(editor.id) }
             else { library }
             Divider()
@@ -47,6 +51,33 @@ struct ScheduleDraftView: View {
         }
         .frame(width: 580, height: 570)
         .interactiveDismissDisabled(editor != nil)
+        .alert("Discard unsaved changes?", isPresented: $discard) {
+            Button("Keep editing", role: .cancel) {}
+            Button("Discard", role: .destructive) { dismiss() }
+        }
+    }
+
+    @MainActor private func check(_ current: ScheduleDraftBook.Review) async {
+        guard ScheduleDraftCheck.required else { return }
+        do {
+            let result = try await ScheduleDraftCheck.validate(current)
+            guard !Task.isCancelled, current.id == review?.id else { return }
+            verified = result
+        } catch {
+            guard !Task.isCancelled, current.id == review?.id else { return }
+            switch error {
+            case ScheduleDraftCheck.Failure.tooLarge:
+                message = "Preview request exceeds 16 KiB. Go back and shorten the prompt."
+            case ScheduleDraftCheck.Failure.mismatch:
+                message = "Engine values differ from this review. Cannot save."
+            default:
+                message = "Engine unavailable or draft rejected. Check your inputs and Preview runtime."
+            }
+        }
+    }
+
+    private func canSave(_ current: ScheduleDraftBook.Review) -> Bool {
+        !ScheduleDraftCheck.required || verified?.reviewID == current.id
     }
 
     private func open(_ next: ScheduleDraftBook.Editor) {
@@ -77,16 +108,20 @@ struct ScheduleDraftView: View {
     private var footer: some View {
         HStack {
             if let review {
-                Button("Back") { self.review = nil; message = nil }.keyboardShortcut(.cancelAction)
+                Button("Back") { self.review = nil; verified = nil; message = nil }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Save disabled draft") {
+                    guard canSave(review) else { return }
                     guard book.save(review) else { message = "Draft changed. Cancel and reopen it."; return }
                     message = "Saved \(review.proposed.id) · Disabled. No timer changed."
                     self.review = nil
+                    verified = nil
                     editor = nil
-                }.buttonStyle(.borderedProminent)
+                }.disabled(!canSave(review)).buttonStyle(.borderedProminent)
             } else if let editor {
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") {
+                    if value != editor.initial { discard = true } else { dismiss() }
+                }.keyboardShortcut(.cancelAction)
                 Spacer()
                 let errors = book.errors(value, in: editor)
                 if let first = errors.first {
@@ -183,7 +218,21 @@ struct ScheduleDraftView: View {
         formatter.dateFormat = "EEE, dd MMM yyyy · HH:mm ZZZZZ"
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("In memory only. No registration, execution, permission change or provider check.")
+                if let verified, verified.reviewID == review.id {
+                    Label("Engine matched · disabled", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                    DisclosureGroup("Standalone sample TOML") {
+                        Text(verbatim: verified.toml).font(.caption.monospaced()).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else if !ScheduleDraftCheck.required {
+                    Text("Form only · no engine check in this build.").font(.headline)
+                } else if message == nil {
+                    HStack { ProgressView().controlSize(.small); Text("Checking with the local Preview engine…") }
+                }
+                Text("In memory only. No file or provider check. Name and AI assistance stay in the demo.")
+                if draft.kind == .agent {
+                    Text("Prompt shown with normalized line endings and outer whitespace removed.").font(.callout)
+                }
                 Text("Next three nominal times · \(draft.zone)").font(.headline)
                 ForEach(review.slots, id: \.self) { slot in Text(formatter.string(from: slot)).monospacedDigit() }
                 Text("After \(formatter.string(from: now)) on the demo clock. Missing local times are skipped; repeated times use the first occurrence. A real timer could catch up immediately when enabled.")
@@ -199,8 +248,8 @@ struct ScheduleDraftView: View {
                             Text(field.id).foregroundStyle(.secondary)
                             VStack(alignment: .leading, spacing: 3) {
                                 if let old = review.oldValue(for: field) {
-                                    Text("Before: \(old)").foregroundStyle(.secondary)
-                                    Text("Proposed: \(field.value)").bold()
+                                    Text(verbatim: "Before: \(old)").foregroundStyle(.secondary)
+                                    Text(verbatim: "Proposed: \(field.value)").bold()
                                 } else { Text(verbatim: field.value) }
                             }.fixedSize(horizontal: false, vertical: true)
                         }

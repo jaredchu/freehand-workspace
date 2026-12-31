@@ -68,6 +68,20 @@ public enum ScheduleCapture {
         throw Failure.missingResource
     }
 
+    /// Only the staged Preview ships a matching engine. Never use the installed scheduler.
+    public static func checkDraft(_ input: Data) async throws -> Data {
+        guard isPreview, let resources = Bundle.main.resourceURL else { throw Failure.missingResource }
+        let worker = Task.detached(priority: .userInitiated) { try checkDraft(input, resources: resources) }
+        return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+    }
+
+    static func checkDraft(_ input: Data, resources: URL) throws -> Data {
+        let engine = resources.appendingPathComponent("Scheduler")
+        let check = "import sys; sys.path.append(sys.argv[1]); from freehand_scheduler.draft import main; main()"
+        return try run(executable: previewPython, arguments: ["-ISB", "-c", check, engine.path],
+                       home: "/__workspace_sample__", timeout: .seconds(5), input: input)
+    }
+
     public static let askModel = "gpt-6-astra"
 
     /// Only called on explicit send. The profile and question never enter argv.

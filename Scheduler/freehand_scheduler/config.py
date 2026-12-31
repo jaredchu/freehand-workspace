@@ -167,6 +167,11 @@ def read_config(path: Path) -> Config:
     path = path.expanduser().resolve(strict=True)
     with path.open("rb") as f:
         cfg = tomllib.load(f)
+    return parse_config(cfg, path)
+
+
+def parse_config(cfg: dict, path: Path, *, preview: bool = False) -> Config:
+    """Parse one already decoded TOML document. Preview has no runtime or state lookup."""
     unknown = cfg.keys() - {"timezone", "freehand", "state_directory", "catch_up_minutes", "jobs"}
     require(not unknown, f"Unknown configuration keys: {', '.join(sorted(unknown))}")
     zone = ZoneInfo(cfg["timezone"])
@@ -178,13 +183,15 @@ def read_config(path: Path) -> Config:
         return path.parent / configured.expanduser()
 
     bin_name = cfg.get("freehand")
-    discovered = shutil.which("freehand") if bin_name is None else None
+    discovered = shutil.which("freehand") if bin_name is None and not preview else None
     freehand = None
     if bin_name is not None:
         freehand = local_path(bin_name).resolve()
     elif discovered:
         freehand = Path(discovered).absolute()
-    state = local_path(cfg.get("state_directory", ".freehand-scheduler")).resolve()
+    state = local_path(cfg.get("state_directory", ".freehand-scheduler"))
+    if not preview:
+        state = state.resolve()
     grace = cfg.get("catch_up_minutes", 30)
     require(type(grace) is int and 1 <= grace <= 1440, "catch_up_minutes must be 1–1440")
     entries = cfg.get("jobs")

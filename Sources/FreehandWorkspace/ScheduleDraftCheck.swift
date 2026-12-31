@@ -1,0 +1,102 @@
+import CryptoKit
+import Foundation
+import ScheduleBridge
+
+/// Only the Preview app has the Workspace engine. A check is bound to one immutable review.
+struct ScheduleDraftCheck {
+    struct Request: Codable {
+        let project: String
+        let toml: String
+        let content: String
+        let clock: Int
+    }
+
+    private struct Effective: Codable, Equatable {
+        let project, id, kind, at, zone, digest: String
+        let enabled: Bool
+        let weekdays: [String]
+        let grace, timeout: Int
+        let slots: [Int]
+        let model, effort: String?
+        let reads: [String]?
+        let script: String?
+        let allowScript: Bool?
+    }
+
+    enum Failure: Error { case invalid, tooLarge, mismatch }
+    let reviewID: UUID
+    let toml: String
+    let input: Data
+    private let expected: Effective
+
+    init(_ review: ScheduleDraftBook.Review) throws {
+        let draft = review.proposed
+        guard draft.errors.isEmpty, let grace = Int(draft.grace), let timeout = Int(draft.timeout) else {
+            throw Failure.invalid
+        }
+        reviewID = review.id
+        let days = ScheduleDraft.days.filter(draft.weekdays.contains).map { $0.lowercased() }
+        let reads = ScheduleDraft.documents.filter(draft.reads.contains)
+        // Only validated ASCII identifiers, times and fixed choices enter TOML. Never interpolate
+        // free text (name, prompt, script contents). Project and filenames are fictional.
+        func array(_ values: [String]) -> String { "[" + values.map { "\"\($0)\"" }.joined(separator: ", ") + "]" }
+        let common = """
+        id = "\(draft.id)"
+        enabled = false
+        at = "\(draft.at)"
+        weekdays = \(array(days))
+        timeout_seconds = \(timeout)
+        """
+        let agent = draft.kind == .agent
+        if agent {
+            toml = """
+            timezone = "\(draft.zone)"
+            catch_up_minutes = \(grace)
+
+            [[jobs]]
+            \(common)
+            mode = "agent"
+            working_directory = "."
+            prompt_file = "prompt.md"
+            model = "\(draft.model)"
+            effort = "\(draft.effort)"
+            read_files = \(array(reads))
+            """
+        } else {
+            toml = """
+            timezone = "\(draft.zone)"
+            grace_minutes = \(grace)
+            \(common)
+            allow_script = false
+            script = "/__workspace_sample__/\(draft.project)/\(draft.script.file)"
+            sha256 = "\(draft.script.digest)"
+            """
+        }
+        let content = agent ? draft.prompt : draft.script.source
+        let digest = SHA256.hash(data: Data(content.utf8)).map { String(format: "%02x", $0) }.joined()
+        expected = Effective(project: draft.project, id: draft.id, kind: agent ? "agent" : "script",
+                             at: draft.at, zone: draft.zone, digest: digest, enabled: false, weekdays: days,
+                             grace: grace, timeout: timeout, slots: review.slots.map { Int($0.timeIntervalSince1970) },
+                             model: agent ? draft.model : nil, effort: agent ? draft.effort : nil,
+                             reads: agent ? reads : nil, script: agent ? nil : draft.script.rawValue,
+                             allowScript: agent ? nil : false)
+        input = try JSONEncoder().encode(Request(project: draft.project, toml: toml, content: content,
+                                                 clock: Int(review.clock.timeIntervalSince1970)))
+        guard input.count <= 16384 else { throw Failure.tooLarge }
+    }
+
+    func verify(_ output: Data) throws {
+        guard let actual = try? JSONDecoder().decode(Effective.self, from: output), actual == expected else {
+            throw Failure.mismatch
+        }
+    }
+
+    static var required: Bool { ScheduleCapture.isPreview }
+
+    static func validate(_ review: ScheduleDraftBook.Review) async throws -> Self {
+        let check = try Self(review)
+        let data = try await ScheduleCapture.checkDraft(check.input)
+        try check.verify(data)
+        return check
+    }
+}

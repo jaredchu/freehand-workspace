@@ -58,6 +58,11 @@ struct ScheduleDraft: Identifiable, Equatable {
 
     private var validTime: Bool { at.range(of: #"\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z"#, options: .regularExpression) != nil }
 
+    var effectivePrompt: String {
+        prompt.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     var errors: [String] {
         var result: [String] = []
         func number(_ text: String, max: Int) -> Bool {
@@ -76,9 +81,10 @@ struct ScheduleDraft: Identifiable, Equatable {
         if !number(grace, max: maxGrace) { result.append("Catch-up must be 1–\(maxGrace) minutes.") }
         if !number(timeout, max: maxTimeout) { result.append("Timeout must be 1–\(maxTimeout) seconds.") }
         if kind == .agent {
-            if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || prompt.contains("\0") {
+            if effectivePrompt.isEmpty || prompt.contains("\0") {
                 result.append("Enter a prompt without null characters.")
             }
+            if prompt.utf8.count > 65536 { result.append("Prompt exceeds 64 KiB.") }
             if model.range(of: #"\A[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}\z"#, options: .regularExpression) == nil {
                 result.append("Enter a valid model ID (up to 128 characters).")
             }
@@ -124,7 +130,7 @@ struct ScheduleDraft: Identifiable, Equatable {
                     Field("AI assistance", assistance.rawValue + " · preference only")]
         switch kind {
         case .agent:
-            rows += [Field("Model", model), Field("Effort", effort), Field("Prompt", prompt),
+            rows += [Field("Model", model), Field("Effort", effort), Field("Prompt", effectivePrompt),
                      Field("Read only", Self.documents.filter(reads.contains).joined(separator: ", ")),
                      Field("Access", "No writes, shell, skills or memory")]
         case .script:
@@ -144,10 +150,13 @@ struct ScheduleDraft: Identifiable, Equatable {
         let initial: ScheduleDraft
     }
     struct Review {
+        let id = UUID()
+        let clock: Date
         let editor: Editor
         let proposed: ScheduleDraft
         let slots: [Date]
-        fileprivate init(editor: Editor, proposed: ScheduleDraft, slots: [Date]) {
+        fileprivate init(editor: Editor, proposed: ScheduleDraft, slots: [Date], clock: Date) {
+            self.clock = clock
             self.editor = editor
             self.proposed = proposed
             self.slots = slots
@@ -194,9 +203,10 @@ struct ScheduleDraft: Identifiable, Equatable {
             proposed.model = ""
             proposed.effort = ""
         } else {
+            proposed.prompt = draft.effectivePrompt
             proposed.script = .catalog
         }
-        return Review(editor: editor, proposed: proposed, slots: slots)
+        return Review(editor: editor, proposed: proposed, slots: slots, clock: now)
     }
 
     func save(_ review: Review) -> Bool {

@@ -50,10 +50,10 @@ prompt and at least one sample document to read. Use invented data only.
   Closing the demo window discards them. No automatic assistance, provider
   checks, file reads or permission grants. The displayed SHA-256 covers the
   built-in example text including its final newline; it is not a local pin.
-- This is [a form](../Sources/FreehandWorkspace/ScheduleDraftView.swift), not
-  a TOML writer or engine validator. Agent timing here assumes a standalone
-  configuration; timezone and catch-up are shared across jobs in a real
-  Scheduler config. On-failure assistance is a preference only.
+- [The form](../Sources/FreehandWorkspace/ScheduleDraftView.swift) asks before
+  discarding changes with **Cancel**. It shows literal comparisons with line
+  endings normalized and outer whitespace removed from prompts. On-failure
+  assistance is a preference only. Ordinary builds say **Form only**.
 
 December 31: the [draft tests](../Tests/FreehandWorkspaceTests/ScheduleDraftTests.swift)
 cover zone offsets, DST gaps and folds, validation, inactive fields, ID
@@ -61,6 +61,37 @@ collisions, stale edits and preserving the original sample. An offscreen
 SwiftUI check entered a script, went back from review and saved it. Another
 removed Wednesday from Rebuild index and reopened the draft. Neither used
 real jobs or a provider.
+
+## Preview engine check
+
+Use a trusted [staged Preview](020-engine-package.md#offline-checks) with
+`--demo` and fictional inputs. **Review draft** starts a local parser check.
+**Save disabled draft** stays unavailable until **Engine matched · disabled**.
+Expand **Standalone sample TOML** with the disclosure arrow. **Back** discards
+that result; a new review needs a new check. A missing engine, timeout,
+rejection or mismatch cannot fall back to form-only saving in Preview.
+
+- [Swift](../Sources/FreehandWorkspace/ScheduleDraftCheck.swift) generates
+  one in-memory TOML document per review. Document agents share timezone and
+  catch-up within a config, so merging into another config is not supported.
+  Script drafts use a virtual absolute path, `allow_script = false`, no
+  arguments and the hash of fixed sample text. Both kinds use `enabled = false`.
+  No user-entered title, prompt or assistance policy is embedded in TOML.
+- [Python](../Scheduler/freehand_scheduler/draft.py) parses the sample through
+  the same configuration logic used by the CLI, not the CLI's runtime checks.
+  It checks access, paths and content in memory. Swift compares the parsed
+  identity, kind, timing, timeout, allowed inputs, content digest and next
+  three UTC slots with that review. Agent prompt or sample script bytes travel
+  separately from TOML on local stdin. Total encoded request limit: 16 KiB;
+  shorten the prompt rather than truncate it. No real project or profile
+  lookup, file pin, account or model check, registry operation or execution.
+- December 31: [staged tests](../Tests/FreehandWorkspaceTests/ScheduleDraftCheckTests.swift)
+  covered all five scripts, a Vietnamese prompt, DST gaps and folds, missing
+  engine, tampering and mismatched results. [Python checks](../Scheduler/tests/test_draft.py)
+  compared a synthetic file fixture and rejected additional access and a
+  second job. Offscreen SwiftUI with staged modules saved a script and an
+  agent and showed the generated TOML. With the engine absent the Preview
+  harness blocked save. This was not an installed-app test.
 
 ## Timer controls
 
@@ -97,8 +128,8 @@ real jobs or a provider.
 rows directly, not a decoder for any scheduler format. Labels, stages,
 progress, timer state and delivery evidence are fictional observations.
 [The view](../Sources/FreehandWorkspace/ScheduleDemoView.swift) advances the
-clock in memory. The shipped demo connects to no scheduler, session or
-notification service.
+clock in memory. The demo connects to no running scheduler, session or
+notification service. Only Preview uses the local parser described above.
 
 Run `swift test --filter ScheduleDemoTests` with an isolated `FREEHAND_HOME`.
 [Tests](../Tests/FreehandWorkspaceTests/ScheduleDemoTests.swift) cover scopes,

@@ -57,6 +57,9 @@ To try [disabled drafts](tickets/014-schedules-demo.md#disabled-drafts), choose
 turn off Wednesday. Choose **Review draft** to compare the changes and see
 three upcoming sample times. **Save disabled draft** adds it to **Drafts**
 for this demo window only. It never changes or activates a timer.
+Ordinary builds say **Form only**. In a [staged Preview](tickets/020-engine-package.md#offline-checks)
+launched with `--demo`, [Review also checks the sample TOML](tickets/014-schedules-demo.md#preview-engine-check)
+against the bundled Python engine. Use fictional inputs only.
 
 The demo uses generated sessions. It never reads your history or starts Freehand.
 Quit with **⌘Q** before switching to local mode.

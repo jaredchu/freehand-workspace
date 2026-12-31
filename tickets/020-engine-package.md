@@ -18,6 +18,9 @@ the ordinary app. Do not run both against the same profile. Even with a
 disposable `FREEHAND_HOME`, **Read schedules** and
 **Watch** still refer to the account's registry, not a separate sandbox.
 The bridge uses `-ISB` with the packaged modules and reads only on request.
+In Preview `--demo`, [draft review](014-schedules-demo.md#preview-engine-check)
+uses the staged `draft` module and the same isolated Python interpreter to
+parse synthetic, disabled inputs. The generated TOML is not written to disk.
 Opening Schedules does not register, start, replace or retire any scheduler. Existing
 writers do not gain events or runner health just because a new reader exists.
 

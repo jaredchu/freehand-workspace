@@ -14,7 +14,7 @@ IDENTIFIER = 'com.jaredchu.FreehandWorkspace.SchedulerPreview'
 APP = 'Freehand Workspace Preview.app'
 BRIDGE = 'FreehandWorkspace_ScheduleBridge.bundle'
 PYTHON = Path('/opt/homebrew/opt/python@3.14/bin/python3.14')
-MODULES = ('__init__', '__main__', 'acp', 'agent', 'config', 'events', 'evidence',
+MODULES = ('__init__', '__main__', 'acp', 'agent', 'config', 'draft', 'events', 'evidence',
            'health', 'local_script', 'maintenance', 'reader', 'updates', 'workspace')
 
 
@@ -48,7 +48,8 @@ def stage(scratch: Path, output: Path) -> Path:
     # markers are a stale-build check, not proof of source identity or trust.
     executable = (release / 'freehand-workspace').read_bytes()
     digest = hashlib.sha256(reader.read_bytes()).hexdigest().encode()
-    if IDENTIFIER.encode() not in executable or digest not in executable:
+    if (IDENTIFIER.encode() not in executable or digest not in executable
+            or b'freehand_scheduler.draft' not in executable):
         raise ValueError('Missing Preview support or wrong exporter digest; rebuild from clean source')
     ask = reader.with_name('schedule_ask.py')
     if (ask.read_bytes() != (ROOT / 'Tools/schedule_ask.py').read_bytes()

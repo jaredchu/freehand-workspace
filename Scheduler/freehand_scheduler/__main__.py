@@ -145,14 +145,20 @@ def freehand_environment(config: Config, guard: Path | None, *, writing: bool) -
     return env
 
 
+PROMPT_LIMIT = 64 * 1024
+
+
 def read_prompt(config: Config, job: Job) -> str:
-    limit = 64 * 1024
     prompt_file = expand_job_path(config, job, job.prompt_file, "prompt file")
     fd = os.open(prompt_file, os.O_RDONLY | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as source:
         require(stat.S_ISREG(os.fstat(source.fileno()).st_mode), f"{job.id}: prompt must be a regular file")
-        payload = source.read(limit + 1)
-    require(len(payload) <= limit, f"{job.id}: prompt exceeds 64 KiB")
+        payload = source.read(PROMPT_LIMIT + 1)
+    return decode_prompt(payload, job)
+
+
+def decode_prompt(payload: bytes, job: Job) -> str:
+    require(len(payload) <= PROMPT_LIMIT, f"{job.id}: prompt exceeds 64 KiB")
     if job.mode == "native":
         require(hashlib.sha256(payload).hexdigest() == job.prompt_sha256,
                 f"{job.id}: native prompt does not match approved SHA-256")
