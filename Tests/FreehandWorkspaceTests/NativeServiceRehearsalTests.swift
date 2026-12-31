@@ -221,4 +221,54 @@ final class NativeServiceRehearsalTests: XCTestCase {
         XCTAssertEqual(result.stopRequested, .cancel)
         XCTAssertEqual(try open().history(id).last, result)
     }
+
+    func testRejectOutOfOrderEventsWithinOneMinute() throws {
+        let (initial, plan, permit) = try fixture()
+        var book = initial
+        let claim = try XCTUnwrap(book.tick(id, at: slot.addingTimeInterval(1), approval: plan, permit: permit))
+        XCTAssertThrowsError(try book.started(claim, approval: plan, at: slot))
+        let start = slot.addingTimeInterval(2), stop = slot.addingTimeInterval(3)
+        try book.started(claim, approval: plan, at: start)
+        XCTAssertThrowsError(try book.finish(claim, outcome: .succeeded, at: slot, approval: plan))
+        XCTAssertThrowsError(try book.requestStop(claim, approval: plan, reason: .cancel, at: slot))
+        try book.requestStop(claim, approval: plan, reason: .cancel, at: stop)
+        var restored = try open()
+        let pending = try XCTUnwrap(restored.history(id).last)
+        XCTAssertEqual(pending.stopTime, stop)
+        XCTAssertThrowsError(try restored.acknowledgeUnknown(pending, confirmedStopped: true, at: start))
+        XCTAssertThrowsError(try restored.finish(claim, outcome: .cancelled, at: start, approval: plan))
+        XCTAssertTrue(try XCTUnwrap(open().history(id).last).open)
+        try restored.finish(claim, outcome: .cancelled, at: stop, approval: plan)
+        XCTAssertEqual(try open().history(id).last?.outcome, .cancelled)
+    }
+
+    func testMissingAdmissionStampFailsOnReopen() throws {
+        let (initial, plan, permit) = try fixture()
+        var book = initial
+        _ = try XCTUnwrap(book.tick(id, at: slot, approval: plan, permit: permit))
+        let (file, bytes) = try EncryptedDraftFile.unlock(.rehearsal, path: folder.path,
+                                                          password: "offline synthetic only", create: false)
+        var records = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(bytes)) as? [[String: Any]])
+        var history = try XCTUnwrap(records[0]["history"] as? [[String: Any]])
+        XCTAssertNotNil(history[0].removeValue(forKey: "permit"))
+        records[0]["history"] = history
+        _ = try file.saving(JSONSerialization.data(withJSONObject: records))
+        XCTAssertThrowsError(try open()) { guard case Ledger.Failure.invalid = $0 else { return XCTFail() } }
+    }
+
+    func testLiveFixtureCannotReportSuccessOverExpiredLedger() async throws {
+        let (book, plan, permit) = try fixture()
+        let receipt = try await NativeServiceRehearsal.wake(ledger: book, approval: plan, permit: permit, at: slot)
+        let accepted = try XCTUnwrap(receipt)
+        var other = try open()
+        XCTAssertThrowsError(try other.tick(id, at: tomorrow, approval: plan, permit: permit)) {
+            guard case Ledger.Failure.unresolved = $0 else { return XCTFail() }
+        }
+        do { _ = try await accepted.wait(); XCTFail("Late completion accepted") }
+        catch NativeRehearsalWorker.Failure.uncertain {}
+        let snapshot = try open().monitor(id, at: tomorrow)
+        XCTAssertTrue(snapshot.paused)
+        XCTAssertNil(snapshot.expires)
+        XCTAssertTrue(try XCTUnwrap(snapshot.attempts.first).open)
+    }
 }

@@ -188,6 +188,48 @@ success. In a separate trial abrupt helper exit left the next sample blocked.
 This is not a test of installed Workspace quit, reboot, login, power loss or
 control of descendants. No actual recovery or activation controls are shipped.
 
+## Preview helper check
+
+**December 31 · Local consistency check only.** In a trusted, staged Preview on
+macOS 14.4 or newer, **Schedules → Native → Test helper** explicitly tests one
+fixed `/bin/sleep 3`. No real schedule runs. The row is separate from the draft
+list. Nothing starts on opening the dashboard. One check per app process at a
+time, shared across tabs and windows, with no persistent result. After ten
+seconds show a delay, not a timeout or permission to start another check.
+A suspended process can leave the check waiting. Do not infer a child outcome
+from an interrupted helper. The [probe](../Sources/ScheduleHelper/main.swift)
+has no grant, ledger, key, draft, provider, job arguments or Python dependency.
+It accepts only `--probe-v1`; invoking it directly does not grant authority.
+
+- Use the [Preview staging procedure](020-engine-package.md) with a clean,
+  trusted single-architecture Release build of both products. Sign the nested
+  helper first with hardened runtime. Pin its code directory hash in the
+  signed Preview Info.plist. Verify the final bundle including nested code.
+  Ad hoc signatures do not establish authorship or protect against replacement
+  of the trusted app itself. Source and installed-app identities have no button.
+- The [app](../Sources/FreehandWorkspace/NativeHelper.swift) reads its own
+  signed metadata, checks the fixed helper path, signature, ID and hash, and
+  constrains launch to that ID and hash. No fallback on earlier systems.
+  The helper constrains the fixed system child to platform code. Both launches
+  use an empty environment, null standard streams and `/` as working directory.
+  Only normal zero exits from both processes count. This is direct child exit
+  evidence for a non-forking fixture, not arbitrary process-tree containment or
+  an authenticated service connection.
+- [Tests](../Tests/FreehandWorkspaceTests/NativeHelperTests.swift) cover
+  missing and linked files, wrong pin, success and replacement after lookup.
+  On macOS 27.3.1, `Process.run()` returned before the replacement received
+  SIGKILL. Check termination even when launch returns; keep the substitution
+  test if the OS starts rejecting earlier. A local probe also rejected a
+  replacement re-signed with the same identifier. An isolated SwiftUI harness
+  showed waiting then success across tab changes. Stopping the fixture child
+  separately returned a nonzero helper status.
+
+The separate rehearsal ledger now records exact claim and stop times. Reject
+out-of-order events within a minute on write and reopen. Start with fresh
+fixtures: missing claim times or missing times for recorded stops fail closed.
+Regression tests also remove the permit stamp and race a worker completion
+against expiry. This ledger is not opened by **Test helper**.
+
 ## Native dashboard
 
 Local **Schedules** starts on **Native**. The [dashboard](../Sources/FreehandWorkspace/NativeDashboard.swift)
@@ -318,8 +360,10 @@ one fictional agent and one script in memory. No real timer or AI was used.
 
 ## Proposed next steps
 
-1. Specify helper signing and authentication, key custody separate from the
-   draft library, process containment and verifiable stop evidence. A fixture
+1. Before using the helper for jobs, establish a stable signer and authenticated
+   clients. Keep execution keys separate from drafts: no draft key handoff,
+   silent key creation on failed reads or real grants in the probe. Design
+   containment and independently verifiable stop evidence for descendants. A fixture
    permit is not an execution grant. Test these before owner controls or
    live dispatch. Never backfill on activation or resume.
 2. A background Swift runner, independent of the window, would start a fresh

@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 import plistlib
+import re
 import stat
 import subprocess
 import tomllib
@@ -12,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = '0.5.2+workspace.2'
 IDENTIFIER = 'com.jaredchu.FreehandWorkspace.SchedulerPreview'
 APP = 'Freehand Workspace Preview.app'
+HELPER = 'freehand-schedule-helper'
 BRIDGE = 'FreehandWorkspace_ScheduleBridge.bundle'
 PYTHON = Path('/opt/homebrew/opt/python@3.14/bin/python3.14')
 MODULES = ('__init__', '__main__', 'acp', 'agent', 'config', 'draft', 'events', 'evidence',
@@ -62,6 +64,17 @@ def stage(scratch: Path, output: Path) -> Path:
     resources = contents / 'Resources'
     engine = resources / 'Scheduler'
     copy(release / 'freehand-workspace', contents / 'MacOS/freehand-workspace', True)
+    # Trusted, single-architecture Release build. Pin the final signed code directory,
+    # not the temporary linker signature. Ad hoc signing does not attest a publisher.
+    helper = contents / 'Helpers' / HELPER
+    copy(release / HELPER, helper, True)
+    subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', '--options', 'runtime',
+                    '--identifier', IDENTIFIER + '.ScheduleHelper', helper], check=True)
+    subprocess.run(['/usr/bin/codesign', '--verify', '--strict', helper], check=True)
+    details = subprocess.run(['/usr/bin/codesign', '-dv', '--verbose=4', helper], check=True, capture_output=True)
+    hashes = re.findall(rb'^CDHash=([a-f0-9]{40})$', details.stderr, re.MULTILINE)
+    if len(hashes) != 1:
+        raise ValueError('Expected one Preview helper code directory hash')
     copy(reader, resources / BRIDGE / 'schedule_snapshot.py')
     copy(ask, resources / BRIDGE / ask.name)
     for module in MODULES:
@@ -82,9 +95,10 @@ def stage(scratch: Path, output: Path) -> Path:
         'CFBundleExecutable': 'freehand-workspace', 'CFBundleVersion': '1',
         'CFBundleShortVersionString': '0.0.1', 'LSMinimumSystemVersion': '14.0',
         'NSHighResolutionCapable': True,
+        'ScheduleHelperCDHash': bytes.fromhex(hashes[0].decode('ascii')),
     }))
     subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', app], check=True)
-    subprocess.run(['/usr/bin/codesign', '--verify', '--strict', app], check=True)
+    subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', app], check=True)
     return app
 
 

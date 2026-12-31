@@ -93,8 +93,10 @@ through the native CLI, then review it in the separate local window. No chat
 integration is installed automatically. For manual fallback choose **New schedule…**
 or **Drafts…** without reading registered schedules. The [native draft library](tickets/022-native-schedules.md#local-disabled-drafts)
 uses macOS Keychain on first save, not a separate passphrase or Python.
-Existing passphrase libraries still need their original passphrase. Nothing
-is registered or run.
+Existing passphrase libraries still need their original passphrase. No schedules
+are registered or run. In a staged Preview on macOS 14.4+, **Test helper**
+checks the [bundled Swift helper](tickets/022-native-schedules.md#preview-helper-check)
+with a three-second sleep only. It does not test or execute the selected draft.
 
 For **Schedules → Registered**, [check the prerequisites](tickets/016-schedules-view.md#operational-boundary)
 for the trusted runtime (uv Scheduler 0.5.2 in `swift run`, Homebrew Python

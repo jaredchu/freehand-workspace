@@ -33,13 +33,28 @@ struct NativeRunLedger {
     struct Attempt: Codable, Equatable {
         let claim: Claim
         var permit: Permit?
+        var claimedAt: Date?
         var started: Date?
         var stopRequested: Stop?
+        var stopTime: Date?
         var finished: Date?
         var outcome: Outcome?
         // Owner acknowledgement is NOT an exit event. Preserve the missing outcome forever.
         var acknowledged: Date?
         var open: Bool { outcome == nil && acknowledged == nil }
+
+        // Synthetic demo rows have no claim timestamp and are never persisted.
+        func ordered(through observed: Int64) -> Bool {
+            guard let claimedAt, (try? NativeRunLedger.minute(claimedAt)) == claim.slotUTC,
+                  (stopTime == nil) == (stopRequested == nil),
+                  (finished == nil) == (outcome == nil) else { return false }
+            var previous = claimedAt
+            for event in [started, stopTime, finished, acknowledged].compactMap({ $0 }) {
+                guard event >= previous, let minute = try? NativeRunLedger.minute(event), minute <= observed else { return false }
+                previous = event
+            }
+            return true
+        }
     }
     private struct Record: Codable {
         let id: UUID
@@ -57,23 +72,19 @@ struct NativeRunLedger {
             var last: Int64?
             for attempt in history {
                 let slot = attempt.claim.slotUTC
-                guard id == attempt.claim.scheduleID, NativeRunLedger.validMinute(slot), slot <= observedThrough,
+                guard id == attempt.claim.scheduleID, attempt.ordered(through: observedThrough), slot <= observedThrough,
                       slot > (last ?? .min), !attempt.open || slot == history.last?.claim.slotUTC else { return false }
-                if let acknowledged = attempt.acknowledged {
-                    guard approval != nil, attempt.outcome == nil, attempt.finished == nil,
-                          let minute = try? NativeRunLedger.minute(acknowledged),
-                          minute >= slot, minute <= observedThrough,
-                          attempt.started.map({ $0 <= acknowledged }) ?? true else { return false }
+                if attempt.acknowledged != nil {
+                    guard approval != nil, attempt.outcome == nil else { return false }
                 }
                 guard (approval != nil) == (attempt.permit != nil) else { return false }
                 if let grant = attempt.permit {
-                    guard approval != nil, grant.valid,
+                    guard approval != nil, grant.valid, let admission = attempt.claimedAt, grant.includes(admission),
                           grant.includes(Date(timeIntervalSince1970: Double(slot))),
                           !attempt.open || grant == permit || (paused && permit == nil) else { return false }
                 }
                 if approval != nil {
-                    guard (attempt.finished == nil) == (attempt.outcome == nil),
-                          attempt.started != nil || (attempt.stopRequested == nil &&
+                    guard attempt.started != nil || (attempt.stopRequested == nil &&
                               (attempt.outcome == nil || attempt.outcome == .failed)),
                           attempt.outcome != .timedOut || attempt.stopRequested == .timeout,
                           attempt.outcome != .cancelled || attempt.stopRequested == .cancel else { return false }
@@ -236,7 +247,7 @@ struct NativeRunLedger {
             return nil
         }
         let claim = Claim(scheduleID: id, slotUTC: minute, owner: UUID())
-        next[i].history.append(Attempt(claim: claim, permit: permit))
+        next[i].history.append(Attempt(claim: claim, permit: permit, claimedAt: now))
         try persist(next, beforePublish: beforePublish, afterRename: afterRename)
         return claim
     }
@@ -270,6 +281,7 @@ struct NativeRunLedger {
         try change(claim, at: now, approval: approval) { attempt in
             guard attempt.started != nil, attempt.stopRequested == nil else { throw Failure.invalid }
             attempt.stopRequested = reason
+            attempt.stopTime = now
         }
     }
 

@@ -23,8 +23,11 @@ A [test-only worker exercise](../tickets/022-native-schedules.md#worker-rehearsa
 now covers a fixed sleep child, stop intent and uncertain outcomes.
 [Service rehearsal](../tickets/022-native-schedules.md#service-rehearsal) adds
 expiring fixture permits, explicit recovery and a read-only demo history.
-Next: establish a trusted helper identity, runtime isolation, key custody and
-independent stop evidence before any real service or owner controls.
+[Preview helper check](../tickets/022-native-schedules.md#preview-helper-check)
+adds a signed, launch-constrained sleep probe in Native (macOS 14.4+). This
+checks build consistency, not host authority. Next: stable signing, service
+authentication, isolated execution keys and verified process-tree shutdown
+before any real service or owner controls.
 Keep previous registrations untouched;
 older handoff plans below are historical. No live trials or archive approved.
 

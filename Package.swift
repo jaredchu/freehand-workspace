@@ -4,7 +4,8 @@ import PackageDescription
 let package = Package(
     name: "FreehandWorkspace",
     platforms: [.macOS(.v14)],
-    products: [.executable(name: "freehand-workspace", targets: ["FreehandWorkspace"])],
+    products: [.executable(name: "freehand-workspace", targets: ["FreehandWorkspace"]),
+               .executable(name: "freehand-schedule-helper", targets: ["ScheduleHelper"])],
     dependencies: [
         // Terminal emulator for the embedded resume. Needs a Swift 6.2 or later toolchain.
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.99.6")
@@ -12,6 +13,7 @@ let package = Package(
     targets: [
         // Session discovery, explicit title and project edits, journal paging and resume preparation. No UI.
         .target(name: "FreehandCore"),
+        .executableTarget(name: "ScheduleHelper"),
         .target(name: "ScheduleBridge", dependencies: ["FreehandCore"], path: "Tools",
                 exclude: ["test_schedule_snapshot.py", "test_schedule_ask.py"], resources: [.copy("schedule_snapshot.py"), .copy("schedule_ask.py")]),
         .executableTarget(name: "FreehandWorkspace",

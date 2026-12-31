@@ -156,6 +156,7 @@ struct NativeScheduleDetail: View {
             Divider()
             NativeDraftActions(store: store, route: $draftRoute)
             Divider()
+            HelperCheckRow()
             contents.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear { dashboard.refresh(home: store.home?.path) }
