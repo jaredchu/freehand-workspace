@@ -62,6 +62,36 @@ SwiftUI check entered a script, went back from review and saved it. Another
 removed Wednesday from Rebuild index and reopened the draft. Neither used
 real jobs or a provider.
 
+## Conversation drafts
+
+In a **generated** history choose **Create schedule…**. A configured locked
+library must be opened first. The [picker](../Sources/FreehandWorkspace/ScheduleConversation.swift)
+uses the current page only (up to 20 turns). It starts with no messages or
+sample documents selected. Each question and answer has its own checkbox.
+Messages appear newest first, but the literal prompt follows conversation
+order, with a blank line between selections. **Clear** clears the messages.
+Cancel and reopen to start over. Nothing reads a local transcript, contacts a
+provider or copies the rest of a conversation into a draft.
+
+Check at least one sample document and one message, then **Use in draft**.
+The new document agent suggests the sample project, model and effort; no
+permissions come from history. Edit old results out of replies before review.
+The suggested ID is per project: change it if already used. Switching to a
+script removes the prompt and document access from the reviewed proposal.
+**Review draft** and **Save disabled draft** use the existing form checks,
+[Preview parser](#preview-engine-check) and optional [library](#encrypted-preview-library).
+No timer is created.
+
+December 31: [tests](../Tests/FreehandWorkspaceTests/ScheduleConversationTests.swift)
+cover page and project identity, explicit reads, reverse selections, edits,
+ID collisions, inactive script fields and the staged parser. An offscreen
+macOS SwiftUI check selected Harbor’s reply before its question at turn 9,980.
+The saved prompt matched the question then the reply with just `context.md`
+selected, in memory and in an opt-in encrypted Preview fixture. With SwiftUI
+`List` the synthetic second click was missed twice; the bounded scroll stack
+uses independent checkboxes. Recheck both click orders and the saved text
+before reconsidering a selectable list.
+
 ## Preview engine check
 
 Use a trusted [staged Preview](020-engine-package.md#offline-checks) with

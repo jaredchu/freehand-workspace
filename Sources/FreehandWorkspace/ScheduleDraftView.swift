@@ -4,12 +4,14 @@ struct ScheduleDraftView: View {
     struct Route: Identifiable {
         let id = UUID()
         let editor: ScheduleDraftBook.Editor?
+        var conversation: ScheduleConversation? = nil
     }
 
     let book: ScheduleDraftBook
     let project: String?
     let now: Date
     @Environment(\.dismiss) private var dismiss
+    @State private var conversation: ScheduleConversation?
     @State private var editor: ScheduleDraftBook.Editor?
     @State private var value: ScheduleDraft
     @State private var review: ScheduleDraftBook.Review?
@@ -25,11 +27,13 @@ struct ScheduleDraftView: View {
         self.book = book
         self.project = project
         self.now = now
+        _conversation = State(initialValue: route.conversation)
         _editor = State(initialValue: route.editor)
         _value = State(initialValue: route.editor?.initial ?? ScheduleDraft())
     }
 
     private var title: String {
+        if conversation != nil && !book.locked { return "Create schedule from sample" }
         if review != nil { return "Review schedule" }
         guard let editor else { return "Schedule drafts" }
         if editor.saved { return "Edit draft" }
@@ -45,14 +49,23 @@ struct ScheduleDraftView: View {
             }.padding()
             Divider()
             if book.locked { unlockForm }
+            else if let conversation {
+                ScheduleConversationView(source: conversation) { draft in
+                    guard !book.locked else { return }
+                    self.conversation = nil
+                    open(ScheduleDraftBook.Editor(previous: nil, saved: false, initial: draft))
+                }
+            }
             else if let review {
                 comparison(review).task(id: review.id) { await check(review) }
             }
             else if let editor { form(editor).id(editor.id) }
             else { library }
-            Divider()
-            if let message { Text(message).font(.callout).padding([.horizontal, .top], 12) }
-            footer.padding(12)
+            if conversation == nil || book.locked {
+                Divider()
+                if let message { Text(message).font(.callout).padding([.horizontal, .top], 12) }
+                footer.padding(12)
+            }
         }
         .frame(width: 580, height: 570)
         .disabled(busy)
@@ -276,12 +289,6 @@ struct ScheduleDraftView: View {
         }.formStyle(.grouped)
     }
 
-    private func membership(_ key: String, in set: Binding<Set<String>>) -> Binding<Bool> {
-        Binding(get: { set.wrappedValue.contains(key) }, set: { selected in
-            if selected { set.wrappedValue.insert(key) } else { set.wrappedValue.remove(key) }
-        })
-    }
-
     private func comparison(_ review: ScheduleDraftBook.Review) -> some View {
         let draft = review.proposed
         let formatter = DateFormatter()
@@ -329,5 +336,13 @@ struct ScheduleDraftView: View {
                 }.textSelection(.enabled)
             }.padding().frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+extension View {
+    func membership<Key: Hashable>(_ key: Key, in set: Binding<Set<Key>>) -> Binding<Bool> {
+        Binding(get: { set.wrappedValue.contains(key) }, set: { selected in
+            if selected { set.wrappedValue.insert(key) } else { set.wrappedValue.remove(key) }
+        })
     }
 }

@@ -62,6 +62,12 @@ launched with `--demo`, [Review also checks the sample TOML](tickets/014-schedul
 against the bundled Python engine. Preview can also [keep encrypted drafts across launches](tickets/014-schedules-demo.md#encrypted-preview-library)
 in a dedicated test directory. Use fictional inputs only.
 
+To [start from a sample conversation](tickets/014-schedules-demo.md#conversation-drafts),
+open Harbor’s 10,000-turn history, choose **Older** → **Create schedule…**,
+check the question and reply at turn 9,980 and choose a sample document.
+Check the prompt, then **Use in draft**. Edit the proposed settings before
+reviewing and saving. This action is not available on local sessions.
+
 The demo uses generated sessions. It never reads your history or starts Freehand.
 Quit with **⌘Q** before switching to local mode.
 
@@ -158,7 +164,10 @@ Maintained by [@jaredchu](https://github.com/jaredchu), independently of Microso
 macOS, Swift and Freehand versions, steps to reproduce and expected behavior.
 Use mock data rather than posting session files, private prompts or credentials.
 
-Run `swift test` for the automated suite. See the [user guide](docs/guide.md)
+Run `swift test` for the automated suite. To include the Preview-only parser
+and encrypted-library checks, set `WORKSPACE_TEST_PREVIEW` to the absolute
+path of a [trusted staged Preview app](tickets/020-engine-package.md#offline-checks).
+See the [user guide](docs/guide.md)
 for controls and the [project context](docs/context.md) for design decisions,
 verification and [limitations](docs/context.md#limitations).
 

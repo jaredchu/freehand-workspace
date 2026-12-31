@@ -130,6 +130,16 @@ struct Conversation: Identifiable, Hashable {
     let turns: Int
     var id: String { project + "/" + title }
 
+    static let pageSize = 20
+    var model: String { "gpt-6-astra" }
+    var effort: String { project == "Orchard" ? "medium" : "low" }
+
+    func request(at turn: Int) -> String {
+        if turns == 1 { return "Summarize release readiness from the sample notes." }
+        if turns == 10_000 && turn == 9_980 { return "Explain the preview delay and suggest one fix." }
+        return "Run preview check"
+    }
+
     static let examples = [
         Conversation(project: "Harbor", title: "Trace the preview delay", turns: 10_000),
         Conversation(project: "Harbor", title: "Fix the preview delay", turns: 42),
@@ -147,8 +157,10 @@ struct Conversation: Identifiable, Hashable {
 
 struct History: View {
     let session: Conversation
+    let drafts: ScheduleDraftBook
+    @State private var route: ScheduleDraftView.Route?
     @State private var page = 0
-    private let size = 20
+    private let size = Conversation.pageSize
     private var last: Int { session.turns - page * size }
     private var first: Int { max(1, last - size + 1) }
 
@@ -158,13 +170,16 @@ struct History: View {
                 ConversationHeading(project: session.project, title: session.title)
                 Spacer()
                 Text("SAMPLE DATA").font(WorkspaceType.badge).foregroundStyle(.orange)
+                Button("Create schedule…", systemImage: "calendar.badge.plus") {
+                    route = ScheduleDraftView.Route(editor: nil, conversation: ScheduleConversation(session, turns: first...last))
+                }.fixedSize().help("Create schedule from sample messages…")
             }.padding()
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     ForEach(first...last, id: \.self) { turn in
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("#\(turn)  ›  Run preview check").foregroundStyle(.mint)
+                            Text("#\(turn)  ›  \(session.request(at: turn))").foregroundStyle(.mint)
                             Text(session.reply(at: turn))
                         }
                     }
@@ -187,6 +202,9 @@ struct History: View {
                 Text("\(first)–\(last) of \(session.turns) turns").font(WorkspaceType.count)
                 Button("Latest") { page = 0 }.disabled(page == 0).keyboardShortcut("l")
             }.padding()
+        }
+        .sheet(item: $route) { route in
+            ScheduleDraftView(book: drafts, project: session.project, now: ScheduleDraft.demoDate, route: route)
         }
     }
 }
@@ -502,7 +520,7 @@ struct Workspace: View {
         } detail: {
             switch selected {
             case .conversation(let session):
-                History(session: session).id(session.id)
+                History(session: session, drafts: drafts).id(session.id)
             case .schedules(let project):
                 ScheduleDemoView(project: project, drafts: drafts).id(project)
             case nil:

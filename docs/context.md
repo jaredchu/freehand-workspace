@@ -9,12 +9,18 @@ desktop workspace.
 
 ## Next session
 
+**December 31 · [Conversation drafts](../tickets/014-schedules-demo.md#conversation-drafts).**
+In `--demo`, select individual messages on one generated page and choose
+sample read access. Review the editable document-agent draft before saving.
+No local sessions or inherited permissions. Proposed next: exercise a
+separate text-only selection boundary with synthetic mixed-content fixtures
+before considering any connection to local history.
+
 **December 31 · [Encrypted Preview library](../tickets/014-schedules-demo.md#encrypted-preview-library).**
 Preview `--demo` can opt into a private, passphrase-protected folder for
 sample drafts. Compare the previous version before restoring. Every disk save
 requires both a matching review and a new local parser check. Default demos
-keep drafts in memory. Next: propose disabled drafts from a synthetic
-conversation, preserving review and keeping registration and activation separate.
+keep drafts in memory. Registration and activation remain separate.
 
 **December 31 · [Preview engine check](../tickets/014-schedules-demo.md#preview-engine-check).**
 Review compares one standalone disabled sample against the bundled Python
