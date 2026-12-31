@@ -19,7 +19,9 @@ and verification in each ticket before closing it.
   found no silent ad hoc draft handoff. A self-signed same-signer upgrade failed
   a [login Keychain read](022-native-schedules.md#login-keychain-upgrade-check)
   without interaction. A [Developer ID Application trial](022-native-schedules.md#developer-id-signing-trial)
-  passed static checks for both roles. No service enrollment or live runner.
+  passed static checks for both roles. [Signed test builds](022-native-schedules.md#developer-id-peer-and-upgrade-trial)
+  exchanged XPC challenges and reopened a same-signer fixture, not an ad hoc
+  draft. No service enrollment or live runner.
 - [FW-021 · Ask Freehand](021-ask-freehand.md) — review a pinned sample
   before asking about a scheduled attempt or a short schedule history.
 - [FW-020 · Preview package](020-engine-package.md) — stage the app and test

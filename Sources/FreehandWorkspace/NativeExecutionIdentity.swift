@@ -44,6 +44,16 @@ struct NativeExecutionIdentity {
     }
 
     // Install requirements before handing the suspended transport to either side.
+    // An embedded XPC service receives a connection rather than an endpoint.
+    // Both policies authenticate incoming messages only, not outgoing requests.
+    func requireWorkspace(on peer: NSXPCConnection) {
+        peer.setCodeSigningRequirement(client)
+    }
+
+    func requireHelper(on peer: NSXPCConnection) {
+        peer.setCodeSigningRequirement(server)
+    }
+
     // Anonymous rehearsal only: no registered name, interface or exported object.
     func listener() -> NSXPCListener {
         let listener = NSXPCListener.anonymous()
@@ -53,7 +63,7 @@ struct NativeExecutionIdentity {
 
     func connection(to endpoint: NSXPCListenerEndpoint) -> NSXPCConnection {
         let connection = NSXPCConnection(listenerEndpoint: endpoint)
-        connection.setCodeSigningRequirement(server)
+        requireHelper(on: connection)
         return connection
     }
 }

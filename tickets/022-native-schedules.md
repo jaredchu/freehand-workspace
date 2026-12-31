@@ -417,8 +417,72 @@ and baseline ad hoc controls were retained in private staging outside Git.
 The signed pair was not launched. The [helper probe](../Sources/FreehandWorkspace/NativeHelper.swift)
 still expects Preview IDs. No claim of Gatekeeper acceptance, authenticated
 service transport, silent Keychain upgrades or protection from signed rollback.
-Next, separately approve synthetic tests of real peer identity, upgraded
-readers and rollback. Keep the exact old ad hoc reader and existing data.
+The separately approved [peer and upgrade trial](#developer-id-peer-and-upgrade-trial)
+below used new test builds, not this staged pair.
+
+### Developer ID peer and upgrade trial
+
+**December 31 · macOS 27.3.1 arm64.** Two disposable builds used the actual
+[role requirements](../Sources/FreehandWorkspace/NativeExecutionIdentity.swift)
+and native draft store, not the normal app entry point or shipped helper.
+[DeveloperIDProbe.swift](../Packaging/DeveloperIDProbe.swift) is outside the
+products. A private entry point called `DeveloperIDProbe.run(team:marker:)`
+with the independently confirmed team and a fresh UUID per build compiled
+into both roles. The service used `-DPROBE_HELPER`, application scope and
+`Contents/XPCServices/<helper ID>.xpc`. Both used the product identifiers.
+Sign inside out, pin the helper CDHash in the app, and check both roles
+before starting either. Strict nested verification, signer, Apple chain,
+role, team, runtime, timestamp, no entitlements and binding checks passed.
+Both executable hashes changed on upgrade. The team's identity is not a
+minimum build policy: the original signed pair still works after rollback.
+
+The service required the Workspace signature on incoming messages and the
+client required the helper signature on replies. The first request can reach a peer before
+the client authenticates its reply. Only a disposable UUID was sent; success required the corresponding reply and build marker.
+No requests to run tasks or retrieve keys. At a single test path:
+
+| Pair or change | Observed |
+| --- | --- |
+| Signed v1, then signed v2 | Each returned its own marker and the correct challenge |
+| Same v2, client requires Workspace instead of helper | No accepted reply; signing requirement failure 4102 |
+| Only the v2 client re-signed ad hoc; same signed service | No accepted reply; interrupted connection 4097 |
+| Restore signed v2, then signed v1 | Both returned the expected replies |
+
+4097 is not a definitive rejection reason. The paired success cases and
+static rejection of same-ID ad hoc controls support the expected refusal;
+there was no separate server-side rejection receipt. Require independent
+service-side evidence before relying on this for a production endpoint.
+The first harness
+omitted 4102; after checking `FoundationErrors.h` the repeated matrix
+required that specific signing failure for the wrong-role case. On this OS
+an explicitly named **private** Objective-C protocol crashed during the proxy
+cast in the ad hoc probe. Internal visibility avoided it. Recheck accepted
+and rejected calls before removing that workaround.
+
+**Login Keychain, interaction disabled.** Two separately scoped UUID items
+held keys for synthetic libraries. A test adapter restricted the service,
+account and Keychain; the Workspace process, not the service, read them.
+Each original reader stayed alive for exact-reference cleanup. Fresh readers
+at the same path checked the decrypted draft ID, plan and revision, or the
+Keychain status. Neither encrypted file changed during the reads.
+
+| Created by | Fresh readers in order |
+| --- | --- |
+| Developer ID v1 | v1 and v2 opened; ad hoc denied (−25293); restored v1 opened |
+| Ad hoc | Original opened; both Developer ID builds denied (−25293); restored original opened |
+
+The exploratory harness allowed either result for non-original readers.
+A separate post-run check asserted the exact sequence above against the log.
+Require per-reader expectations in any future upgrade gate. The creators
+deleted both items; separate processes confirmed absence.
+Default Keychain and search list matched before and after. Temporary test
+bundles and synthetic libraries were removed. This was not a personal draft
+read, an ACL change, a reboot or a certificate rotation test. Keep the exact
+old reader and library. Do not replace an inaccessible key. Next: rehearse
+an owner-approved handoff using synthetic drafts, a distinct destination,
+verified readback and rollback before touching any existing draft. Keep
+execution authority separate. No production team configuration, independent
+background service, install, notarization or dispatch.
 
 ## Local identity and upgrades
 
@@ -689,9 +753,10 @@ one fictional agent and one script in memory. No real timer or AI was used.
 
 ## Proposed next steps
 
-1. After the [signing trial](#developer-id-signing-trial), test access on
-   disposable data with explicit owner consent. Test signer custody,
-   actual service authentication and helper-only keys separately from drafts: no draft key handoff,
+1. After the [peer and upgrade trial](#developer-id-peer-and-upgrade-trial),
+   rehearse a synthetic draft handoff and rollback with explicit owner consent.
+   Keep the old reader and library intact. Independently test signer custody,
+   background service authentication and helper-only keys: no draft key handoff to the helper,
    silent key creation on failed reads or real grants in the probe. Design
    containment and independently verifiable stop evidence for descendants. A fixture
    permit is not an execution grant. Test these before owner controls or

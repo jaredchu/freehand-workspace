@@ -33,9 +33,12 @@ activation. Owner switched to [Developer ID Application](../tickets/022-native-s
 for both roles. Stop self-signed enrollment. A self-signed same-signer update
 failed a [login Keychain read](../tickets/022-native-schedules.md#login-keychain-upgrade-check)
 without interaction. Keep the old reader. A [Developer ID trial](../tickets/022-native-schedules.md#developer-id-signing-trial)
-verified both staged signatures and static role checks. Static identity checks do not establish a configured service. Next: separately approve peer
-and Keychain upgrade tests. Execution key isolation and process-tree shutdown
-remain open. No installation or live dispatch.
+verified both staged signatures and static role checks. Static identity checks do not establish a configured service. [Signed test pairs](../tickets/022-native-schedules.md#developer-id-peer-and-upgrade-trial)
+exchanged XPC challenges. An upgraded Developer ID reader reopened a synthetic
+login Keychain draft; neither signed build could silently open the ad hoc
+fixture. Next: rehearse a separate draft handoff and rollback with synthetic
+data. Execution key isolation and process-tree shutdown remain open. No
+installation or live dispatch.
 Keep previous registrations untouched;
 older handoff plans below are historical. No live trials or archive approved.
 
