@@ -16,9 +16,11 @@ Workspace and unrelated signed fixture readers were denied. Cleanup verified.
 Source now models an [independent enrollment binding](../tickets/022-native-schedules.md#offline-enrollment-binding)
 with in-memory tests only. Partial or ambiguous enrollment stays unusable until
 a full published record and its exact key can be read. No real store exists,
-and nothing in the product calls it. Next: choose and test a Keychain-backed
-store, and verify the locked and logged-out states and actual service packaging with
-separate host approval. No product configuration, installation or timer changes.
+and nothing in the product calls it. A signed [conditional publication trial](../tickets/022-native-schedules.md#conditional-keychain-publication-trial)
+verified one winner across processes and exact-state matching in 21 synthetic
+runs. Next: integrate and verify an isolated store adapter. Locked and logged-out
+states and service packaging need separate host approval. No installation or
+timer changes.
 
 **December 31 · [Native schedules](../tickets/022-native-schedules.md).**
 Owner chose Swift, AI by default and independent scripts. Recreate selected
