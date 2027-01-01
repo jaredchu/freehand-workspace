@@ -9,6 +9,14 @@ desktop workspace.
 
 ## Next session
 
+**January 1 · [Signed helper key trial](../tickets/022-native-schedules.md#signed-data-protection-keychain-trial).**
+A dedicated Developer ID profile authorized the helper fixture's exact Data
+Protection Keychain access group. v2 opened the fixture key from v1; the
+Workspace and unrelated signed fixture readers were denied. Cleanup verified.
+Next: protect the slot binding independently of the ledger, and verify the
+locked state and actual service packaging with separate host approval. No
+product configuration, installation or timer changes.
+
 **December 31 · [Native schedules](../tickets/022-native-schedules.md).**
 Owner chose Swift, AI by default and independent scripts. Recreate selected
 automations as new disabled drafts, not a Python timer migration. The Swift
@@ -41,9 +49,9 @@ Preserve the original reader and data. [Service coordination](../tickets/022-nat
 now serializes one host's fixture admission and checks the live child and
 stored result separately. [Execution key rehearsal](../tickets/022-native-schedules.md#execution-key-rehearsal)
 verified noninteractive reads across process restart in a disposable file
-Keychain, not the login Keychain. Next: choose supported helper key storage,
-protect the binding and verify signed role separation across upgrades. Service
-authentication and process-tree shutdown remain open. No installation or live dispatch.
+Keychain, not the login Keychain. The January 1 trial above is separate.
+Service authentication and process-tree shutdown remain open. No installation
+or live dispatch.
 Keep previous registrations untouched;
 older handoff plans below are historical. No live trials or archive approved.
 

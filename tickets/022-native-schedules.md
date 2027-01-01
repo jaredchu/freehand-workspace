@@ -284,6 +284,33 @@ default and search list snapshots matched before and after each run. No login it
 personal drafts, real permissions or dispatch in this rehearsal. No claim of
 production helper exclusivity, cross-upgrade access or trusted recovery.
 
+## Signed Data Protection Keychain trial
+
+**January 1, 2027 · Isolated fixture on a test Mac, macOS 27.3.1 arm64.** The trial used a
+Developer ID Application provisioning profile using the existing identity. The
+local profile matched the exact App ID, team and signing certificate. Its
+allowlist covers a team wildcard; only the signed helper fixtures claimed the
+exact per-helper access group. The profile and fixture code are not in Git.
+
+Two independently built, hardened Developer ID test bundles with the helper
+ID embedded the profile. The test used `SecItem` with the Data Protection
+Keychain explicitly selected, one fresh UUID, no sync,
+`WhenUnlockedThisDeviceOnly` and no authentication UI. Helper v1 added a
+random key and sealed a fixed marker; fresh v1 and v2 processes opened it.
+A Workspace-ID fixture and an unrelated-ID fixture, both signed with the
+same Developer ID but without the access group, got `errSecMissingEntitlement`
+(−34018). v2 still opened the marker afterward. v1 deleted the exact test
+item and v2 confirmed absence. No drafts, ledger, login item or running
+schedule was involved.
+
+This establishes access for the tested helper signatures in a logged-in user
+session and denial for the two tested controls. It does not establish lock or
+logout behavior, exclusive control against other code granted the group's
+entitlement, signer custody, trusted binding storage, rollback protection or
+production service access. The running app and timers were not changed. See
+Apple's [On Mac Keychains](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
+for the user-login-context requirement.
+
 ## Preview helper check
 
 **December 31 · Local consistency check only.** In a trusted, staged Preview on
@@ -855,11 +882,11 @@ one fictional agent and one script in memory. No real timer or AI was used.
 
 ## Proposed next steps
 
-1. After the [execution key rehearsal](#execution-key-rehearsal), select a
-   supported helper-only key boundary and protect the binding independently.
-   With separate approval, test signed helper upgrades and rejection of
-   Workspace and unrelated readers. Keep signer custody, service
-   authentication and rollback checks separate. No draft key handoff to the helper,
+1. Build on the [signed Data Protection Keychain trial](#signed-data-protection-keychain-trial)
+   for a user-session helper. Protect the slot binding independently of the ledger.
+   Verify locked and logged-out behavior and the intended service packaging
+   with separate host approval. Keep signer custody, service authentication
+   and rollback checks separate. No draft key handoff to the helper,
    silent key creation on failed reads or real grants in the probe. Design
    containment and independently verifiable stop evidence for descendants. A fixture
    permit is not an execution grant. Test these before owner controls or
