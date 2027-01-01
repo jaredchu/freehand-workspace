@@ -13,9 +13,12 @@ desktop workspace.
 A dedicated Developer ID profile authorized the helper fixture's exact Data
 Protection Keychain access group. v2 opened the fixture key from v1; the
 Workspace and unrelated signed fixture readers were denied. Cleanup verified.
-Next: protect the slot binding independently of the ledger, and verify the
-locked state and actual service packaging with separate host approval. No
-product configuration, installation or timer changes.
+Source now models an [independent enrollment binding](../tickets/022-native-schedules.md#offline-enrollment-binding)
+with in-memory tests only. Partial or ambiguous enrollment stays unusable until
+a full published record and its exact key can be read. No real store exists,
+and nothing in the product calls it. Next: choose and test a Keychain-backed
+store, and verify the locked and logged-out states and actual service packaging with
+separate host approval. No product configuration, installation or timer changes.
 
 **December 31 · [Native schedules](../tickets/022-native-schedules.md).**
 Owner chose Swift, AI by default and independent scripts. Recreate selected
@@ -1238,8 +1241,9 @@ See [limitations](#limitations) before interpreting results.
 
 ## Tests
 
-`swift test` runs `ScheduleHelperTests` with in-memory key fixtures. Actual
-file Keychain behavior was tested only in the separate [private trial](../tickets/022-native-schedules.md#execution-key-rehearsal).
+`swift test` runs `ScheduleHelperTests` with in-memory key and enrollment
+fixtures. These do not test a real enrollment store. Actual file Keychain
+behavior was tested only in the separate [private trial](../tickets/022-native-schedules.md#execution-key-rehearsal).
 It also runs `FreehandCoreTests` (synthetic sessions, including the exact embedded
 argv and environment) and `FreehandWorkspaceTests`. The latter drives `ResumeController`
 with stubbed checks (cancel, preflight failure, change after confirmation, duplicate

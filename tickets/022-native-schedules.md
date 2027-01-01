@@ -245,7 +245,9 @@ service registration was exercised here.
 is internal to `ScheduleHelper`. Workspace does not depend on that target.
 The file Keychain adapter is compiled only with the standalone probe, not
 into the helper or app. The product entry point still accepts only its fixed
-sleep probe and never opens the provider. There is no enrollment, IPC, CLI or UI key operation.
+sleep probe and never opens the provider. No product route enrolls or reads a
+key, including IPC, CLI and UI. The later [enrollment model](#offline-enrollment-binding)
+is offline source only.
 
 - Explicit provisioning chooses a new UUID and a random 256-bit key. Add
   once, then check the exact key on readback. On any ambiguous outcome stop
@@ -283,6 +285,45 @@ Keychain by reference. All temporary Keychains were deleted; user-domain
 default and search list snapshots matched before and after each run. No login items, Developer ID signing,
 personal drafts, real permissions or dispatch in this rehearsal. No claim of
 production helper exclusivity, cross-upgrade access or trusted recovery.
+
+### Offline enrollment binding
+
+**January 1, 2027 · Source and in-memory tests only.** `EnrolledExecutionKeys`
+in the same [helper file](../Sources/ScheduleHelper/ExecutionKeychain.swift)
+reads the key without a slot or fingerprint from the caller. It takes the
+binding from a separate injected store holding one fixed record per rehearsal
+enrollment, not from the ledger or the key item. Nothing in the product calls
+it, and the store has no production implementation.
+
+- **Order.** An explicit enrollment reserves a fresh candidate binding, adds
+  the key once, confirms its exact readback, then publishes. Only one initial
+  reservation can succeed; a competing or repeated enrollment is refused
+  before any key write.
+- **Pending.** A pending record is never usable, even if its key exists. A
+  failed or ambiguous reservation, key write, readback or publication reports
+  the slot as unconfirmed. Nothing retries, resumes, replaces or deletes. An
+  interrupted enrollment can therefore block that record until the owner
+  reconciles it. No reconciliation or reset tool exists.
+- **Lost publication reply.** The record may already be published when the
+  enrolling call reports uncertainty. This is not a rollback. A later read
+  succeeds only if the full published binding matches the stored key. That
+  confirms the enrollment state; it is not an execution grant.
+- **Reading.** Reopening never writes. Missing, pending, denied or malformed
+  records stop before the key is fetched. A mismatched binding or key fails
+  without replacement or fallback.
+- **Store contract.** Reserve must be an atomic add-only write. Publish must
+  move only the exact pending binding, once. Both must be durable and
+  serialized across processes. The intended backend is a second Data Protection
+  Keychain item in the helper's access group, separate from the key item. How
+  that backend would make publication atomic is undecided and untested.
+
+[Tests](../Tests/ScheduleHelperTests/ExecutionKeychainTests.swift) inject
+failures before and after each commit, and run a competitor at each enrollment
+step. They check write order and counts and that records and keys are left alone.
+The competitor is interleaved on one thread against a fake store. This
+does not establish real Keychain atomicity, cross-process exclusion, crash
+durability, access control or protection from a restored older record. Locked,
+logged-out and actual service packaging checks still need separate host approval.
 
 ## Signed Data Protection Keychain trial
 
@@ -883,8 +924,10 @@ one fictional agent and one script in memory. No real timer or AI was used.
 ## Proposed next steps
 
 1. Build on the [signed Data Protection Keychain trial](#signed-data-protection-keychain-trial)
-   for a user-session helper. Protect the slot binding independently of the ledger.
-   Verify locked and logged-out behavior and the intended service packaging
+   for a user-session helper. The [enrollment binding](#offline-enrollment-binding)
+   is modeled offline. Choose and test a real store that meets its contract,
+   and define owner reconciliation of a pending record. Verify locked and
+   logged-out behavior and the intended service packaging
    with separate host approval. Keep signer custody, service authentication
    and rollback checks separate. No draft key handoff to the helper,
    silent key creation on failed reads or real grants in the probe. Design
