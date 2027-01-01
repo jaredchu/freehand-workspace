@@ -314,8 +314,9 @@ it, and the store has no production implementation.
 - **Store contract.** Reserve must be an atomic add-only write. Publish must
   move only the exact pending binding, once. Both must be durable and
   serialized across processes. The intended backend is a second Data Protection
-  Keychain item in the helper's access group, separate from the key item. How
-  that backend would make publication atomic is undecided and untested.
+  Keychain item in the helper's access group, separate from the key item. See
+  the [conditional update fixture](#conditional-keychain-publication-trial)
+  for the candidate publication mechanism, not an integrated backend.
 
 [Tests](../Tests/ScheduleHelperTests/ExecutionKeychainTests.swift) inject
 failures before and after each commit, and run a competitor at each enrollment
@@ -351,6 +352,37 @@ entitlement, signer custody, trusted binding storage, rollback protection or
 production service access. The running app and timers were not changed. See
 Apple's [On Mac Keychains](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
 for the user-login-context requirement.
+
+### Conditional Keychain publication trial
+
+**January 1, 2027 · Signed fixture on a test Mac, macOS 27.3.1 arm64.** Use
+one generic-password item at a fixed account in the helper's exact access
+group. The trial picked a fresh service namespace per run. `SecItemAdd`
+reserved it, storing a synthetic binding as the value and an exact copy
+prefixed with a version and pending state in `kSecAttrGeneric`. A single
+`SecItemUpdate` matched the same item and the complete pending attribute
+(including the candidate UUID and fingerprint), then changed it to published.
+The value and account were not changed. The reader fetched attributes and
+value together and rejected a state marker that did not match the value.
+Data Protection Keychain was explicit, with no sync or authentication UI and
+`WhenUnlockedThisDeviceOnly` accessibility.
+
+In 21 isolated runs, two fresh processes were released together for each
+reservation and each exact publication. One reservation succeeded; the other
+reported duplicate. One publication succeeded; the other reported no match.
+Fresh reads saw the unchanged pending candidate before publication and the
+same published candidate after it. Wrong-candidate and repeated publications
+did not match, and a same-signer Workspace-role control without the access
+group could neither read nor publish. A fresh helper reader confirmed removal
+of every exact synthetic item after cleanup.
+
+Conditional update is the candidate for implementing the offline store
+contract. This tested observed isolation and state transitions for one item
+in a logged-in user session, not durability after power loss, an integrated
+key readback and binding, owner reconciliation, rollback resistance, or lock,
+logout or background service behavior. No real execution key, ledger, app
+installation, service registration or timer change. Keep failed or uncertain
+updates read-only for reconciliation; no automatic recreation or retry.
 
 ## Preview helper check
 
@@ -925,8 +957,9 @@ one fictional agent and one script in memory. No real timer or AI was used.
 
 1. Build on the [signed Data Protection Keychain trial](#signed-data-protection-keychain-trial)
    for a user-session helper. The [enrollment binding](#offline-enrollment-binding)
-   is modeled offline. Choose and test a real store that meets its contract,
-   and define owner reconciliation of a pending record. Verify locked and
+   is modeled offline. Integrate and verify a real store using the candidate
+   [conditional publication](#conditional-keychain-publication-trial), and
+   define owner reconciliation of a pending record. Verify locked and
    logged-out behavior and the intended service packaging
    with separate host approval. Keep signer custody, service authentication
    and rollback checks separate. No draft key handoff to the helper,
