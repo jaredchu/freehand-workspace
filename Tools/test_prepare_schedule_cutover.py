@@ -1,9 +1,11 @@
 """Offline cutover catalog tests: real engine validation over a fictional home and a fake launchctl."""
 
 import contextlib
+import dataclasses
 import hashlib
 import io
 import json
+import os
 import plistlib
 import shutil
 import tempfile
@@ -14,6 +16,9 @@ from unittest import mock
 import prepare_schedule_cutover as subject
 
 engine = subject.repository_engine()
+from freehand_scheduler import __main__ as runner, claimed_report, workspace_dispatch  # noqa: E402  This checkout's.
+
+VOLUME_ID = "01234567-89AB-CDEF-0123-456789ABCDEF"
 SECRET = "fictional-secret"
 MODEL = "fictional-model"
 DAYS = ["mon", "wed"]
@@ -38,7 +43,7 @@ class CatalogTests(unittest.TestCase):
         self.agents = self.folder("Library/LaunchAgents")
         self.out = self.folder("review")
         self.entries, self.labels, self.loaded, self.calls = [], [], set(), []
-        refuse = mock.Mock(side_effect=AssertionError("no process may start"))
+        refuse = self.refuse = mock.Mock(side_effect=AssertionError("no process may start"))
         for patch in (mock.patch("pathlib.Path.home", return_value=self.home),
                       mock.patch.object(engine, "launchctl", self.launchctl),
                       mock.patch("subprocess.run", refuse), mock.patch("subprocess.Popen", refuse),
@@ -132,8 +137,60 @@ class CatalogTests(unittest.TestCase):
                             ("script-job", "script"), ("external-job", "local-timer"), ("draft-job", "draft")):
             self.enroll(ident, mode)
 
-    def rows(self, holds=None):
-        return {row["id"]: row for row in subject.build(engine, holds)["rows"]}
+    def repin(self, config=None, **plist):
+        """Register the current bytes of the last enrolled timer, like a reviewed registry edit."""
+        path = self.agents / f"{self.labels[-1]}.plist"
+        self.write(path, plistlib.dumps(plistlib.loads(path.read_bytes()) | plist), 0o644)
+        self.entries[-1]["plist_sha256"] = digest(path)
+        if config:
+            self.entries[-1]["config_sha256"] = digest(config)
+        self.save()
+
+    def enroll_ready_agent(self):
+        """A document agent whose project, profile, CLI, prompt and evidence helper all exist."""
+        config = self.enroll("agent-job", "agent")
+        self.project, self.profile = self.folder("project"), self.folder("profile")
+        self.write(self.project / "notes.md", f"{SECRET}\n")
+        self.write(self.profile / "config.json", json.dumps({"projects": {str(self.project): "trusted"}}))
+        self.cli = self.write(self.home / "fictional-cli", "exit 1\n", 0o700)
+        self.helper = self.write(config.with_name("collect.py"), f"raise SystemExit('{SECRET}')\n")
+        self.write(config, toml({"freehand": str(self.cli)}) + config.read_text()
+                   + toml({"working_directory": str(self.project)}) + "[jobs.evidence]\n"
+                   + toml({"helper": "collect.py", "sha256": digest(self.helper), "max_age_seconds": 60,
+                           "timeout_seconds": 10}))
+        self.environment = {"PATH": "/usr/bin:/bin", "FREEHAND_HOME": str(self.profile)}
+        self.repin(config, EnvironmentVariables=self.environment)
+        return config
+
+    def enroll_ready_report(self):
+        """A report on a fictional volume. Returns usable timeouts; the volume probe is a mock."""
+        self.enroll("external-job", "local-timer")
+        volume = self.folder("volume")
+        self.reports, self.work = self.folder("volume/reports"), self.folder("work")
+        self.write(self.reports / "2026-12-18.md", SECRET)
+        self.python = self.write(self.home / "fictional-python", "exit 1\n", 0o700)
+        self.argv = [str(self.python), "-I", "-B", "-S", "-c", "pass", "a", "b", "c", "tick", "d", "e",
+                     str(volume), VOLUME_ID, "f", "g"]
+        self.entries[-1]["report_directory"] = str(self.reports)
+        self.repin(ProgramArguments=self.argv, WorkingDirectory=str(self.work))
+        self.verified = mock.Mock(return_value=True)
+        self.never = mock.Mock(side_effect=AssertionError("reports are never run or inspected"))
+        for patch in (mock.patch.object(claimed_report, "MOUNT", volume),
+                      mock.patch.object(workspace_dispatch, "MOUNT", volume),
+                      mock.patch.object(workspace_dispatch, "verified_volume", self.verified),
+                      mock.patch.object(claimed_report, "run", self.never),
+                      mock.patch.object(claimed_report, "launch", self.never),
+                      mock.patch.object(engine, "report_outcome", self.never),
+                      mock.patch("os.path.ismount", lambda path: path == volume)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return self.timeouts()
+
+    def timeouts(self, seconds=5400):
+        return {"external-job": {"plistSha256": self.entries[-1]["plist_sha256"], "timeoutSeconds": seconds}}
+
+    def rows(self, holds=None, timeouts=None):
+        return {row["id"]: row for row in subject.build(engine, holds, timeouts)["rows"]}
 
     def files(self):
         return {path: (path.read_bytes(), path.stat().st_mtime_ns)
@@ -338,6 +395,196 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.run_cli("--summary", "--holds", holds)[:2], (1, ""))
         self.write(holds, '{"script-job": "a", "script-job": "b"}')
         self.assertEqual(self.run_cli("--summary", "--holds", holds)[:2], (1, ""))
+
+    def assert_agent_blocked(self):
+        row = self.rows()["agent-job"]
+        self.assertEqual((row["source"]["state"], row["blockers"]), ("matched", [subject.INPUTS]))
+        for hidden in (SECRET, str(self.project), str(self.profile)):
+            self.assertNotIn(hidden, json.dumps(row))
+        self.refuse.assert_not_called()
+
+    def test_document_agent_inputs_are_checked_without_running_or_writing(self):
+        config = self.enroll_ready_agent()
+        before, environment = self.files(), dict(os.environ)
+        # The pinned plist decides the profile, not the caller.
+        with mock.patch.dict(os.environ, {"FREEHAND_HOME": str(self.home / "missing")}):
+            row = self.rows()["agent-job"]
+        self.assertEqual((row["blockers"], row["disabled"], row["ownerApproval"], row["timeoutSeconds"]),
+                         ([], True, "not recorded", 300))
+        self.assertEqual(self.files(), before)
+        self.assertEqual(dict(os.environ), environment)
+        self.assertFalse(config.with_name(".freehand-scheduler").exists())
+        self.refuse.assert_not_called()
+        # Declared documents may change between runs; they are not pinned.
+        self.write(self.project / "notes.md", "Newer fictional notes\n")
+        self.assertEqual(self.rows()["agent-job"]["blockers"], [])
+        # Ready inputs clear neither a hold nor an active timer.
+        self.loaded.add(self.labels[-1])
+        self.assertEqual(self.rows({"agent-job": "Fictional"})["agent-job"]["blockers"],
+                         ["old timer still active", "owner hold"])
+
+    def test_document_agent_with_missing_unsafe_or_drifted_inputs_stays_blocked(self):
+        config = self.enroll_ready_agent()
+        notes, settings = self.project / "notes.md", self.profile / "config.json"
+        trusted = json.loads(settings.read_text())
+        for name, path, data in (
+                ("document encoding", notes, b"\xff"), ("prompt", config.with_name("prompt.md"), b" \n"),
+                ("trust", settings, b"{}"), ("settings", settings, b"not json"),
+                ("hooks", settings, json.dumps(trusted | {"hooks": {"fictional": ["x"]}}).encode()),
+                ("evidence", self.helper, b"raise SystemExit('changed')\n")):
+            original, mode = path.read_bytes(), path.stat().st_mode & 0o777
+            self.write(path, data, mode)
+            with self.subTest(name):
+                self.assert_agent_blocked()
+            self.write(path, original, mode)
+        self.cli.chmod(0o600)
+        self.assert_agent_blocked()
+        self.cli.chmod(0o700)
+        self.assertEqual(self.rows()["agent-job"]["blockers"], [])  # Every change above was undone.
+        elsewhere = notes.rename(self.home / "elsewhere.md")
+        self.assert_agent_blocked()
+        notes.symlink_to(elsewhere)
+        self.assert_agent_blocked()
+
+    def test_document_agent_uses_the_pinned_profile_and_config_in_both_passes(self):
+        self.enroll_ready_agent()
+        source = engine.verify(engine.load_registry()[0])
+        other = dataclasses.replace(source, jobs=(dataclasses.replace(source.jobs[0], timeout_seconds=1),))
+        with mock.patch.object(engine, "verify", return_value=other):
+            self.assert_agent_blocked()
+        for outcomes in ([None, ValueError(SECRET)], [ValueError(SECRET), None]):
+            with mock.patch.object(runner, "check_files", side_effect=outcomes) as check:
+                self.assert_agent_blocked()
+            self.assertEqual(check.call_count, 2)
+        for changes in ({"FREEHAND_HOME": str(self.folder("other-profile"))}, {"FREEHAND_HOME": "relative"}):
+            self.repin(EnvironmentVariables=self.environment | changes)
+            with self.subTest(changes), mock.patch.dict(os.environ, {"FREEHAND_HOME": str(self.profile)}):
+                self.assert_agent_blocked()
+
+    def test_document_agent_on_the_network_volume_is_refused_before_reading(self):
+        config = self.enroll_ready_agent()
+        original = config.read_text()
+        for old, new in (('"prompt.md"', '"/Volumes/NAS/fictional/prompt.md"'),
+                         (f'working_directory = "{self.project}"', 'working_directory = "/Volumes/nas/fictional"')):
+            self.assertIn(old, original)
+            self.write(config, original.replace(old, new))
+            self.repin(config)
+            with self.subTest(new), mock.patch.object(runner, "check_files") as check, \
+                    mock.patch.object(runner, "read_prompt") as read:
+                self.assert_agent_blocked()
+                check.assert_not_called()
+                read.assert_not_called()
+        for path, expected in (("/Volumes/NAS", False), ("/Volumes/Other/../NAS/x", False),
+                               ("/System/Volumes/Data/Volumes/NAS/x", False), ("/fictional/NAS/x", True)):
+            with self.subTest(path), mock.patch("os.path.realpath", side_effect=str):
+                self.assertIs(subject.is_local(path), expected)
+        with mock.patch("os.path.realpath", return_value="/Volumes/NAS/x"):
+            self.assertFalse(subject.is_local("/fictional/link"))
+
+    def test_report_with_a_bound_timeout_is_checked_by_metadata_only(self):
+        timeouts = self.enroll_ready_report()
+        before = self.files()
+        row = self.rows()["external-job"]
+        self.assertEqual((row["blockers"], row["timeoutSeconds"]), ([subject.ADAPTER], None))
+        self.verified.assert_not_called()  # Without the option, storage is not touched.
+        row = self.rows(timeouts=timeouts)["external-job"]
+        self.assertEqual((row["blockers"], row["timeoutSeconds"], row["disabled"], row["ownerApproval"]),
+                         ([], 5400, True, "not recorded"))
+        self.assertEqual(self.verified.call_args_list, [mock.call(claimed_report.MOUNT, tuple(self.argv))] * 2)
+        self.assertEqual(self.rows({"external-job": "Fictional"}, timeouts)["external-job"]["blockers"],
+                         ["owner hold"])
+        self.assertEqual(self.files(), before)
+        self.verified.reset_mock()
+        self.loaded.add(self.labels[-1])
+        row = self.rows(timeouts=timeouts)["external-job"]
+        self.assertEqual((row["blockers"], row["timeoutSeconds"]), (["old timer still active", subject.ADAPTER], None))
+        self.loaded.clear()
+        plist = self.agents / f"{self.labels[-1]}.plist"
+        self.write(plist, plist.read_bytes() + b"\n", 0o644)
+        row = self.rows(timeouts=timeouts)["external-job"]
+        self.assertEqual((row["blockers"], row["timeoutSeconds"]), (["source drift", subject.ADAPTER], None))
+        self.verified.assert_not_called()
+        self.never.assert_not_called()
+        self.refuse.assert_not_called()
+
+    def test_report_timeout_must_be_usable_and_bound_to_the_plist(self):
+        self.enroll("script-job", "script")
+        good = self.enroll_ready_report()["external-job"]
+        for item in (None, {}, {"timeoutSeconds": 60}, {"plistSha256": good["plistSha256"]},
+                     good | {"plistSha256": "0" * 64},
+                     *(good | {"timeoutSeconds": value} for value in (True, 0, 43201, 60.0, "60", None))):
+            with self.subTest(item):
+                row = self.rows(timeouts={} if item is None else {"external-job": item})["external-job"]
+                self.assertEqual((row["blockers"], row["timeoutSeconds"]), ([subject.TIMEOUT], None))
+        for refused in ([], {"missing-job": good}, {"script-job": good}, {"external-job": 60},
+                        {"external-job": good | {"command": "x"}}):
+            with self.subTest(refused), self.assertRaises(ValueError):
+                subject.build(engine, None, refused)
+        self.verified.assert_not_called()
+        for seconds in (1, 43200):
+            self.assertEqual(self.rows(timeouts=self.timeouts(seconds))["external-job"]["timeoutSeconds"], seconds)
+
+    def test_report_with_unmet_prerequisites_stays_blocked(self):
+        timeouts = self.enroll_ready_report()
+
+        def assert_blocked(name, probed):
+            self.verified.reset_mock()
+            with self.subTest(name):
+                row = self.rows(timeouts=timeouts)["external-job"]
+                self.assertEqual((row["blockers"], row["timeoutSeconds"]), ([subject.ADAPTER], None))
+                self.assertNotIn(str(self.home), json.dumps(row))
+                self.assertEqual(self.verified.called, probed)
+
+        for name, path, mode, probed in (("interpreter", self.python, 0o600, False),
+                                         ("shared directory", self.reports, 0o770, True),
+                                         ("read-only directory", self.reports, 0o500, True)):
+            path.chmod(mode)
+            assert_blocked(name, probed)
+            path.chmod(0o700)
+        with mock.patch("os.path.ismount", return_value=False):
+            assert_blocked("not mounted", False)
+        self.verified.return_value = False
+        assert_blocked("other volume", True)
+        self.verified.return_value = True
+        self.verified.side_effect = [True, False]
+        assert_blocked("volume changed between passes", True)
+        self.verified.side_effect = None
+        self.assertEqual(self.rows(timeouts=timeouts)["external-job"]["blockers"], [])  # All undone.
+        self.work.rmdir()
+        assert_blocked("working directory", False)
+        self.folder("work")
+        real = self.reports.rename(self.reports.with_name("real"))
+        self.reports.symlink_to(real)
+        assert_blocked("linked directory", True)
+        self.reports.unlink()
+        real.rename(self.reports)
+        self.entries[-1]["report_directory"] = str(self.folder("reports"))
+        self.save()
+        assert_blocked("same name on another volume", False)
+        self.entries[-1]["report_directory"] = str(self.reports)
+        self.repin(ProgramArguments=[*self.argv, "extra"])
+        timeouts = self.timeouts()
+        assert_blocked("unsupported command", False)
+        self.never.assert_not_called()
+        self.refuse.assert_not_called()
+
+    def test_cli_report_timeouts_are_private_and_summarized_without_details(self):
+        timeouts = self.enroll_ready_report()
+        path = self.write(self.out / "timeouts.json", json.dumps(timeouts))
+        code, out, err = self.run_cli("--summary", "--report-timeouts", path)
+        self.assertEqual((code, err, json.loads(out)["blocked"]), (0, "", 0))
+        self.write(path, "{}")
+        code, out, _ = self.run_cli("--summary", "--report-timeouts", path)
+        self.assertEqual((code, json.loads(out)["blockers"]), (0, {subject.TIMEOUT: 1}))
+        for hidden in (SECRET, VOLUME_ID, str(self.home), "external-job"):
+            self.assertNotIn(hidden, out)
+        for data, mode in ((json.dumps(timeouts), 0o644), ("null", 0o600), ("[]", 0o600),
+                           ('{"external-job": {"timeoutSeconds": 1, "timeoutSeconds": 2}}', 0o600)):
+            self.write(path, data, mode)
+            with self.subTest(data=data, mode=mode):
+                code, out, err = self.run_cli("--summary", "--report-timeouts", path)
+                self.assertEqual((code, out), (1, ""))
+                self.assertNotIn(str(self.home), err)
 
 
 if __name__ == "__main__":
