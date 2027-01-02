@@ -9,6 +9,13 @@ desktop workspace.
 
 ## Next session
 
+**January 2 · [Single-owner daily script pilot](../tickets/022-native-schedules.md#single-owner-script-pilot).**
+The owner chose a usable single-account runner over execution-key and peer
+hardening. The standalone [Swift CLI](daily-script-scheduler.md) enables one
+exact plan, claims before launch and reports a missed or failed slot. Isolated
+CLI and LaunchAgent evidence is in FW-022. No app install, active user job or
+legacy timer change. Next: one separately approved real script.
+
 **January 2 · [Standalone enrollment adapter](../tickets/022-native-schedules.md#signed-enrollment-adapter-trial).**
 The signed fixture exercises the existing enrollment flow with real Data
 Protection Keychain key and binding items. Twelve isolated cases passed,

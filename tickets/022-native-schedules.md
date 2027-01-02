@@ -7,6 +7,38 @@ Scheduler, import its registry, adopt its timers or replay its history. This
 supersedes the Python handoff direction, not the existing operational holds.
 Keep originals and evidence intact. No archive or installation is implied.
 
+## Single-owner script pilot
+
+**January 2, 2027 · Source only.** The owner prioritized stable schedules
+on one Mac account, not isolation from that owner. First deliver one daily
+foreground script with the UI-independent Swift
+[`freehand-script-scheduler`](../docs/daily-script-scheduler.md) CLI. Do not
+make execution-key provisioning, XPC peer checks, anti-rollback or signer
+custody gates prerequisites for this path. Keep those as experiments and
+retain encrypted drafts and the separate Registered reader unchanged.
+
+`enable` saves an exact command and time in a new private state directory.
+A wake persists one claim before launching; concurrent or repeated wakes
+cannot launch the same slot again with intact state. The latest due slot can
+run up to ten minutes late, otherwise it is recorded as missed. Older slots
+are not replayed. `disable` prevents new claims without stopping an already
+claimed run. The command runs directly, with literal arguments, as the Mac
+owner. The pilot has no AI or UI integration, no automatic registration, and
+no secret storage in an enabled plan.
+
+23 scheduler tests passed. The real-time CLI fixture preserved the
+enabled plan despite a manifest edit and ran once under two wakes. On a test Mac,
+user-domain launchd first ran a system control, then drove the release CLI
+for one inert script on its own. It wrote one expected result, with the
+first claim 19 seconds after its minute. The owner-approved temporary
+internal binary and plist were removed and launchd confirmed the fixture
+label absent. That is a logged-in, awake fixture, not verification across
+lock, logout, GUI quit, installation or power loss.
+
+Next: ask the owner to choose a harmless real script and approve its exact
+installation/schedule separately; do not resume or import the legacy jobs.
+Then check ordinary operation before adding a read-only AI job or richer UI.
+
 ## Prompt-first CLI
 
 **Owner direction · December 31.** Use the existing assistant conversation to

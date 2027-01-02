@@ -81,6 +81,13 @@ preview should show just those two messages. Code stays text, not a script.
 The demo uses generated sessions. It never reads your history or starts Freehand.
 Quit with **⌘Q** before switching to local mode.
 
+## Run a daily script
+
+Current source also has a [standalone Swift scheduler CLI](docs/daily-script-scheduler.md)
+for a single-owner Mac. It runs an explicitly enabled foreground script
+independently of Workspace. LaunchAgent registration is manual, and it does
+not import existing schedules.
+
 ## Browse and resume local sessions
 
 In current source (not v0.6.0), **Projects** and **Schedules** are tabs at
