@@ -1,9 +1,41 @@
-# Daily script scheduler CLI
+# Daily scripts in Workspace
 
-The current source includes an experimental Swift CLI for one trusted Mac
-owner. It runs a daily foreground script without Workspace or Python. It
-is separate from Native disabled drafts, Registered schedules and the legacy
-engine. It does not install anything or import existing timers.
+A staged **Freehand Workspace Preview** on your Mac's internal disk can manage
+one enabled daily script per macOS account. The app does not have to stay
+open. You do not need a separate CLI or a Python scheduler to use this path.
+
+1. Open **Schedules → Native** and save or select a **Script** draft that runs
+   every day. Use a trusted executable, a listed project as the working folder,
+   and a timeout of 1–3600 seconds.
+2. Choose **Review and enable…**. Confirm the exact executable, arguments,
+   working folder and time, then click **Enable daily script**. Saving the
+   draft alone never starts anything. The script runs as you, not in a sandbox.
+   Don't put secrets in its arguments: the enabled plan is stored locally
+   without the draft library's encryption.
+3. The **Daily script** panel shows registration, the next slot and the last
+   outcome. Use **Check status** to refresh. The panel stays visible even if
+   the draft is edited, deleted or locked. An edit does not change an enabled
+   plan; changes to the executable at its path do take effect.
+4. **Disable** stops future claims and does not interrupt a claimed run. If a
+   run is still pending, check again after it ends and choose **Finish
+   disabling**. Another script can be enabled once the old one has settled
+   and its registration is gone. If no result was recorded after interruption,
+   Workspace shows that state rather than automatically running it again.
+
+Use a stable path for the Preview while the script is enabled; launchd
+starts the bundled runner at that path. A bare source build, an external
+volume or a staged app in the system temporary folder is not an activation
+build. See [how to stage a Preview](../tickets/020-engine-package.md#offline-checks).
+Scripts should stay in the foreground. The panel reports the outcome, not
+script output. This path is intended for an awake, logged-in Mac. There is no
+bulk catch-up, no migration of existing schedules and no AI or selected-day
+activation in this pilot. Existing passphrase-based libraries can still be
+browsed but cannot enable a script in this version.
+
+## Standalone runner for development
+
+The same Swift executable also supports isolated CLI testing. The manual
+registration below is not needed when using the Workspace UI.
 
 1. Build `swift build -c release --product freehand-script-scheduler`. For
    launchd, put the resulting binary at a stable, absolute path on your Mac's

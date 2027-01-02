@@ -22,7 +22,7 @@ struct NativeDraftActions: View {
             Button("New schedule…", systemImage: "plus") { present(new: true) }
             Button("Drafts…", systemImage: "lock") { present(new: false) }
             Spacer()
-            Text("Native · Disabled only").font(.callout).foregroundStyle(.secondary)
+            Text("Saving a draft does not enable it").font(.callout).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12).padding(.vertical, 8).disabled(store.home == nil)
     }

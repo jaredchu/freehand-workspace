@@ -14,6 +14,7 @@ VERSION = '0.5.2+workspace.2'
 IDENTIFIER = 'com.jaredchu.FreehandWorkspace.SchedulerPreview'
 APP = 'Freehand Workspace Preview.app'
 HELPER = 'freehand-schedule-helper'
+RUNNER = 'freehand-script-scheduler'
 BRIDGE = 'FreehandWorkspace_ScheduleBridge.bundle'
 PYTHON = Path('/opt/homebrew/opt/python@3.14/bin/python3.14')
 MODULES = ('__init__', '__main__', 'acp', 'agent', 'config', 'draft', 'events', 'evidence',
@@ -53,6 +54,9 @@ def stage(scratch: Path, output: Path) -> Path:
     if (IDENTIFIER.encode() not in executable or digest not in executable
             or b'freehand_scheduler.draft' not in executable):
         raise ValueError('Missing Preview support or wrong exporter digest; rebuild from clean source')
+    if (b'com.jaredchu.FreehandWorkspace.DailyScriptPilot' not in executable
+            or b'freehand-script-scheduler agent-plist STATE LABEL' not in (release / RUNNER).read_bytes()):
+        raise ValueError('Missing daily script support or runner, rebuild all release products')
     ask = reader.with_name('schedule_ask.py')
     if (ask.read_bytes() != (ROOT / 'Tools/schedule_ask.py').read_bytes()
             or hashlib.sha256(ask.read_bytes()).hexdigest().encode() not in executable):
@@ -75,6 +79,12 @@ def stage(scratch: Path, output: Path) -> Path:
     hashes = re.findall(rb'^CDHash=([a-f0-9]{40})$', details.stderr, re.MULTILINE)
     if len(hashes) != 1:
         raise ValueError('Expected one Preview helper code directory hash')
+    # The app checks this identifier before use. launchd later starts the runner by path.
+    runner = contents / 'Helpers' / RUNNER
+    copy(release / RUNNER, runner, True)
+    subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', '--options', 'runtime',
+                    '--identifier', IDENTIFIER + '.ScriptScheduler', runner], check=True)
+    subprocess.run(['/usr/bin/codesign', '--verify', '--strict', runner], check=True)
     copy(reader, resources / BRIDGE / 'schedule_snapshot.py')
     copy(ask, resources / BRIDGE / ask.name)
     for module in MODULES:

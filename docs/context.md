@@ -10,11 +10,13 @@ desktop workspace.
 ## Next session
 
 **January 2 · [Single-owner daily script pilot](../tickets/022-native-schedules.md#single-owner-script-pilot).**
-The owner chose a usable single-account runner over execution-key and peer
-hardening. The standalone [Swift CLI](daily-script-scheduler.md) enables one
-exact plan, claims before launch and reports a missed or failed slot. Isolated
-CLI and LaunchAgent evidence is in FW-022. No app install, active user job or
-legacy timer change. Next: one separately approved real script.
+[Schedules → Native](daily-script-scheduler.md) can review, enable and disable
+one daily script in a staged Preview. The bundled Swift runner claims before
+launch, reports misses and does not require the app to stay open. An isolated
+test run verified the real Workspace controller and launchd through one
+execution, a restart and disable, not the UI clicks. No installed change or
+legacy timer change. Next: validate UI in a stable internal Preview and choose
+one separately approved real script.
 
 **January 2 · [Standalone enrollment adapter](../tickets/022-native-schedules.md#signed-enrollment-adapter-trial).**
 The signed fixture exercises the existing enrollment flow with real Data

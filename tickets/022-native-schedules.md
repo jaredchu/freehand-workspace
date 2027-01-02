@@ -9,7 +9,7 @@ Keep originals and evidence intact. No archive or installation is implied.
 
 ## Single-owner script pilot
 
-**January 2, 2027 · Source only.** The owner prioritized stable schedules
+**January 2, 2027 · Initial runner.** The owner prioritized stable schedules
 on one Mac account, not isolation from that owner. First deliver one daily
 foreground script with the UI-independent Swift
 [`freehand-script-scheduler`](../docs/daily-script-scheduler.md) CLI. Do not
@@ -23,8 +23,8 @@ cannot launch the same slot again with intact state. The latest due slot can
 run up to ten minutes late, otherwise it is recorded as missed. Older slots
 are not replayed. `disable` prevents new claims without stopping an already
 claimed run. The command runs directly, with literal arguments, as the Mac
-owner. The pilot has no AI or UI integration, no automatic registration, and
-no secret storage in an enabled plan.
+owner. The initial CLI had no UI integration or automatic registration.
+An enabled plan is not a secret store.
 
 23 scheduler tests passed. The real-time CLI fixture preserved the
 enabled plan despite a manifest edit and ran once under two wakes. On a test Mac,
@@ -35,9 +35,33 @@ internal binary and plist were removed and launchd confirmed the fixture
 label absent. That is a logged-in, awake fixture, not verification across
 lock, logout, GUI quit, installation or power loss.
 
-Next: ask the owner to choose a harmless real script and approve its exact
-installation/schedule separately; do not resume or import the legacy jobs.
-Then check ordinary operation before adding a read-only AI job or richer UI.
+### Workspace controls
+
+The same runner now ships in the staged Preview. Under **Schedules → Native**,
+review and enable one saved daily script; the exact latest revision is checked
+again on confirmation. The Daily script panel shows the registered state, next
+slot and last result. Disable remains available if the draft was edited,
+deleted or locked. It prevents new claims before attempting to remove the
+registration and does not unload the job while a claim is pending. A stable
+internal app path is required. See the [user guide](../docs/daily-script-scheduler.md).
+No AI, existing timer migration or execution-key enrollment is on this path.
+
+The Swift suite recorded 508 cases (2 skipped, no failures), including 17 pilot
+cases and the staged runner with a fake job transport. The signed Preview and
+nested binary passed strict code-signing verification. On a test Mac, an
+owner-approved fixture used the same Workspace model and controller, bundled
+runner and actual launchd from a private temporary internal location. A
+synthetic draft bypassed the draft library; files and the registration were
+isolated. After the enabling process exited, launchd started the script once.
+A new controller process read the successful result; an extra tick did not
+repeat it, and a tick after Disable was refused. The job and temporary app,
+state and plist were gone at exit. The host did not grant GUI automation, so
+this did not exercise SwiftUI clicks or the real draft library end to end.
+No install, real schedule, legacy timer change, lock or logout test.
+
+Next: test the UI in a stable internal Preview and choose one real foreground
+script for separately approved activation. Check ordinary operation before
+adding a read-only AI job. Do not resume or import legacy timers.
 
 ## Prompt-first CLI
 

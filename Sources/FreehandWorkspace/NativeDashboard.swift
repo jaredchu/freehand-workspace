@@ -29,6 +29,11 @@ struct NativeDashboardRow: Identifiable, Equatable, Sendable {
         time = plan.time
     }
 
+    /// Why this draft can't be enabled as the daily script. The full draft is checked again before enabling.
+    var enableProblem: String? {
+        NativeScriptApproval.problem(script: kind == NativePlan.Kind.script.rawValue, daily: weekdays.count == 7, timeout: timeout)
+    }
+
     func preview(after date: Date) -> [Date] {
         NativeSchedule(weekdays: weekdays, at: time, zone: zone)?.nextThree(after: date) ?? []
     }
@@ -108,6 +113,7 @@ struct NativeDashboardRow: Identifiable, Equatable, Sendable {
 struct NativeScheduleSidebar: View {
     let dashboard: NativeDashboard
     var body: some View {
+        let pilot = NativeScriptPilotModel.shared
         let rows = dashboard.visible
         VStack(spacing: 0) {
             HStack {
@@ -122,7 +128,7 @@ struct NativeScheduleSidebar: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: row.name).font(.headline).lineLimit(2)
                     Text(verbatim: row.project + " · " + row.kind).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                    Label("Disabled", systemImage: "pause.circle").font(.callout)
+                    Text(verbatim: pilot.label(for: row)).font(.callout)
                     Text(verbatim: row.cadence).font(.caption).foregroundStyle(.secondary)
                 }.padding(.vertical, 4).tag(row.id)
             }.listStyle(.sidebar).accessibilityLabel("Native schedules")
@@ -135,8 +141,10 @@ struct NativeScheduleDetail: View {
     let store: SessionStore
     @Binding var draftRoute: NativeDraftActions.Route?
     @State private var password = ""
+    @State private var enabling: NativeScriptPilotReview.Request?
 
     var body: some View {
+        let pilot = NativeScriptPilotModel.shared
         VStack(spacing: 0) {
             HStack {
                 Label("Native schedules", systemImage: "calendar.badge.clock").font(WorkspaceType.title)
@@ -144,11 +152,12 @@ struct NativeScheduleDetail: View {
                 Button("Refresh", systemImage: "arrow.clockwise") {
                     password = ""
                     dashboard.refresh(home: store.home?.path)
+                    pilot.refresh()
                 }.disabled(dashboard.state == .loading)
             }.paneHeaderRow(singleLine: true)
             if case .ready(let date) = dashboard.state {
                 HStack {
-                    Text("Local drafts · No jobs will run")
+                    Text("Local drafts · Only an enabled daily script can run")
                     Spacer()
                     Text(date, format: .dateTime.hour().minute().second()).help("Last read · Mac local time")
                 }.font(.callout).paneHeaderDetail()
@@ -157,9 +166,16 @@ struct NativeScheduleDetail: View {
             NativeDraftActions(store: store, route: $draftRoute)
             Divider()
             HelperCheckRow()
+            // Independent of the drafts below: a locked, edited or deleted draft never hides what is enabled.
+            NativeScriptPilotArea(pilot: pilot)
+            Divider()
             contents.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .onAppear { dashboard.refresh(home: store.home?.path) }
+        .onAppear {
+            dashboard.refresh(home: store.home?.path)
+            pilot.refresh()
+        }
+        .sheet(item: $enabling) { NativeScriptPilotReview(request: $0, pilot: pilot) }
     }
 
     @ViewBuilder private var contents: some View {
@@ -197,7 +213,7 @@ struct NativeScheduleDetail: View {
             LazyVStack(alignment: .leading, spacing: 14) {
                 Text(dashboard.query.isEmpty ? "Overview" : "Search results").font(.title2.bold())
                 HStack(spacing: 10) {
-                    metric("Disabled", rows.count, "pause.circle", .secondary)
+                    metric("Drafts", rows.count, "doc", .secondary)
                     metric("AI agents", agents, "bubble.left", .blue)
                     metric("Scripts", rows.count - agents, "terminal", .purple)
                 }
@@ -211,7 +227,7 @@ struct NativeScheduleDetail: View {
                                 Text(verbatim: row.project + " · " + row.cadence).font(.callout).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text("Disabled").foregroundStyle(.secondary)
+                            Text(verbatim: NativeScriptPilotModel.shared.label(for: row)).foregroundStyle(.secondary)
                             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
@@ -230,18 +246,29 @@ struct NativeScheduleDetail: View {
     }
 
     private func detail(_ row: NativeDashboardRow) -> some View {
-        ScrollView {
+        let pilot = NativeScriptPilotModel.shared
+        return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Button("Overview", systemImage: "chevron.left") { dashboard.select(nil) }
                 Text(verbatim: row.name).font(.title2.bold())
-                Label("Disabled · Not registered", systemImage: "pause.circle").font(.headline)
+                Text(verbatim: pilot.label(for: row)).font(.headline)
                 GroupBox {
                     VStack(alignment: .leading, spacing: 5) {
-                        Label("Execution not authorized", systemImage: "lock").font(.headline)
-                        Text("Revision \(row.revision) is saved only. No access has been granted.")
-                        if NativeExecutionIdentity.configured == nil {
-                            Text("Background execution is unavailable in this build. No trusted service identity is configured.")
-                                .foregroundStyle(.secondary)
+                        if let problem = row.enableProblem {
+                            Label("Saved only", systemImage: "lock").font(.headline)
+                            Text(verbatim: problem)
+                        } else if pilot.snapshot?.canEnable == true {
+                            Text("Review the exact command and time, then enable revision \(row.revision) as this Mac's daily script.")
+                            Button("Review and enable…") {
+                                guard let home = store.home?.path else { return }
+                                enabling = .init(home: home, draft: row.id, revision: row.revision)
+                            }.disabled(pilot.activity != nil)
+                        } else if let receipt = pilot.snapshot?.receipt {
+                            Text(receipt.draft == row.id
+                                 ? "Revision \(receipt.revision) was approved. Its status and controls are above. To enable a changed draft, disable it first."
+                                 : "One script can be enabled at a time. Finish disabling the one above first.")
+                        } else {
+                            Text("This script can't be enabled until the status above is known and clear.")
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(5)
                 }
@@ -264,7 +291,7 @@ struct NativeScheduleDetail: View {
                         }
                     }.environment(\.timeZone, TimeZone(identifier: row.zone) ?? .gmt)
                 }
-                Text("Calendar only. These times are not scheduled runs.")
+                Text("Draft calendar only. The daily script status above shows any scheduled run.")
                     .foregroundStyle(.secondary).font(.callout)
             }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
         }

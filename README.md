@@ -83,17 +83,20 @@ Quit with **⌘Q** before switching to local mode.
 
 ## Run a daily script
 
-Current source also has a [standalone Swift scheduler CLI](docs/daily-script-scheduler.md)
-for a single-owner Mac. It runs an explicitly enabled foreground script
-independently of Workspace. LaunchAgent registration is manual, and it does
-not import existing schedules.
+In a staged **Freehand Workspace Preview** on the internal disk, go to
+**Schedules → Native**, choose a daily Script draft, and select **Review and
+enable…**. Manage one enabled script per Mac account and check its next slot
+and last result in Workspace; the app can be closed between runs. See the
+[setup and limits](docs/daily-script-scheduler.md). Existing timers are not
+imported, and a bare source build cannot enable a schedule.
 
 ## Browse and resume local sessions
 
 In current source (not v0.6.0), **Projects** and **Schedules** are tabs at
 the top of the local sidebar. **Schedules → Native** opens the
-[native dashboard](tickets/022-native-schedules.md#native-dashboard) for saved,
-disabled drafts. Select a row to see its calendar and [execution status](tickets/022-native-schedules.md#execution-authorization-rehearsal).
+[native dashboard](tickets/022-native-schedules.md#native-dashboard) for saved
+drafts. Select a row to see its calendar and check the Daily script panel
+for the enabled revision.
 Requested access is not granted access. Refresh after a save
 from another process. **Registered** is a separate read-only view of existing
 registrations. Switching to Native stops registered Watch. Use ⌘F to search. Ask your assistant to [propose a disabled schedule](tickets/022-native-schedules.md#prompt-first-cli)
@@ -101,8 +104,8 @@ through the native CLI, then review it in the separate local window. No chat
 integration is installed automatically. For manual fallback choose **New schedule…**
 or **Drafts…** without reading registered schedules. The [native draft library](tickets/022-native-schedules.md#local-disabled-drafts)
 uses macOS Keychain on first save, not a separate passphrase or Python.
-Existing passphrase libraries still need their original passphrase. No schedules
-are registered or run. In a staged Preview on macOS 14.4+, **Test helper**
+Existing passphrase libraries still need their original passphrase. Saving or
+browsing never starts a job. In a staged Preview on macOS 14.4+, **Test helper**
 checks the [bundled Swift helper](tickets/022-native-schedules.md#preview-helper-check)
 with a three-second sleep only. It does not test or execute the selected draft.
 
