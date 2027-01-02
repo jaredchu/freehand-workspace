@@ -29,10 +29,8 @@ struct NativeDashboardRow: Identifiable, Equatable, Sendable {
         time = plan.time
     }
 
-    /// Why this draft can't be enabled as the daily script. The full draft is checked again before enabling.
-    var enableProblem: String? {
-        NativeScriptApproval.problem(script: kind == NativePlan.Kind.script.rawValue, daily: weekdays.count == 7, timeout: timeout)
-    }
+    /// Why this draft can't be enabled. The full draft is checked again before enabling.
+    var enableProblem: String? { NativeScriptApproval.problem(script: kind == NativePlan.Kind.script.rawValue) }
 
     func preview(after date: Date) -> [Date] {
         NativeSchedule(weekdays: weekdays, at: time, zone: zone)?.nextThree(after: date) ?? []
@@ -143,6 +141,11 @@ struct NativeScheduleDetail: View {
     @State private var password = ""
     @State private var enabling: NativeScriptPilotReview.Request?
 
+    private var savedDrafts: Set<UUID>? {
+        guard case .ready = dashboard.state else { return nil }
+        return Set(dashboard.rows.map(\.id))
+    }
+
     var body: some View {
         let pilot = NativeScriptPilotModel.shared
         VStack(spacing: 0) {
@@ -157,7 +160,7 @@ struct NativeScheduleDetail: View {
             }.paneHeaderRow(singleLine: true)
             if case .ready(let date) = dashboard.state {
                 HStack {
-                    Text("Local drafts · Only an enabled daily script can run")
+                    Text("Local drafts · Only enabled scripts can run")
                     Spacer()
                     Text(date, format: .dateTime.hour().minute().second()).help("Last read · Mac local time")
                 }.font(.callout).paneHeaderDetail()
@@ -167,7 +170,7 @@ struct NativeScheduleDetail: View {
             Divider()
             HelperCheckRow()
             // Independent of the drafts below: a locked, edited or deleted draft never hides what is enabled.
-            NativeScriptPilotArea(pilot: pilot)
+            NativeScriptPilotArea(pilot: pilot, drafts: savedDrafts)
             Divider()
             contents.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -257,18 +260,16 @@ struct NativeScheduleDetail: View {
                         if let problem = row.enableProblem {
                             Label("Saved only", systemImage: "lock").font(.headline)
                             Text(verbatim: problem)
-                        } else if pilot.snapshot?.canEnable == true {
-                            Text("Review the exact command and time, then enable revision \(row.revision) as this Mac's daily script.")
+                        } else if pilot.canEnable(row.id) {
+                            Text("Review the exact command and time, then enable revision \(row.revision) on this Mac. Other enabled scripts don't change.")
                             Button("Review and enable…") {
                                 guard let home = store.home?.path else { return }
                                 enabling = .init(home: home, draft: row.id, revision: row.revision)
                             }.disabled(pilot.activity != nil)
-                        } else if let receipt = pilot.snapshot?.receipt {
-                            Text(receipt.draft == row.id
-                                 ? "Revision \(receipt.revision) was approved. Its status and controls are above. To enable a changed draft, disable it first."
-                                 : "One script can be enabled at a time. Finish disabling the one above first.")
+                        } else if let receipt = pilot.job(for: row.id)?.snapshot?.receipt {
+                            Text("Revision \(receipt.revision) was approved. Its status and controls are above. To enable a changed draft, disable it first.")
                         } else {
-                            Text("This script can't be enabled until the status above is known and clear.")
+                            Text("This script can't be enabled until its own status above is known and clear.")
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(5)
                 }
@@ -291,7 +292,7 @@ struct NativeScheduleDetail: View {
                         }
                     }.environment(\.timeZone, TimeZone(identifier: row.zone) ?? .gmt)
                 }
-                Text("Draft calendar only. The daily script status above shows any scheduled run.")
+                Text("Draft calendar only. The script status above shows any scheduled run.")
                     .foregroundStyle(.secondary).font(.callout)
             }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
         }

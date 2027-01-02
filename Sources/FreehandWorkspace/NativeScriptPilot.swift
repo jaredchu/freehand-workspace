@@ -25,6 +25,10 @@ struct NativeScriptApproval: Equatable, Sendable {
         let arguments: [String]
         let workingDirectory: String
         let timeoutSeconds: Int
+        /// Mon...Sun order. Nil, and absent from the JSON, when daily: digests of earlier daily plans stay valid.
+        let weekdays: [String]?
+
+        var days: String { weekdays?.joined(separator: ", ") ?? "Daily" }
 
         func encoded() throws -> Data {
             let encoder = JSONEncoder()
@@ -44,7 +48,7 @@ struct NativeScriptApproval: Equatable, Sendable {
 
     init(_ item: NativeDraft) throws {
         let plan = item.plan
-        if let problem = Self.problem(script: plan.kind == .script, daily: plan.weekdays.count == 7, timeout: plan.timeout) ?? plan.problem {
+        if let problem = Self.problem(script: plan.kind == .script) ?? plan.problem {
             throw NativeScriptPilotError(problem)
         }
         draft = item.id
@@ -53,27 +57,40 @@ struct NativeScriptApproval: Equatable, Sendable {
         access = plan.access.rawValue
         command = Command(time: plan.time, zone: plan.zone, executable: plan.executable,
                           arguments: plan.arguments.isEmpty ? [] : plan.arguments.components(separatedBy: "\n"),
-                          workingDirectory: plan.project, timeoutSeconds: Int(plan.timeout) ?? 0)
+                          workingDirectory: plan.project, timeoutSeconds: Int(plan.timeout) ?? 0,
+                          weekdays: plan.weekdays.count == 7 ? nil : NativeSchedule.days.filter(plan.weekdays.contains))
     }
 
-    static func problem(script: Bool, daily: Bool, timeout: String) -> String? {
-        if !script { return "AI agent schedules can't be enabled yet. Only a daily script can." }
-        if !daily { return "Weekly schedules can't be enabled yet. Only a script that runs every day can." }
-        guard let seconds = Int(timeout), (1...3600).contains(seconds) else {
-            return "To enable this script, edit its timeout to 1–3600 seconds."
-        }
-        return nil
+    /// Time, weekdays and timeout are already limited to what the runner accepts by `NativePlan.problem`.
+    static func problem(script: Bool) -> String? {
+        script ? nil : "AI agent schedules can't be enabled yet. Only scripts can."
     }
 }
 
-/// At most one approved daily script for this Mac account, run by launchd through the bundled runner.
+/// One approved script, run by launchd through the bundled runner. Each draft has its own folder, label and lock.
 /// The receipt says what was approved; the runner, the plist and launchd say what is true now.
 /// All calls block for short subprocesses or file access: never call them on the main actor.
 struct NativeScriptPilot: Sendable {
-    static let label = "com.jaredchu.FreehandWorkspace.DailyScriptPilot"
+    /// Which job. Without a draft it is the original single-script pilot: shown and disabled, never enabled again.
+    struct Identity: Hashable, Sendable {
+        let draft: UUID?
+        static let pilot = Self(draft: nil)
+
+        var label: String {
+            "com.jaredchu.FreehandWorkspace." + (draft.map { "Schedule." + $0.uuidString.lowercased() } ?? "DailyScriptPilot")
+        }
+        var folder: String { draft.map { "Schedule-" + $0.uuidString } ?? "DailyScriptPilot" }
+
+        /// Only the exact name that enable creates.
+        static func named(_ folder: String) -> Self? {
+            guard let draft = UUID(uuidString: String(folder.dropFirst("Schedule-".count))) else { return nil }
+            let identity = Self(draft: draft)
+            return identity.folder == folder ? identity : nil
+        }
+    }
+
     static let launchctl = "/bin/launchctl"
     private static let domain = "gui/\(getuid())"
-    private static let service = domain + "/" + label
     private static let serviceNotFound: Int32 = 113
 
     struct Output: Sendable {
@@ -82,14 +99,23 @@ struct NativeScriptPilot: Sendable {
     }
 
     // Tests replace these. The app always uses `system()`.
-    let folder: String
+    let support: String
     let agents: String
     let runner: @Sendable () throws -> String
     let launch: @Sendable (String, [String]) throws -> Output
     let drafts: @Sendable (String) throws -> [NativeDraft]
+    var identity = Identity.pilot
     var lockWait: Double = 5
 
-    var plist: String { agents + "/" + Self.label + ".plist" }
+    var folder: String { support + "/" + identity.folder }
+    var plist: String { agents + "/" + identity.label + ".plist" }
+    private var service: String { Self.domain + "/" + identity.label }
+
+    func at(_ identity: Identity) -> Self {
+        var copy = self
+        copy.identity = identity
+        return copy
+    }
 
     static func system() throws -> Self {
         // From the account record, as the runner does. Not redirected by HOME.
@@ -98,7 +124,7 @@ struct NativeScriptPilot: Sendable {
         }
         defer { free(resolved) }
         let library = String(cString: resolved) + "/Library"
-        return Self(folder: library + "/Application Support/Freehand Workspace/DailyScriptPilot",
+        return Self(support: library + "/Application Support/Freehand Workspace",
                     agents: library + "/LaunchAgents",
                     runner: { try bundledRunner(Bundle.main.bundleURL, identifier: Bundle.main.bundleIdentifier) },
                     launch: { try subprocess($0, $1) },
@@ -147,6 +173,7 @@ struct NativeScriptPilot: Sendable {
     }
 
     struct Snapshot: Equatable, Sendable {
+        let identity: Identity
         let receipt: Receipt?
         let file, loaded: Evidence
         var cadence: String?
@@ -174,7 +201,7 @@ struct NativeScriptPilot: Sendable {
             switch phase {
             case .empty, .enabled, .disabled: return nil
             case .collision:
-                return "\(NativeScriptPilot.label) exists in LaunchAgents or launchd without a matching receipt. Workspace won't change it. Check and remove it yourself before enabling a script."
+                return "\(identity.label) exists in LaunchAgents or launchd without a matching receipt. Workspace won't change or replace it. Check and remove it yourself."
             case .held:
                 return "No result is recorded for the claimed run. It may be in progress or interrupted. No new runs start until it has a result."
             case .incomplete:
@@ -183,13 +210,51 @@ struct NativeScriptPilot: Sendable {
                 }
                 return "The plan is approved, but its macOS registration is missing, different or can't be read. It may still start, for example after the next login. Disable to prevent new runs."
             case .stopping where job?.held == true:
-                return "No new runs will start. The run already claimed was not stopped and has no result yet. Check again when it ends, then finish disabling. If it was interrupted, its result never arrives and enabling stays blocked. Workspace won't reset that record. To start over, check that the script isn't running, unload \(NativeScriptPilot.label) with launchctl, then move its LaunchAgents file and the DailyScriptPilot folder out of ~/Library."
+                return "No new runs will start. The run already claimed was not stopped and has no result yet. Check again when it ends, then finish disabling. If it was interrupted, its result never arrives and enabling this script stays blocked. Workspace won't reset that record. To start over, check that the script isn't running, unload \(identity.label) with launchctl, then move its LaunchAgents file and the \(identity.folder) folder out of ~/Library."
             case .stopping:
-                return "No new runs will start. An idle registration remains, or its removal can't be confirmed. Finish disabling before enabling another script."
+                return "No new runs will start. An idle registration remains, or its removal can't be confirmed. Finish disabling before enabling this script again."
             case .notStarted: return "The earlier attempt stopped before anything was registered. Nothing will run from it."
             case .unknown: return jobProblem ?? "macOS didn't report whether a script is registered."
             }
         }
+    }
+
+    struct Entry: Identifiable, Equatable, Sendable {
+        let id: Identity
+        let snapshot: Snapshot?
+        /// Why this job alone could not be read.
+        let problem: String?
+
+        var name: String {
+            snapshot?.receipt?.name ?? id.draft.map { "Schedule " + $0.uuidString } ?? "Earlier daily script"
+        }
+
+        /// False only when this job is clear or its valid receipt names another draft.
+        /// Without a readable receipt, whatever remains could be running any draft.
+        func mayRun(_ draft: UUID) -> Bool {
+            guard let snapshot else { return true }
+            return !snapshot.canEnable && (snapshot.receipt == nil || snapshot.receipt?.draft == draft)
+        }
+    }
+
+    /// The original pilot, then every job folder by name. Each is read on its own, so a failure never hides another.
+    func jobs() throws -> [Entry] {
+        let names: [String]
+        do { names = try FileManager.default.contentsOfDirectory(atPath: support) } catch {
+            var info = stat()
+            guard lstat(support, &info) != 0, errno == ENOENT else {
+                throw NativeScriptPilotError("Cannot read \(support). Scripts may still be enabled.")
+            }
+            names = []
+        }
+        return [at(.pilot).entry()] + names.compactMap(Identity.named).map { at($0).entry() }.sorted {
+            ($0.name, $0.id.label) < ($1.name, $1.id.label)
+        }
+    }
+
+    private func entry() -> Entry {
+        do { return Entry(id: identity, snapshot: try status(), problem: nil) }
+        catch { return Entry(id: identity, snapshot: nil, problem: NativeScriptPilotError.text(error)) }
     }
 
     func status() throws -> Snapshot {
@@ -198,7 +263,7 @@ struct NativeScriptPilot: Sendable {
 
     private func inspect() throws -> Snapshot {
         let receipt = try loadReceipt()
-        var snapshot = Snapshot(receipt: receipt, file: fileEvidence(receipt), loaded: loadedEvidence(receipt))
+        var snapshot = Snapshot(identity: identity, receipt: receipt, file: fileEvidence(receipt), loaded: loadedEvidence(receipt))
         guard let receipt else { return snapshot }
         var info = stat()
         snapshot.runnerMissing = access(receipt.runner, X_OK) != 0
@@ -206,7 +271,7 @@ struct NativeScriptPilot: Sendable {
         do {
             let (job, command) = try report("status", receipt, with: try runner())
             snapshot.job = job
-            snapshot.cadence = "Daily · \(command.time) · \(command.zone)"
+            snapshot.cadence = "\(command.days) · \(command.time) · \(command.zone)"
         } catch { snapshot.jobProblem = NativeScriptPilotError.text(error) }
         return snapshot
     }
@@ -216,8 +281,9 @@ struct NativeScriptPilot: Sendable {
     private func loadReceipt() throws -> Receipt? {
         guard let data = try contents(of: folder + "/receipt.json") else { return nil }
         guard let receipt = try? JSONDecoder().decode(Receipt.self, from: data), receipt.format == 1,
-              receipt.owner == getuid(), receipt.label == Self.label, receipt.state == statePath(receipt.generation) else {
-            throw NativeScriptPilotError("The script pilot's receipt is damaged or not supported. It was left unchanged. A script may still be enabled.")
+              receipt.owner == getuid(), receipt.label == identity.label, receipt.state == statePath(receipt.generation),
+              identity.draft == nil || identity.draft == receipt.draft else {
+            throw NativeScriptPilotError("This schedule's receipt is damaged or not supported. It was left unchanged. The script may still be enabled.")
         }
         return receipt
     }
@@ -225,29 +291,30 @@ struct NativeScriptPilot: Sendable {
     private func fileEvidence(_ receipt: Receipt?) -> Evidence {
         do {
             guard let data = try contents(of: plist) else { return .absent }
-            return receipt.map { Self.agent(data, matches: $0) } == true ? .exact : .different
+            return receipt.map { isAgent(data, for: $0) } == true ? .exact : .different
         } catch { return .different }  // Something is there, but not the private file written by enable.
     }
 
     private static func arguments(_ receipt: Receipt) -> [String] { [receipt.runner, "tick", receipt.state] }
 
-    private static func agent(_ data: Data, matches receipt: Receipt) -> Bool {
-        let expected: NSDictionary = ["Label": label, "ProgramArguments": arguments(receipt), "RunAtLoad": true, "StartInterval": 60]
+    private func isAgent(_ data: Data, for receipt: Receipt) -> Bool {
+        let expected: NSDictionary = ["Label": identity.label, "ProgramArguments": Self.arguments(receipt),
+                                      "RunAtLoad": true, "StartInterval": 60]
         guard let found = try? PropertyListSerialization.propertyList(from: data, format: nil) as? NSDictionary else { return false }
         return found == expected
     }
 
     private func loadedEvidence(_ receipt: Receipt?) -> Evidence {
-        guard let output = try? launch(Self.launchctl, ["print", Self.service]) else { return .unknown }
+        guard let output = try? launch(Self.launchctl, ["print", service]) else { return .unknown }
         if output.code == Self.serviceNotFound { return .absent }
         guard output.code == 0 else { return .unknown }
         guard let receipt else { return .different }
-        guard let found = Self.registration(output.out) else { return .unknown }
+        guard let found = Self.registration(output.out, of: service) else { return .unknown }
         return found.path == plist && found.program == receipt.runner && found.arguments == Self.arguments(receipt) ? .exact : .different
     }
 
     /// Only the top-level fields of `launchctl print`. Nil when they are missing or ambiguous.
-    static func registration(_ text: String) -> (path: String, program: String, arguments: [String])? {
+    static func registration(_ text: String, of service: String) -> (path: String, program: String, arguments: [String])? {
         let lines = text.split(separator: "\n").map { line in String(line.drop(while: { $0 == "\t" || $0 == " " })) }
         guard lines.first == service + " = {" else { return nil }
         var values: [String: [String]] = [:]
@@ -312,14 +379,27 @@ struct NativeScriptPilot: Sendable {
         return try NativeScriptApproval(item)
     }
 
+    /// The original pilot may still run this same draft. It holds back a different one only while its own draft is unknown.
+    private func checkPilotOverlap(_ draft: UUID) throws {
+        let pilot = at(.pilot).entry()
+        guard pilot.mayRun(draft) else { return }
+        let reason = pilot.snapshot?.receipt == nil ? pilot.problem ?? pilot.snapshot?.explanation : nil
+        throw NativeScriptPilotError("Nothing was enabled. This draft may still be active as the earlier daily script. "
+                                     + (reason ?? "Finish disabling that first."))
+    }
+
     /// A failure after the receipt is written leaves visible evidence. Nothing is retried or rolled back.
     func enable(_ reviewed: NativeScriptApproval, home: String) throws {
+        guard identity.draft == reviewed.draft else {
+            throw NativeScriptPilotError("A script can only be enabled as its own schedule. Nothing was enabled.")
+        }
         let runner = try self.runner()
         try locked(LOCK_EX, creating: true) {
             let before = try inspect()
             guard before.canEnable else {
-                throw NativeScriptPilotError("Nothing was enabled. " + (before.explanation ?? "Disable the current script first."))
+                throw NativeScriptPilotError("Nothing was enabled. " + (before.explanation ?? "Disable this script first."))
             }
+            try checkPilotOverlap(reviewed.draft)
             guard try approval(home: home, draft: reviewed.draft, revision: reviewed.revision) == reviewed else {
                 throw NativeScriptPilotError("This draft no longer matches what you reviewed. Nothing was enabled.")
             }
@@ -328,7 +408,7 @@ struct NativeScriptPilot: Sendable {
                 if try contents(of: archive) == nil { try publish(JSONEncoder().encode(old), to: archive) }
             }
             let generation = UUID()
-            var receipt = Receipt(format: 1, owner: getuid(), label: Self.label, generation: generation, draft: reviewed.draft,
+            var receipt = Receipt(format: 1, owner: getuid(), label: identity.label, generation: generation, draft: reviewed.draft,
                                   revision: reviewed.revision, name: reviewed.name, digest: try reviewed.command.digest(),
                                   runner: runner, state: statePath(generation), prepared: false)
             try publish(JSONEncoder().encode(receipt), to: folder + "/receipt.json", replacing: before.receipt != nil)
@@ -342,8 +422,8 @@ struct NativeScriptPilot: Sendable {
             receipt.prepared = true
             try publish(JSONEncoder().encode(receipt), to: folder + "/receipt.json", replacing: true)
 
-            let agent = try launch(runner, ["agent-plist", receipt.state, Self.label])
-            guard agent.code == 0, Self.agent(Data(agent.out.utf8), matches: receipt) else {
+            let agent = try launch(runner, ["agent-plist", receipt.state, identity.label])
+            guard agent.code == 0, isAgent(Data(agent.out.utf8), for: receipt) else {
                 throw NativeScriptPilotError("The runner's launch agent was not the expected one. Nothing was registered.")
             }
             guard let directory = try Self.directory(agents, creating: true, forbidden: 0o022) else {
@@ -375,7 +455,7 @@ struct NativeScriptPilot: Sendable {
             case .different, .unknown:
                 throw NativeScriptPilotError("New runs are stopped. The registration could not be matched, so it was left in place.")
             case .exact:
-                let output = try launch(Self.launchctl, ["bootout", Self.service])
+                let output = try launch(Self.launchctl, ["bootout", service])
                 var checks = 1
                 while loadedEvidence(receipt) != .absent {
                     guard checks < 20 else {
@@ -410,9 +490,9 @@ struct NativeScriptPilot: Sendable {
         return fd
     }
 
-    /// Serializes windows and app copies. Reading never creates the folder.
+    /// Serializes windows and app copies for this job only. Reading never creates the folder.
     private func locked<T>(_ operation: Int32, creating: Bool, _ body: () throws -> T) throws -> T {
-        if creating, let parent = try Self.directory((folder as NSString).deletingLastPathComponent, creating: true, forbidden: 0o022) {
+        if creating, let parent = try Self.directory(support, creating: true, forbidden: 0o022) {
             close(parent)
         }
         guard let fd = try Self.directory(folder, creating: creating, forbidden: 0o077) else { return try body() }
@@ -420,7 +500,7 @@ struct NativeScriptPilot: Sendable {
         let deadline = Date().addingTimeInterval(lockWait)
         while flock(fd, operation | LOCK_NB) != 0 {
             guard errno == EWOULDBLOCK || errno == EINTR, Date() < deadline else {
-                throw NativeScriptPilotError("Another copy of Workspace is using the script schedule. Nothing was changed. Check again shortly.")
+                throw NativeScriptPilotError("Another copy of Workspace is using this script's schedule. Nothing was changed. Check again shortly.")
             }
             usleep(20_000)
         }
@@ -541,29 +621,55 @@ struct NativeScriptPilot: Sendable {
 
 // MARK: - Model
 
-/// One for the whole app, so windows share one status and one action at a time.
+/// One for the whole app, so windows share every job's status and one action at a time.
 @MainActor @Observable final class NativeScriptPilotModel {
     static let shared = NativeScriptPilotModel()
     enum Activity: String { case checking = "Checking…", enabling = "Enabling…", disabling = "Disabling…" }
 
     private let pilot: @Sendable () throws -> NativeScriptPilot
     private(set) var activity: Activity?
-    private(set) var snapshot: NativeScriptPilot.Snapshot?
+    /// Nil until the list of jobs has been read.
+    private(set) var jobs: [NativeScriptPilot.Entry]?
     private(set) var checked: Date?
     /// Why the last action or the last read failed.
     private(set) var message: String?
+    /// The job the last action was for. Nil after a check.
+    private(set) var subject: NativeScriptPilot.Identity?
 
     init(pilot: @escaping @Sendable () throws -> NativeScriptPilot = { try .system() }) { self.pilot = pilot }
 
     var title: String {
-        activity?.rawValue ?? snapshot?.phase.rawValue ?? (checked == nil ? "Not checked" : "Status unknown")
+        if let activity { return activity.rawValue }
+        guard let jobs else { return checked == nil ? "Not checked" : "Status unknown" }
+        let enabled = jobs.filter { [.enabled, .held].contains($0.snapshot?.phase) }.count
+        let unclear = jobs.filter { [nil, .collision, .incomplete, .stopping, .unknown].contains($0.snapshot?.phase) }.count
+        return "\(enabled) enabled" + (unclear == 0 ? "" : " · \(unclear) to check")
+    }
+
+    /// The draft's own job, unless the original pilot holds this draft.
+    /// A pilot whose draft is unknown stands in only for drafts without an active job of their own.
+    func job(for draft: UUID) -> NativeScriptPilot.Entry? {
+        let own = jobs?.first { $0.id.draft == draft }
+        guard let pilot = jobs?.first(where: { $0.id == .pilot }) else { return own }
+        let named = pilot.snapshot?.receipt?.draft == draft
+        if pilot.mayRun(draft), named || own?.snapshot?.canEnable != false { return pilot }
+        return own ?? (named ? pilot : nil)
+    }
+
+    /// Only what the last read allows. Enabling checks again.
+    func canEnable(_ draft: UUID) -> Bool {
+        guard jobs != nil else { return false }
+        guard let job = self.job(for: draft) else { return true }
+        return job.snapshot?.canEnable == true
     }
 
     /// A draft is enabled only as the exact revision in the receipt.
     func label(for row: NativeDashboardRow) -> String {
-        guard let snapshot else { return checked == nil ? "Not checked" : "Status unknown" }
-        guard let receipt = snapshot.receipt else { return snapshot.phase == .empty ?"Not enabled" : "Status unknown" }
-        guard receipt.draft == row.id else { return "Not enabled" }
+        guard jobs != nil else { return checked == nil ? "Not checked" : "Status unknown" }
+        guard let job = self.job(for: row.id) else { return "Not enabled" }
+        // Without a receipt, the original pilot could be running this draft or another.
+        guard let snapshot = job.snapshot, job.id != .pilot || snapshot.receipt != nil else { return "Status unknown" }
+        guard let receipt = snapshot.receipt else { return snapshot.phase == .empty ? "Not enabled" : snapshot.phase.rawValue }
         let title = snapshot.phase.rawValue
         return receipt.revision == row.revision ? title : "Revision \(receipt.revision): \(title)"
     }
@@ -574,32 +680,36 @@ struct NativeScriptPilot: Sendable {
         }.value
     }
 
-    @discardableResult func refresh() -> Task<Void, Never>? { perform(.checking) { _ in } }
+    @discardableResult func refresh() -> Task<Void, Never>? { perform(.checking, nil) { _ in } }
 
     @discardableResult func enable(_ approval: NativeScriptApproval, home: String) -> Task<Void, Never>? {
-        perform(.enabling) { try $0.enable(approval, home: home) }
+        let id = NativeScriptPilot.Identity(draft: approval.draft)
+        return perform(.enabling, id) { try $0.at(id).enable(approval, home: home) }
     }
 
-    @discardableResult func disable() -> Task<Void, Never>? {
-        guard let snapshot, snapshot.canDisable, let receipt = snapshot.receipt else { return nil }
-        return perform(.disabling) { try $0.disable(receipt.generation) }
+    @discardableResult func disable(_ id: NativeScriptPilot.Identity) -> Task<Void, Never>? {
+        guard let snapshot = jobs?.first(where: { $0.id == id })?.snapshot, snapshot.canDisable,
+              let receipt = snapshot.receipt else { return nil }
+        return perform(.disabling, id) { try $0.at(id).disable(receipt.generation) }
     }
 
     /// Every action ends with a fresh read, also after a failure. Nothing is retried.
-    private func perform(_ next: Activity, _ operation: @escaping @Sendable (NativeScriptPilot) throws -> Void) -> Task<Void, Never>? {
+    private func perform(_ next: Activity, _ id: NativeScriptPilot.Identity?,
+                         _ operation: @escaping @Sendable (NativeScriptPilot) throws -> Void) -> Task<Void, Never>? {
         guard activity == nil else { return nil }
         activity = next
+        subject = id
         message = nil
         return Task { [pilot] in
-            let (found, problem) = await Task.detached(priority: .userInitiated) { () -> (NativeScriptPilot.Snapshot?, String?) in
+            let (found, problem) = await Task.detached(priority: .userInitiated) { () -> ([NativeScriptPilot.Entry]?, String?) in
                 var problem: String?
                 do {
                     let current = try pilot()
                     do { try operation(current) } catch { problem = NativeScriptPilotError.text(error) }
-                    return (try current.status(), problem)
+                    return (try current.jobs(), problem)
                 } catch { return (nil, problem ?? NativeScriptPilotError.text(error)) }
             }.value
-            self.snapshot = found
+            self.jobs = found
             self.message = problem
             self.checked = Date()
             self.activity = nil
@@ -611,32 +721,22 @@ struct NativeScriptPilot: Sendable {
 
 struct NativeScriptPilotArea: View {
     let pilot: NativeScriptPilotModel
+    /// Saved drafts. Nil while the library can't be read.
+    let drafts: Set<UUID>?
 
     var body: some View {
-        let snapshot = pilot.snapshot
+        let shown = (pilot.jobs ?? []).filter { $0.snapshot?.phase != .empty }
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Label("Daily script · \(pilot.title)", systemImage: symbol).font(.headline)
+                Label("Scheduled scripts · \(pilot.title)", systemImage: "terminal").font(.headline)
                 Spacer()
                 if pilot.activity != nil { ProgressView().controlSize(.small) }
                 Button("Check status") { pilot.refresh() }
-                if snapshot?.canDisable == true {
-                    Button(snapshot?.phase == .stopping ? "Finish disabling" : "Disable") { pilot.disable() }
-                        .help("Stops new runs. A run that already started is not stopped.")
-                }
             }.disabled(pilot.activity != nil)
-            if let receipt = snapshot?.receipt {
-                Text(verbatim: "\(receipt.name) · Revision \(receipt.revision)" + (snapshot?.cadence.map { " · " + $0 } ?? ""))
-                    .help(receipt.draft.uuidString)
+            if let message = pilot.message, !shown.contains(where: { $0.id == pilot.subject }) {
+                Text(verbatim: message).foregroundStyle(.orange)
             }
-            if let snapshot, let job = snapshot.job {
-                if snapshot.phase == .enabled, let next = job.nextSlot { Text("Next: \(Self.local(next))") }
-                Text(verbatim: "Last: " + Self.outcome(job.latestRun))
-                if job.enabled && job.unhandledSlot != nil { Text("A due time has not been picked up yet.") }
-                if job.clockBehind { Text("The Mac's clock is behind the last handled run. Nothing runs until it catches up.") }
-            }
-            if let text = snapshot?.explanation { Text(verbatim: text).foregroundStyle(.secondary) }
-            if let message = pilot.message { Text(verbatim: message).foregroundStyle(.orange) }
+            if shown.count > 2 { ScrollView { list(shown) }.frame(height: 240) } else { list(shown) }
             if let date = pilot.checked {
                 Text("Checked \(date.formatted(date: .omitted, time: .standard)) · Mac local time").font(.caption).foregroundStyle(.secondary)
             }
@@ -644,11 +744,58 @@ struct NativeScriptPilotArea: View {
         .font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16).padding(.vertical, 8)
-        .accessibilityElement(children: .contain).accessibilityLabel("Daily script status")
+        .accessibilityElement(children: .contain).accessibilityLabel("Scheduled script status")
+    }
+
+    private func list(_ jobs: [NativeScriptPilot.Entry]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(jobs) { NativeScriptJobRow(pilot: pilot, job: $0, drafts: drafts) }
+        }
+    }
+}
+
+struct NativeScriptJobRow: View {
+    let pilot: NativeScriptPilotModel
+    let job: NativeScriptPilot.Entry
+    let drafts: Set<UUID>?
+
+    var body: some View {
+        let snapshot = job.snapshot
+        VStack(alignment: .leading, spacing: 4) {
+            Divider()
+            HStack {
+                Label {
+                    Text(verbatim: job.name + " · " + (snapshot?.phase ?? .unknown).rawValue)
+                } icon: { Image(systemName: symbol) }.font(.callout.bold())
+                Spacer()
+                if snapshot?.canDisable == true {
+                    let action = snapshot?.phase == .stopping ? "Finish disabling" : "Disable"
+                    Button(action) { pilot.disable(job.id) }
+                        .help("Stops new runs of this script only. A run that already started is not stopped.")
+                        .accessibilityLabel(Text(verbatim: "\(action) \(job.name)"))
+                }
+            }.disabled(pilot.activity != nil)
+            if let receipt = snapshot?.receipt {
+                let origin: String? = job.id == .pilot ? "Earlier daily script" : nil
+                Text(verbatim: ["Revision \(receipt.revision)", snapshot?.cadence, origin].compactMap { $0 }.joined(separator: " · "))
+                    .help(receipt.draft.uuidString)
+                if snapshot?.canDisable == true, let drafts, !drafts.contains(receipt.draft) {
+                    Text("Its draft isn't in this library. Deleting a draft doesn't disable the approved revision.")
+                }
+            }
+            if let snapshot, let job = snapshot.job {
+                if snapshot.phase == .enabled, let next = job.nextSlot { Text("Next: \(Self.local(next))") }
+                Text(verbatim: "Last: " + Self.outcome(job.latestRun))
+                if job.enabled && job.unhandledSlot != nil { Text("A due time has not been picked up yet.") }
+                if job.clockBehind { Text("The Mac's clock is behind the last handled run. Nothing runs until it catches up.") }
+            }
+            if let text = job.problem ?? snapshot?.explanation { Text(verbatim: text).foregroundStyle(.secondary) }
+            if let message = pilot.message, pilot.subject == job.id { Text(verbatim: message).foregroundStyle(.orange) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var symbol: String {
-        switch pilot.snapshot?.phase {
+        switch job.snapshot?.phase {
         case .enabled: return "checkmark.circle"
         case .held: return "hourglass"
         case .empty, .disabled, .stopping, .notStarted: return "pause.circle"
@@ -695,7 +842,7 @@ struct NativeScriptPilotReview: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Label("Enable daily script?", systemImage: "terminal").font(.title3.bold())
+            Label("Enable script?", systemImage: "terminal").font(.title3.bold())
                 .frame(maxWidth: .infinity, alignment: .leading).padding()
             Divider()
             ScrollView {
@@ -711,7 +858,7 @@ struct NativeScriptPilotReview: View {
                 Spacer()
                 Button(attempted ? "Close" : "Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction).disabled(attempted && pilot.activity != nil)
-                Button("Enable daily script") {
+                Button("Enable script") {
                     guard let approval, let task = pilot.enable(approval, home: request.home) else { return }
                     attempted = true
                     Task {
@@ -733,7 +880,7 @@ struct NativeScriptPilotReview: View {
         return VStack(alignment: .leading, spacing: 10) {
             Text(verbatim: approval.name).font(.title2.bold())
             Text(verbatim: "Revision \(approval.revision) · \(approval.draft.uuidString)").font(.caption.monospaced())
-            field("Runs", "Every day at \(command.time) · \(command.zone)")
+            field("Runs", "\(command.days) at \(command.time) · \(command.zone)")
             field("Executable", command.executable)
             VStack(alignment: .leading, spacing: 3) {
                 Text(command.arguments.isEmpty ? "No arguments" : "Arguments · Passed literally, without a shell").bold()
