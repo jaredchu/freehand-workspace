@@ -9,6 +9,8 @@ desktop workspace.
 
 ## Next session
 
+**Disabled catalog review.** Use synthetic inputs and preserve holds.
+
 **January 2 · [Single-owner daily script pilot](../tickets/022-native-schedules.md#single-owner-script-pilot).**
 [Schedules → Native](daily-script-scheduler.md) can review, enable and disable
 one daily script in a staged Preview. The bundled Swift runner claims before

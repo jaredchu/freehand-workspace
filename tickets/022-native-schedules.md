@@ -7,6 +7,10 @@ Scheduler, import its registry, adopt its timers or replay its history. This
 supersedes the Python handoff direction, not the existing operational holds.
 Keep originals and evidence intact. No archive or installation is implied.
 
+## Disabled catalog readiness
+
+Review complete disabled catalogs with synthetic fixtures. Preserve holds and checkpoints. No replay or implicit activation.
+
 ## Single-owner script pilot
 
 **January 2, 2027 · Initial runner.** The owner prioritized stable schedules
