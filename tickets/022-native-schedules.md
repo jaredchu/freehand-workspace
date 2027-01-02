@@ -418,6 +418,49 @@ returned accessibility class on both kinds of item rather than assuming the
 class used on creation is still in effect. No product, installation or timer
 changes.
 
+### Proposed owner reconciliation
+
+**January 2, 2027 · Design only.** On an unconfirmed enrollment, hold
+admission for its namespace. Verify the helper role, user session and
+approved namespace against trusted host records, and exclude enrolling
+writers for the duration of inspection. Before the first enrollment write,
+an authenticated, durable host record must link the exact helper-generated
+slot to the approved attempt and namespace. The stored binding must commit
+to that slot. A slot reported in an error or found by reading the store may
+help investigation, but cannot establish that link retroactively. Without
+the pre-write correlation, even a readable published binding is **unknown**.
+Neither Workspace, the ledger nor a restored backup can select the active
+namespace. The current fixture does not create this record, and there is
+no product reconciliation command.
+
+The owner may request a fresh **read-only inspection** from the authorized
+helper. Report only coarse status and the reference needed to correlate the
+attempt; never export a key or fingerprint. Keep the original signed reader,
+records, ledger and holds. If the host cannot establish the expected context
+or rule out a continuing writer, record **unknown** and stop.
+
+| Observation in the expected context | Owner disposition |
+| --- | --- |
+| Pending reservation | Stop before checking the key item. Keep the binding pending and unusable; even a known orphaned key does not authorize publishing, retrying, removing or replacing. |
+| Published binding for the pre-recorded attempt and slot; matching readable key | Verify both items' expected access group, non-sync and `WhenUnlockedThisDeviceOnly` attributes. Record only that storage was confirmed, without rewriting or admitting work. Enablement needs separate authorization and service checks. |
+| Binding absent after an unconfirmed or previously recorded enrollment | Keep the hold. Absence does not prove a failed write or that this is a new enrollment. Do not offer to initialize or infer that the old key is gone. |
+| Missing pre-write correlation, wrong attempt or namespace, bad binding or item policy, unreadable or mismatched key, denial or ambiguous read | Keep the hold and investigate access and the trusted record. Do not reinterpret an error as absence or allow fallback. |
+
+If inspection cannot resolve an attempt, stop with evidence for the owner.
+A future explicit retirement or replacement is a separate decision, not a
+retry button. It requires verified service quiescence, an authenticated
+record of the active generation that prevents stale selection, and an owner
+approval specific to the replacement. Keep the old data; do not carry forward
+permits, run a catch-up attempt, or introduce deletion as part of this
+procedure. None of those replacement controls are implemented or approved.
+
+Validate this procedure with a synthetic hold and the observed
+[fixture states](#signed-enrollment-adapter-trial) plus missing pre-write
+correlation, wrong item policy, wrong context and an unresolved writer. A
+completed inspection must show no store mutation, new
+key, grant or dispatch. Host, service and lock/logout verification remain
+separate approval gates.
+
 ## Preview helper check
 
 **December 31 · Local consistency check only.** In a trusted, staged Preview on
@@ -992,10 +1035,10 @@ one fictional agent and one script in memory. No real timer or AI was used.
 1. Build on the [signed Data Protection Keychain trial](#signed-data-protection-keychain-trial)
    for a user-session helper. The [enrollment binding](#offline-enrollment-binding)
    is modeled offline and exercised in a [signed standalone adapter](#signed-enrollment-adapter-trial).
-   Define owner reconciliation of a pending record without automatic retry
-   or replacement. Verify locked and
-   logged-out behavior and the intended service packaging
-   with separate host approval. Keep signer custody, service authentication
+   Rehearse [read-only owner reconciliation](#proposed-owner-reconciliation)
+   with synthetic state, not a recovery or reset action. Verify locked and
+   logged-out behavior and the intended service packaging with separate host
+   approval. Keep signer custody, service authentication
    and rollback checks separate. No draft key handoff to the helper,
    silent key creation on failed reads or real grants in the probe. Design
    containment and independently verifiable stop evidence for descendants. A fixture
