@@ -17,7 +17,7 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import agent, evidence, local_script, maintenance, workspace as actions
@@ -167,7 +167,8 @@ def decode_prompt(payload: bytes, job: Job) -> str:
     return prompt
 
 
-def run_job(config: Config, db: sqlite3.Connection, job: Job, slot: str, trigger: str) -> bool:
+def run_job(config: Config, db: sqlite3.Connection, job: Job, slot: str, trigger: str, *,
+            claimed: bool = False) -> bool:
     native = job.mode == "native"
     if native:
         require(job.allow_user_commands is True, "Native commands are not authorized")
@@ -185,6 +186,9 @@ def run_job(config: Config, db: sqlite3.Connection, job: Job, slot: str, trigger
     ).rowcount
     db.commit()
     if not changed:
+        if claimed:
+            # An earlier run, even a successful one, is not a result of this claim.
+            raise local_script.NotRun("the ledger already has a run for this slot")
         return True
 
     record = Milestones(db, key, started)
@@ -375,9 +379,14 @@ def run_job(config: Config, db: sqlite3.Connection, job: Job, slot: str, trigger
     return status == "succeeded"
 
 
-def execute(config: Config, job_id: str | None = None, *, now: datetime | None = None) -> int:
+def execute(config: Config, job_id: str | None = None, *, now: datetime | None = None,
+            claimed: tuple[str, datetime] | None = None) -> int:
+    """Run due jobs, or one job manually. `claimed` is private to claimed_workload: it narrows the
+    due jobs to one exact (job ID, slot), and every quiet no-op of a tick then raises NotRun.
+    """
     current = now or datetime.now(UTC)
     manual = job_id is not None
+    require(not manual or claimed is None, "A claimed slot is never a manual run")
     trigger = "manual" if manual else "scheduled"
     if manual:
         jobs = [(job, current) for job in config.jobs if job.id == job_id]
@@ -387,6 +396,10 @@ def execute(config: Config, job_id: str | None = None, *, now: datetime | None =
     else:
         jobs = [(job, slot) for job in config.jobs if job.enabled
                 and (slot := due_slot(job, current, config.zone, config.catch_up))]
+    if claimed is not None:
+        jobs = [(job, slot) for job, slot in jobs if (job.id, slot) == claimed]
+        if not jobs:
+            raise local_script.NotRun("the claimed slot is not the eligible scheduled slot of an enabled job")
     check_workspace_locations(config)
     if not jobs and not config.state_directory.exists():
         return 0
@@ -396,6 +409,8 @@ def execute(config: Config, job_id: str | None = None, *, now: datetime | None =
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            if claimed is not None:
+                raise local_script.NotRun("another run holds the runner lock") from None
             if manual:
                 print("The scheduler is busy.", file=sys.stderr)
                 return 1
@@ -407,9 +422,13 @@ def execute(config: Config, job_id: str | None = None, *, now: datetime | None =
             db.commit()
             outcomes = []
             for job, slot in jobs:
-                if not manual and (now or datetime.now(UTC)) - slot > config.catch_up:
-                    continue
-                outcomes.append(run_job(config, db, job, timestamp(slot), trigger))
+                if not manual:
+                    elapsed = (now or datetime.now(UTC)) - slot
+                    if claimed is not None and not timedelta(0) <= elapsed <= config.catch_up:
+                        raise local_script.NotRun("the catch-up window ended before launch")
+                    if elapsed > config.catch_up:
+                        continue
+                outcomes.append(run_job(config, db, job, timestamp(slot), trigger, claimed=claimed is not None))
     return 0 if all(outcomes) else 1
 
 
@@ -477,7 +496,28 @@ def main(argv: list[str] | None = None) -> int:
     cmds.add_parser("script-check", help="validate a pinned local script without running it").add_argument(
         "file", type=Path)
     cmds.add_parser("script-tick", help="run a due pinned local script once").add_argument("file", type=Path)
+    claim = cmds.add_parser(
+        "claimed-workload", allow_abbrev=False,
+        help="internal: run one slot already claimed by the native scheduler (live)",
+        description="Internal child of the native scheduler. Runs the one job and slot named by SCHEDULED_JOB and "
+                    "SCHEDULED_SLOT (UTC, YYYY-MM-DDTHH:MM:00Z) through the existing engine and ledger. "
+                    "At cutover, first review and clear any hold kept by the old registry or its jobs, then disable and "
+                    "unload the old LaunchAgent, but keep its registry entry and installed plist. This command does not "
+                    "clear holds or change launchd. It refuses unless one registry entry binds the job to these "
+                    "arguments, CONFIG defines only that job, the plist still matches, and the old agent is both "
+                    "disabled and unloaded. Of the plist environment, only PATH, FREEHAND_HOME, TZ and HOME are kept. "
+                    "Exit status: 0 this run succeeded; 1 it failed or could not be confirmed, see the job ledger; "
+                    "3 refused, workload not started; 130 stopped.")
+    claim.add_argument("kind", metavar="KIND", choices=("scheduler", "script"), help="scheduler or script")
+    claim.add_argument("legacy_label", metavar="LEGACY_LABEL", help="exact label of the paused old LaunchAgent")
+    claim.add_argument("config_file", metavar="CONFIG", help="absolute canonical path of the approved config")
+    claim.add_argument("config_sha256", metavar="CONFIG_SHA256", help="lowercase SHA-256 of the approved config")
     args = parser.parse_args(argv)
+    if args.action == "claimed-workload":
+        if args.config is not None:
+            parser.error(f"{args.action} does not use --config")
+        from . import claimed_workload  # It imports this module.
+        return claimed_workload.command(args)
     if args.action in local_script.ACTIONS:
         if args.config is not None:
             parser.error(f"{args.action} does not use --config")

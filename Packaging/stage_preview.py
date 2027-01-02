@@ -19,6 +19,8 @@ BRIDGE = 'FreehandWorkspace_ScheduleBridge.bundle'
 PYTHON = Path('/opt/homebrew/opt/python@3.14/bin/python3.14')
 MODULES = ('__init__', '__main__', 'acp', 'agent', 'config', 'draft', 'events', 'evidence',
            'health', 'local_script', 'maintenance', 'reader', 'updates', 'workspace')
+# Not in MODULES: rehearse.py also extracts that list from the 0.5.2 release, which lacks these.
+ADDED_MODULES = ('claimed_workload',)
 
 
 def copy(source, target, executable=False):
@@ -87,7 +89,7 @@ def stage(scratch: Path, output: Path) -> Path:
     subprocess.run(['/usr/bin/codesign', '--verify', '--strict', runner], check=True)
     copy(reader, resources / BRIDGE / 'schedule_snapshot.py')
     copy(ask, resources / BRIDGE / ask.name)
-    for module in MODULES:
+    for module in (*MODULES, *ADDED_MODULES):
         rel = Path('freehand_scheduler') / (module + '.py')
         copy(source / rel, engine / rel)
     (engine / '__main__.py').write_text('from freehand_scheduler.__main__ import main\nraise SystemExit(main())\n')
