@@ -15,33 +15,8 @@ struct ScheduleOverview {
     var upcoming: [Row] = []
     var enabled = 0
     var paused = 0
-    var sampled = false
-
-    init(list: ScheduleList) {
-        sampled = list.watching
-        guard let snapshot = list.snapshot else { return }
-        for job in list.jobs {
-            let detail = "\(job.kind.rawValue) · \(job.timerTitle)"
-            if job.timer == .paused { paused += 1 }
-            if job.timer == .enabled { enabled += 1 }
-            if ScheduleList.Filter.running.includes(job, watching: list.watching), let attempt = job.latest {
-                let milestone = attempt.events?.last?.stage.milestone ?? "Started"
-                running.append(Row(id: job.id, title: job.id, detail: "\(detail) · \(milestone)",
-                                   status: Self.duration(snapshot.observed - attempt.started)))
-            }
-            if ScheduleList.Filter.attention.includes(job, watching: list.watching) {
-                let status = job.configuration == .drift ? "Configuration drift" : job.evidence(watching: list.watching)
-                let issue = job.configuration == .matched ? job.failureDiagnostic?.title : job.registeredChecks
-                attention.append(Row(id: job.id, title: job.id, detail: detail + (issue.map { " · " + $0 } ?? ""), status: status))
-            }
-        }
-        upcoming = list.jobs.filter { $0.timer == .enabled && $0.configuration == .matched && $0.nextNominal != nil }
-            .sorted { ($0.nextNominal ?? 0, $0.id) < ($1.nextNominal ?? 0, $1.id) }
-            .prefix(5).map { Row(id: $0.id, title: $0.id, detail: $0.timezone, status: $0.localTime($0.nextNominal)) }
-    }
 
     init(demo: ScheduleDemo) {
-        sampled = true
         for job in demo.jobs {
             let detail = "\(job.kind) · \(job.timerLabel)"
             if job.timer == .paused { paused += 1 }
@@ -80,11 +55,7 @@ struct ScheduleDashboard: View {
                         HStack(spacing: 10) { timers }
                     }
                 }
-                if summary.sampled {
-                    section("Running now", rows: summary.running, color: .green, empty: "No confirmed runners in this sample.")
-                } else {
-                    Label("Choose Watch to check for active runners.", systemImage: "waveform.path.ecg").foregroundStyle(.secondary)
-                }
+                section("Running now", rows: summary.running, color: .green, empty: "No confirmed runners in this sample.")
                 section("Needs attention", rows: summary.attention, color: .orange, empty: "No matching jobs in this sample.")
                 section("Upcoming · nominal", rows: summary.upcoming, color: .secondary, empty: "No verified upcoming times for enabled jobs.")
                 Text("Counts overlap. Times are scheduled slots, not guaranteed starts.").font(.callout).foregroundStyle(.secondary)
@@ -93,7 +64,7 @@ struct ScheduleDashboard: View {
     }
 
     @ViewBuilder private var activity: some View {
-        metric("Running", "waveform.path.ecg", .green, summary.sampled ? summary.running.count : nil)
+        metric("Running", "waveform.path.ecg", .green, summary.running.count)
         metric("Needs attention", "exclamationmark.triangle", .orange, summary.attention.count)
     }
 
@@ -139,6 +110,7 @@ struct ScheduleDashboard: View {
 struct WatchStrip: View {
     let title: String
     let counts: String?
+    var actionTitle: String = "Stop"
     let stop: () -> Void
 
     var body: some View {
@@ -148,7 +120,7 @@ struct WatchStrip: View {
                 if let counts { Text(counts).monospacedDigit().font(.caption) }
             }
             Spacer(minLength: 2)
-            Button("Stop", action: stop).controlSize(.small)
+            Button(actionTitle, action: stop).controlSize(.small)
         }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
             .padding(.horizontal, 12).padding(.bottom, 6)
     }

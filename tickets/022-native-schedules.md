@@ -33,7 +33,7 @@ foreground script with the UI-independent Swift
 [`freehand-script-scheduler`](../docs/daily-script-scheduler.md) CLI. Do not
 make execution-key provisioning, XPC peer checks, anti-rollback or signer
 custody gates prerequisites for this path. Keep those as experiments and
-retain encrypted drafts and the separate Registered reader unchanged.
+retain encrypted drafts. The former read-only registry view has been retired.
 
 `enable` saves an exact command and time in a new private state directory.
 A wake persists one claim before launching; concurrent or repeated wakes
@@ -55,7 +55,7 @@ lock, logout, GUI quit, installation or power loss.
 
 ### Workspace controls
 
-The same runner now ships in the staged Preview. Under **Schedules → Native**,
+The same runner now ships in the staged Preview. Under **Schedules**,
 review and enable each saved daily or weekly script separately; the exact latest revision is checked
 again on confirmation. The Scheduled scripts panel shows the registered state, next
 slot and last result. Disable remains available if the draft was edited,
@@ -549,7 +549,7 @@ need separate approval.
 ## Preview helper check
 
 **December 31 · Local consistency check only.** In a trusted, staged Preview on
-macOS 14.4 or newer, **Schedules → Native → Test helper** explicitly tests one
+macOS 14.4 or newer, **Schedules → Test helper** explicitly tests one
 fixed `/bin/sleep 3`. No real schedule runs. The row is separate from the draft
 list. Nothing starts on opening the dashboard. One check per app process at a
 time, shared across tabs and windows, with no persistent result. After ten
@@ -977,7 +977,7 @@ an update; do not fall back to a draft key or weaken access controls.
 
 ## Native dashboard
 
-Local **Schedules** starts on **Native**. The [dashboard](../Sources/FreehandWorkspace/NativeDashboard.swift)
+Local **Schedules** has a single dashboard. The [dashboard](../Sources/FreehandWorkspace/NativeDashboard.swift)
 reads the latest revision of each disabled schedule in this Freehand home.
 Overview counts the visible rows by route. Use ⌘F for name, project folder
 name, type, cadence or ID. Select a row for the requested access, timeout,
@@ -996,19 +996,18 @@ separate script confirmation flow. Use UUIDs to distinguish similar entries.
   count. Navigating away drops the rows and ignores late read results. A
   pending system request may still finish. No key, store, prompt, arguments
   or complete project path is needed in the row model.
-- **Registered** keeps the previous read-only inventory, Watch and Ask.
-  Select it and choose **Read schedules** or **Watch** explicitly. Switching
-  back to **Native** stops that Watch, including Watch in Projects. Moving
-  directly from Registered to Projects still honors Watch in Projects.
-  The local dashboard does not change the separate Projects activity reader.
+- [Script monitoring](../docs/daily-script-scheduler.md#monitor-scripts) uses
+  the native runner only. Check Ask field filtering, Watch opt-in and history
+  rollover with `ScheduleAskTests`, `ScheduleInventoryTests` and `ScriptSchedulerTests`.
+  The Projects activity reader still protects saved sessions independently.
 - [Synthetic tests](../Tests/FreehandWorkspaceTests/NativeDashboardTests.swift):
   `swift test --filter NativeDashboardTests`. Use disposable homes and a fake
   Keychain. Keep provider calls and actual execution separate.
 
 ## Local disabled drafts
 
-In local **Schedules** choose **New schedule…** or **Drafts…**. No need to
-read or watch registered schedules. New libraries use [macOS Keychain](../Sources/FreehandWorkspace/NativeDraftKeychain.swift).
+In local **Schedules** choose **New schedule…** or **Drafts…**.
+New libraries use [macOS Keychain](../Sources/FreehandWorkspace/NativeDraftKeychain.swift).
 There is no passphrase setup. Project review can prepare the private folder,
 but only **Save disabled draft** creates the encrypted file and stores a key.
 Cancel before saving creates neither. Keep secrets out of drafts.

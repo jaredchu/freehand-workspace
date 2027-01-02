@@ -1,5 +1,9 @@
 # FW-019 · Scheduled runner health in Watch
 
+> Historical record. The registered inventory and its reader have been
+> retired. The UI and checks below describe the former integration, not
+> current instructions. See [native monitoring](../docs/daily-script-scheduler.md#monitor-scripts).
+
 **Source only.** Use **Schedules → Watch → Running** to find scheduled
 attempts with a sampled Python parent. **Open records** also includes attempts
 without a finish for which activity is unknown, suspended or apparently lost.

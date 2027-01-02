@@ -11,7 +11,7 @@ monitor work in Workspace without depending on an open window for execution.
 
 Verify [Native schedules](../tickets/022-native-schedules.md#schedule-checks)
 in a compact window with a new library, saved drafts and an unavailable
-library. Check that the controls for enabled scripts remain reachable.
+library. Check history, Watch and the local Ask preview without sending data.
 Browsing or saving a draft never grants execution permission. Keep conversions
 from other systems outside the product. A child exit is not proof of delivery.
 
@@ -20,9 +20,9 @@ from other systems outside the product. A child exit is not proof of delivery.
 | Surface | What is established |
 | --- | --- |
 | [Public v0.6.0](release-0.6.0.md) | December 29 source prerelease with question badges and Finder drops. No prebuilt app or native schedules in this release. |
-| [Packaged reader](../tickets/020-engine-package.md#local-workspace) | The main and Preview bundles share reader resources. [Packaging checks](verification.md#packaging-checks) do not establish live operation. |
+| [Preview package](../tickets/020-engine-package.md#local-workspace) | Preview bundles the Swift runner, Ask bridge and demo validator. [Packaging checks](verification.md#packaging-checks) do not establish live operation. |
 | [Native schedules](../tickets/022-native-schedules.md#native-dashboard) | Swift drafts, calendar, dashboard and runner in source. A bare SwiftPM build does not install the app or enable schedules. |
-| [Registered schedules](../tickets/016-schedules-view.md) | Read-only view of existing registrations. [Watch](../tickets/017-watch-schedules.md) samples history; an open ledger row alone is not evidence of liveness. |
+| [Script monitoring](daily-script-scheduler.md#monitor-scripts) | One Schedules dashboard. Watch samples script status; Ask uses a pinned sample. Projects keeps separate session safety checks. |
 | [Demo](../README.md#try-the-demo) | Generated sessions, simulated controls and sample history. Not a live connection. |
 
 ### Scheduling decisions

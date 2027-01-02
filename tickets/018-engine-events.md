@@ -1,5 +1,9 @@
 # FW-018 · Scheduler source and recorded run events
 
+> Historical record. The registered inventory and its reader have been
+> retired. The UI and checks below describe the former integration, not
+> current instructions. See [native monitoring](../docs/daily-script-scheduler.md#monitor-scripts).
+
 **Current source only.** Workspace now contains the [Python engine](../Scheduler/README.md)
 and its offline tests. Independent CLI execution stays possible. No second
 service, registration, deployment, changes to active profiles or archive step.

@@ -30,21 +30,17 @@ and verification in each ticket before closing it.
   after explicit review and confirmation.
 - [FW-021 · Ask Freehand](021-ask-freehand.md) — review a pinned sample
   before asking about a scheduled attempt or a short schedule history.
-- [FW-020 · Preview package](020-engine-package.md) — offline engine checks do not
-  register timers. The packaged script runner is a separate live capability.
-- [FW-019 · Runner health](019-runner-health.md) — distinguish the scheduled
-  parent process from an open ledger row in Watch.
-- [FW-018 · Engine events](018-engine-events.md) — headless Python source and
-  optional scheduled script and ACP milestones in Watch.
-- [FW-017 · Watch scheduled attempts](017-watch-schedules.md) — optionally sample
-  local schedule history while the sheet is open.
-- [FW-016 · Local Schedules](016-schedules-view.md) — inspect registered timers
-  on demand while idle. No job controls.
-- [FW-015 · Schedule snapshot](015-schedule-snapshot.md) — manual metadata
-  projection and Swift reader for FW-016.
-
+- [FW-020 · Preview package](020-engine-package.md) — Swift script runner,
+  demo validator and Ask bridge.
 - [FW-014 · Schedules](014-schedules-demo.md) — inspect fictional jobs and
   follow a simulated run without connecting a scheduler.
+
+## Historical registry integration
+
+The [snapshot](015-schedule-snapshot.md), [inventory](016-schedules-view.md),
+[Watch reader](017-watch-schedules.md), [events](018-engine-events.md) and
+[runner health](019-runner-health.md) describe the previous integration.
+See [script monitoring](../docs/daily-script-scheduler.md#monitor-scripts) instead.
 
 ## Released in v0.4.0
 

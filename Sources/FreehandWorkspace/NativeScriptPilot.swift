@@ -161,6 +161,11 @@ struct NativeScriptPilot: Sendable {
         let enabled, held, clockBehind: Bool
         let nextSlot, unhandledSlot: String?
         let latestRun: Run?
+        let previousRuns: [Run]?
+        var recent: [Run] {
+            guard let latestRun else { return [] }
+            return [latestRun] + (previousRuns ?? []).prefix(9)
+        }
     }
 
     enum Evidence: Equatable, Sendable { case absent, exact, different, unknown }
@@ -652,7 +657,7 @@ struct NativeScriptPilot: Sendable {
     }
 
     var title: String {
-        if let activity { return activity.rawValue }
+        if let activity, activity != .checking || jobs == nil { return activity.rawValue }
         guard let jobs else { return checked == nil ? "Not checked" : "Status unknown" }
         let enabled = jobs.filter { [.enabled, .held].contains($0.snapshot?.phase) }.count
         let unclear = unclearCount
@@ -730,12 +735,21 @@ struct NativeScriptPilot: Sendable {
     }
 }
 
+/// Per-window opt-in. Only the read-only script status is sampled, not the draft store.
+enum ScriptWatch {
+    case off, schedules, projects, stopped
+    var active: Bool { self == .schedules || self == .projects }
+    var leavingSchedules: Self { self == .projects ? .projects : .off }
+}
+
 // MARK: - Views
 
 struct NativeScriptPilotArea: View {
     let pilot: NativeScriptPilotModel
     /// Saved drafts. Nil while the library can't be read.
     let drafts: Set<UUID>?
+    @Binding var watch: ScriptWatch
+    @State private var investigation: Investigation?
 
     var body: some View {
         let shown = (pilot.jobs ?? []).filter { $0.snapshot?.phase != .empty }
@@ -747,6 +761,16 @@ struct NativeScriptPilotArea: View {
                 Button("Check status", systemImage: "arrow.clockwise") { pilot.refresh() }
                     .labelStyle(.iconOnly).help("Refresh scripts without reopening drafts")
             }.disabled(pilot.activity != nil)
+            HStack {
+                Button(watch.active ? "Stop Watch" : "Watch") {
+                    watch = watch.active ? .off : .schedules
+                }
+                if watch == .stopped {
+                    Text("Watch stopped · check status").foregroundStyle(.orange)
+                } else if watch.active {
+                    Toggle("Watch in Projects", isOn: Binding(get: { watch == .projects }, set: { watch = $0 ? .projects : .schedules }))
+                }
+            }
             if let message = pilot.message, !shown.contains(where: { $0.id == pilot.subject }) {
                 Text(verbatim: message).foregroundStyle(.orange)
             }
@@ -759,11 +783,12 @@ struct NativeScriptPilotArea: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16).padding(.vertical, 8)
         .accessibilityElement(children: .contain).accessibilityLabel("Scheduled script status")
+        .sheet(item: $investigation) { ScheduleAsk(pin: $0) }
     }
 
     private func list(_ jobs: [NativeScriptPilot.Entry]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(jobs) { NativeScriptJobRow(pilot: pilot, job: $0, drafts: drafts) }
+            ForEach(jobs) { NativeScriptJobRow(pilot: pilot, job: $0, drafts: drafts, investigation: $investigation) }
         }
     }
 }
@@ -772,6 +797,7 @@ struct NativeScriptJobRow: View {
     let pilot: NativeScriptPilotModel
     let job: NativeScriptPilot.Entry
     let drafts: Set<UUID>?
+    @Binding var investigation: Investigation?
 
     var body: some View {
         let snapshot = job.snapshot
@@ -801,6 +827,18 @@ struct NativeScriptJobRow: View {
             if let snapshot, let job = snapshot.job {
                 if snapshot.phase == .enabled, let next = job.nextSlot { Text("Next: \(Self.local(next))") }
                 Text(verbatim: "Last: " + Self.outcome(job.latestRun))
+                if job.recent.count > 1 {
+                    DisclosureGroup("Run history · this activation") {
+                        ForEach(Array(job.recent.enumerated()), id: \.offset) { _, run in
+                            Text(verbatim: Self.outcome(run)).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                if let checked = pilot.checked {
+                    Button("Ask Freehand…") {
+                        investigation = Investigation(name: self.job.name, job: job, phase: snapshot.phase, observed: checked)
+                    }
+                }
                 if job.enabled && job.unhandledSlot != nil { Text("A due time has not been picked up yet.") }
                 if job.clockBehind { Text("The Mac's clock is behind the last handled run. Nothing runs until it catches up.") }
             }

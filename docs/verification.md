@@ -11,7 +11,7 @@ the limits of offline schedule checks.
 December 2026 checks used signed builds, isolated demo launches and test
 restores of previous bundles. Installer checks covered changed-bundle and
 relaunch refusals, retention after a simulated restart, and rollback. See the
-[packaged reader procedure and rehearsal caveat](../tickets/020-engine-package.md#local-workspace).
+[Preview packaging and historical checks](../tickets/020-engine-package.md#local-workspace).
 The December 31 checks included signature and receipt verification, a read-only
 inventory comparison, fixture Read and Watch checks and 371 passing Swift
 tests. None established live scheduling or delivery.

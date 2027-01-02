@@ -6,19 +6,15 @@ import plistlib
 import re
 import stat
 import subprocess
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '0.5.2+workspace.2'
 IDENTIFIER = 'com.jaredchu.FreehandWorkspace.SchedulerPreview'
 APP = 'Freehand Workspace Preview.app'
 HELPER = 'freehand-schedule-helper'
 RUNNER = 'freehand-script-scheduler'
 BRIDGE = 'FreehandWorkspace_ScheduleBridge.bundle'
-PYTHON = Path('/opt/homebrew/opt/python@3.14/bin/python3.14')
-MODULES = ('__init__', '__main__', 'acp', 'agent', 'config', 'draft', 'events', 'evidence',
-           'health', 'local_script', 'maintenance', 'reader', 'updates', 'workspace')
+MODULES = ('__init__', 'config', 'draft')
 
 
 def copy(source, target, executable=False):
@@ -36,28 +32,18 @@ def stage(scratch: Path, output: Path) -> Path:
     parent = output.parent.stat()
     if parent.st_uid != os.getuid() or parent.st_mode & 0o077:
         raise ValueError('Use a private parent owned by the current account')
-    subprocess.run([PYTHON, '-ISB', '-c', 'import sqlite3, sys; sys.exit(not hasattr(sqlite3.Connection, "deserialize"))'],
-                   check=True)
     source = ROOT / 'Scheduler'
-    if tomllib.loads((source / 'pyproject.toml').read_text())['project']['version'] != VERSION:
-        raise ValueError('Recheck the supported reader and engine version')
     release = scratch.resolve(strict=True) / 'release'
-    reader = release / BRIDGE / 'Contents/Resources/schedule_snapshot.py'
-    if not reader.exists():
-        reader = release / BRIDGE / reader.name
-    if reader.read_bytes() != (ROOT / 'Tools/schedule_snapshot.py').read_bytes():
-        raise ValueError('Stale bridge, rebuild first')
-    # Reject builds that predate Preview support or pin another exporter. These
-    # markers are a stale-build check, not proof of source identity or trust.
+    ask = release / BRIDGE / 'Contents/Resources/schedule_ask.py'
+    if not ask.exists():
+        ask = release / BRIDGE / ask.name
     executable = (release / 'freehand-workspace').read_bytes()
-    digest = hashlib.sha256(reader.read_bytes()).hexdigest().encode()
-    if (IDENTIFIER.encode() not in executable or digest not in executable
+    if (IDENTIFIER.encode() not in executable or b'ScheduleDemoValidator' not in executable
             or b'freehand_scheduler.draft' not in executable):
-        raise ValueError('Missing Preview support or wrong exporter digest; rebuild from clean source')
+        raise ValueError('Missing Preview support or demo validator; rebuild from clean source')
     if (b'com.jaredchu.FreehandWorkspace.DailyScriptPilot' not in executable
             or b'freehand-script-scheduler agent-plist STATE LABEL' not in (release / RUNNER).read_bytes()):
         raise ValueError('Missing daily script support or runner, rebuild all release products')
-    ask = reader.with_name('schedule_ask.py')
     if (ask.read_bytes() != (ROOT / 'Tools/schedule_ask.py').read_bytes()
             or hashlib.sha256(ask.read_bytes()).hexdigest().encode() not in executable):
         raise ValueError('Stale Ask bridge, rebuild first')
@@ -66,7 +52,7 @@ def stage(scratch: Path, output: Path) -> Path:
     app = output / APP
     contents = app / 'Contents'
     resources = contents / 'Resources'
-    engine = resources / 'Scheduler'
+    engine = resources / 'ScheduleDemoValidator'
     copy(release / 'freehand-workspace', contents / 'MacOS/freehand-workspace', True)
     # Trusted, single-architecture Release build. Pin the final signed code directory,
     # not the temporary linker signature. Ad hoc signing does not attest a publisher.
@@ -85,15 +71,10 @@ def stage(scratch: Path, output: Path) -> Path:
     subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', '--options', 'runtime',
                     '--identifier', IDENTIFIER + '.ScriptScheduler', runner], check=True)
     subprocess.run(['/usr/bin/codesign', '--verify', '--strict', runner], check=True)
-    copy(reader, resources / BRIDGE / 'schedule_snapshot.py')
     copy(ask, resources / BRIDGE / ask.name)
     for module in MODULES:
         rel = Path('freehand_scheduler') / (module + '.py')
         copy(source / rel, engine / rel)
-    (engine / '__main__.py').write_text('from freehand_scheduler.__main__ import main\nraise SystemExit(main())\n')
-    metadata = engine / f'freehand_scheduler-{VERSION}.dist-info'
-    metadata.mkdir()
-    (metadata / 'METADATA').write_text(f'Metadata-Version: 2.1\nName: freehand-scheduler\nVersion: {VERSION}\n\n')
     copy(source / 'LICENSE', engine / 'LICENSE')
     copy(ROOT / 'LICENSE', resources / 'LICENSE')
     copy(ROOT / 'docs/kitty-adwaita-LICENSE.txt', resources / 'kitty-adwaita-LICENSE.txt')

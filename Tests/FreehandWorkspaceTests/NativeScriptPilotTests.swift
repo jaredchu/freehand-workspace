@@ -244,7 +244,7 @@ final class NativeScriptPilotTests: XCTestCase {
                 return mode == "empty" ? [] : rows
             }
             let pilot = NativeScriptPilotModel { mac.pilot }
-            let view = NativeScheduleDetail(dashboard: dashboard, store: store, draftRoute: .constant(nil), pilot: pilot)
+            let view = NativeScheduleDetail(dashboard: dashboard, store: store, draftRoute: .constant(nil), pilot: pilot, watch: .constant(.off))
             let host = NSHostingView(rootView: view)
             host.sizingOptions = []
             let window = NSWindow(contentRect: .init(x: -6000, y: -6000, width: 420, height: 340),

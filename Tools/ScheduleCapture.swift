@@ -3,58 +3,14 @@ import Darwin
 import Foundation
 import FreehandCore
 
-/// One operator-requested snapshot. Never search PATH, run a shell, or accept a job command.
+/// Demo validation and explicit Ask requests. Never search PATH, run a shell, or accept a job command.
 public enum ScheduleCapture {
     public enum Failure: Error { case missingRuntime, missingResource, timeout, failed }
 
-    static let workspaceID = "com.jaredchu.FreehandWorkspace"
     public static let previewID = "com.jaredchu.FreehandWorkspace.SchedulerPreview"
     public static var isPreview: Bool { Bundle.main.bundleIdentifier == previewID }
 
-    // Select by identity, not file presence: a damaged app must not fall back to uv.
-    static func usesPackagedReader(_ identifier: String?) -> Bool {
-        identifier == workspaceID || identifier == previewID
-    }
-    public static var hasPackagedReader: Bool { usesPackagedReader(Bundle.main.bundleIdentifier) }
     static let packagedPython = "/opt/homebrew/opt/python@3.14/bin/python3.14"
-
-    public static func read(watch: Bool = false) async throws -> ScheduleSnapshot {
-        let worker = Task.detached(priority: .userInitiated) {
-            let home = FileManager.default.homeDirectoryForCurrentUser.path
-            let data = try capture(home: home, bundle: .main, watch: watch)
-            return try ScheduleSnapshot.read(data, now: Date())
-        }
-        return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-    }
-
-    // Both local apps read from trusted app resources, never the installed uv tool.
-    // -I -S ignores the cwd, environment, user site and system site packages.
-    static func capture(home: String, bundle: Bundle, watch: Bool) throws -> Data {
-        let packaged = usesPackagedReader(bundle.bundleIdentifier)
-        let python = packaged ? packagedPython : home + "/.local/share/uv/tools/freehand-scheduler/bin/python3"
-        guard FileManager.default.isExecutableFile(atPath: python) else { throw Failure.missingRuntime }
-        var arguments: [String]
-        if packaged {
-            guard let resources = bundle.resourceURL else { throw Failure.missingResource }
-            let engine = resources.appendingPathComponent("Scheduler")
-            guard FileManager.default.fileExists(atPath: engine.appendingPathComponent("freehand_scheduler/__init__.py").path) else {
-                throw Failure.missingResource
-            }
-            let script = try exporter(roots: [resources])
-            arguments = ["-ISB", "-c", "import sys; sys.path.append(sys.argv.pop(1))\n" + script, engine.path]
-        } else {
-            arguments = ["-IB", "-c", try exporter()]
-        }
-        if watch { arguments.append("--watch-sample") }
-        return try run(executable: python, arguments: arguments, home: home)
-    }
-
-    // Do not use Bundle.module's fatal missing-resource fallback in a repackaged app.
-    // Run the checked bytes, not a path that could be replaced between check and exec.
-    static func exporter(roots: [URL?] = [Bundle.main.resourceURL,
-                                          Bundle.main.executableURL?.deletingLastPathComponent()]) throws -> String {
-        try checkedScript(roots, "schedule_snapshot.py", "40a8f011e7e84fa756f532d929e6409925008bb7ad665047f4328a7c7e3d7679")
-    }
 
     private static func checkedScript(_ roots: [URL?], _ name: String, _ digest: String) throws -> String {
         let bundle = "FreehandWorkspace_ScheduleBridge.bundle"
@@ -79,7 +35,7 @@ public enum ScheduleCapture {
         throw Failure.missingResource
     }
 
-    /// Only the staged Preview ships a matching engine. Never use the installed scheduler.
+    /// Only the staged Preview ships the demo validator. Never use the installed scheduler.
     public static func checkDraft(_ input: Data) async throws -> Data {
         guard isPreview, let resources = Bundle.main.resourceURL else { throw Failure.missingResource }
         let worker = Task.detached(priority: .userInitiated) { try checkDraft(input, resources: resources) }
@@ -87,7 +43,7 @@ public enum ScheduleCapture {
     }
 
     static func checkDraft(_ input: Data, resources: URL) throws -> Data {
-        let engine = resources.appendingPathComponent("Scheduler")
+        let engine = resources.appendingPathComponent("ScheduleDemoValidator")
         let check = "import sys; sys.path.append(sys.argv[1]); from freehand_scheduler.draft import main; main()"
         return try run(executable: packagedPython, arguments: ["-ISB", "-c", check, engine.path],
                        home: "/__workspace_sample__", timeout: .seconds(5), input: input)
@@ -181,7 +137,7 @@ public enum ScheduleCapture {
         var reaped = false
         defer {
             // Ask can be unwinding a temporary request or updating ChatGPT credentials.
-            // Give it bounded cleanup time; retain the immediate stop for snapshots.
+            // Give it bounded cleanup time; retain the immediate stop for demo validation.
             if !reaped, input != nil {
                 kill(-pid, SIGTERM)
                 for _ in 0..<50 {
@@ -205,7 +161,7 @@ public enum ScheduleCapture {
             guard ContinuousClock.now < deadline else { throw Failure.timeout }
             let count = Darwin.read(fds[0], &bytes, bytes.count)
             if count > 0 {
-                guard output.count + count <= 128 * 1024 else { throw ScheduleSnapshot.Failure.invalid }
+                guard output.count + count <= 128 * 1024 else { throw Failure.failed }
                 output.append(contentsOf: bytes.prefix(count))
                 continue
             }
@@ -214,7 +170,6 @@ public enum ScheduleCapture {
                 let result = waitpid(pid, &status, WNOHANG)
                 if result == pid {
                     reaped = true
-                    if status == 2 << 8 { throw ScheduleSnapshot.Failure.incompatible }
                     guard status == 0 else { throw Failure.failed }
                     return output
                 }

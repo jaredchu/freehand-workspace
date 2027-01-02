@@ -6,8 +6,8 @@ import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import config, local_script
-from .__main__ import decode_prompt
+from . import config
+from .config import decode_prompt
 from .config import WEEKDAYS, require
 
 ROOT = Path('/__workspace_sample__')  # virtual only
@@ -47,7 +47,7 @@ def validate(request: dict) -> dict:
         zone, grace = parsed.zone, parsed.catch_up
         details = dict(kind='agent', model=job.model, effort=job.effort, reads=list(job.read_files))
     else:
-        job = local_script.parse(raw, path)
+        job = config.parse_script(raw, path)
         require(not job.enabled and not job.allow_script and not job.arguments and job.sha256 == digest,
                 'Unexpected script permissions or digest')
         name = job.script.stem
@@ -56,10 +56,10 @@ def validate(request: dict) -> dict:
         zone, grace = job.zone, job.grace
         details = dict(kind='script', script=name, allowScript=job.allow_script)
 
-    calendar = local_script.Entry(job.id, 'draft', zone, job.weekdays, job.at, grace)
+    calendar = config.Entry(job.id, 'draft', zone, job.weekdays, job.at, grace)
     slots = []
     for _ in range(3):
-        now = local_script.next_slot(calendar, now)
+        now = config.next_slot(calendar, now)
         require(now is not None, 'No upcoming slot')
         slots.append(int(now.timestamp()))
     return dict(project=project, id=job.id, enabled=job.enabled, at=job.at.strftime('%H:%M'),

@@ -23,7 +23,7 @@ from pathlib import Path
 from . import agent, evidence, local_script, maintenance, workspace as actions
 from .acp import ACP, ACPError
 from .events import Milestones, Stage
-from .config import JOB_ID, Config, Job, due_slot, read_config, require
+from .config import PROMPT_LIMIT, decode_prompt, JOB_ID, Config, Job, due_slot, read_config, require
 from .updates import UpdateFailure, open_workspace
 
 SUPPORTED_VERSIONS = ("freehand 0.1.5", "freehand 0.1.6", "freehand 0.2.0")
@@ -145,7 +145,6 @@ def freehand_environment(config: Config, guard: Path | None, *, writing: bool) -
     return env
 
 
-PROMPT_LIMIT = 64 * 1024
 
 
 def read_prompt(config: Config, job: Job) -> str:
@@ -155,16 +154,6 @@ def read_prompt(config: Config, job: Job) -> str:
         require(stat.S_ISREG(os.fstat(source.fileno()).st_mode), f"{job.id}: prompt must be a regular file")
         payload = source.read(PROMPT_LIMIT + 1)
     return decode_prompt(payload, job)
-
-
-def decode_prompt(payload: bytes, job: Job) -> str:
-    require(len(payload) <= PROMPT_LIMIT, f"{job.id}: prompt exceeds 64 KiB")
-    if job.mode == "native":
-        require(hashlib.sha256(payload).hexdigest() == job.prompt_sha256,
-                f"{job.id}: native prompt does not match approved SHA-256")
-    prompt = payload.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").strip()
-    require(bool(prompt), f"{job.id}: prompt is empty")
-    return prompt
 
 
 def run_job(config: Config, db: sqlite3.Connection, job: Job, slot: str, trigger: str) -> bool:

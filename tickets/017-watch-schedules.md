@@ -1,5 +1,9 @@
 # FW-017 · Watch scheduled attempts
 
+> Historical record. The registered inventory and its reader have been
+> retired. The UI and checks below describe the former integration, not
+> current instructions. See [native monitoring](../docs/daily-script-scheduler.md#monitor-scripts).
+
 **Current source, not v0.6.0.** In local Workspace open
 **Schedules → Watch** to follow this account's registered timers, across
 projects and profiles. Opening the tab alone still reads nothing. Keep the
@@ -68,7 +72,7 @@ Watch only inspects history for verified configurations with an unambiguous
 paused or enabled registration; it rechecks the timer and registry. These
 checks do not give an atomic view across jobs or prevent changes after sampling.
 
-For scripts and scheduler jobs, the [exporter](../Tools/schedule_snapshot.py)
+For scripts and scheduler jobs, the exporter
 reads a bounded copy of each ledger into the trusted short-lived Python process.
 The image can include sensitive report and error bytes. SQLite queries that
 copy in memory; the app gets only bounded metadata, including a session-present

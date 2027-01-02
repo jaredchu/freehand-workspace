@@ -1,8 +1,6 @@
 import FreehandCore
 import SwiftUI
 
-enum ScheduleSource { case native, registered }
-
 /// Do not retain the decrypted store, project paths, command lines or prompts in navigation state.
 struct NativeDashboardRow: Identifiable, Equatable, Sendable {
     let id: UUID
@@ -129,7 +127,7 @@ struct NativeScheduleSidebar: View {
                     Text(verbatim: pilot.label(for: row)).font(.callout)
                     Text(verbatim: row.cadence).font(.caption).foregroundStyle(.secondary)
                 }.padding(.vertical, 4).tag(row.id)
-            }.listStyle(.sidebar).accessibilityLabel("Native schedules")
+            }.listStyle(.sidebar).accessibilityLabel("Schedules")
         }
     }
 }
@@ -147,6 +145,7 @@ struct NativeScheduleDetail: View {
     }
 
     var pilot: NativeScriptPilotModel = .shared
+    @Binding var watch: ScriptWatch
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -177,7 +176,7 @@ struct NativeScheduleDetail: View {
                     VStack(spacing: 0) {
                         contents.frame(maxWidth: .infinity).padding(.vertical, 12).id("draft-content")
                         Divider()
-                        NativeScriptPilotArea(pilot: pilot, drafts: savedDrafts).id("script-status")
+                        NativeScriptPilotArea(pilot: pilot, drafts: savedDrafts, watch: $watch).id("script-status")
                         HelperCheckRow()
                     }
                 }

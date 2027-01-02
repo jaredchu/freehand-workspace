@@ -1,4 +1,4 @@
-# Workspace scheduler engine
+# Scheduler reference source
 
 Headless Python 3.11+ source, imported under the [MIT license](LICENSE) from
 [Freehand Scheduler 0.5.2](https://github.com/jaredchu/freehand-scheduler/tree/ac1b814e27483dc87d17b214afcd2690f5fc023e).
@@ -13,7 +13,7 @@ The [offline confirmation tests](../tickets/014-schedules-demo.md#offline-engine
 exercise the toggle functions with simulated launchd. They do not enable
 controls in the app or add a registry command.
 
-For the optional local app bundle and cross-version ledger checks, see
+Workspace uses Swift for scheduling. Only the demo validator subset ships in
 [Preview packaging](../tickets/020-engine-package.md).
 
 From this directory, in a disposable environment without real profiles:

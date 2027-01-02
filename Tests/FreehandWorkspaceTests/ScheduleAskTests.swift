@@ -4,43 +4,30 @@ import FreehandCore
 @testable import FreehandWorkspace
 
 final class ScheduleAskTests: XCTestCase {
-    private func snapshot(_ result: String = "failed", old: Int = 500) throws -> ScheduleSnapshot {
-        let data = """
-        {"schema":1,"observed":1000,"jobs":[{"id":"private-job","kind":"script","timezone":"Etc/UTC",
-         "at":"09:00","graceMinutes":10,"weekdays":[2],"nominal":999,"history":"recorded","configuration":"matched",
-         "loaded":false,"disabled":true,"latest":{"slot":700,"started":710,"finished":720,"status":"\(result)",
-         "events":[{"stage":"scriptVerified","at":711}],"report":"private-payload"},
-         "previous":[{"slot":\(old),"started":705,"finished":706,"status":"succeeded"}]}]}
-        """
-        return try ScheduleSnapshot.read(Data(data.utf8), now: Date(timeIntervalSince1970: 1000))
-    }
-
-    func testPinnedRunDoesNotFollowNewSampleOrLeakOtherEvidence() throws {
-        var list = ScheduleList()
-        list.replace(try snapshot())
-        let pin = Investigation(job: try XCTUnwrap(list.selected), observed: 1000)
-        list.replace(try snapshot("succeeded"))
+    func testPinnedRunAndScheduleExcludeFreeTextAndInvalidTimes() throws {
+        let data = #"""
+        {"enabled":true,"held":false,"clockBehind":false,"nextSlot":"private path",
+         "latestRun":{"slot":"2027-01-02T09:00:00Z","result":"failed","exitCode":2,"detail":"private command"},
+         "previousRuns":[{"slot":"private folder","result":"private result","finishedAt":"private raw error"},
+                         {"slot":"2026-12-31T09:00:00Z","result":"succeeded"}]}
+        """#
+        let job = try JSONDecoder().decode(NativeScriptPilot.Job.self, from: Data(data.utf8))
+        let pin = Investigation(name: "private name", job: job, phase: .enabled, observed: Date())
         let run = try XCTUnwrap(pin.evidence(.run))
-        XCTAssertTrue(run.contains("failed") && run.contains("scriptVerified"))
-        XCTAssertFalse(run.contains("succeeded") || run.contains("private") || run.contains("Paused"))
+        XCTAssertTrue(run.contains("2027-01-02T09:00:00Z") && run.contains("failed · exit 2"))
+        XCTAssertFalse(run.contains("private") || run.contains("succeeded"))
         let schedule = try XCTUnwrap(pin.evidence(.schedule))
-        XCTAssertTrue(schedule.contains("succeeded") && schedule.contains("failed") && schedule.contains("Not proof"))
+        XCTAssertTrue(schedule.contains("succeeded") && schedule.contains("failed"))
         XCTAssertFalse(schedule.contains("private"))
-        XCTAssertThrowsError(try snapshot(old: 700))
     }
 
-    func testReceiptAloneCannotBeQuestionedAsRun() throws {
-        let data = """
-        {"schema":1,"observed":1000,"jobs":[{"id":"example","kind":"local-timer","timezone":"Etc/UTC",
-         "at":"09:00","graceMinutes":10,"weekdays":[0],"nominal":999,"history":"published","configuration":"matched"}]}
-        """
-        let snapshot = try ScheduleSnapshot.read(Data(data.utf8), now: Date(timeIntervalSince1970: 1000))
-        let pin = Investigation(job: try XCTUnwrap(snapshot.jobs.first), observed: snapshot.observed)
+    func testNoRunOrHistoryInEarlierStatus() throws {
+        let data = #"{"enabled":false,"held":false,"clockBehind":false}"#
+        let job = try JSONDecoder().decode(NativeScriptPilot.Job.self, from: Data(data.utf8))
+        let pin = Investigation(name: "private", job: job, phase: .disabled, observed: Date())
         XCTAssertEqual(pin.scopes, [.schedule])
         XCTAssertNil(pin.evidence(.run))
-        let evidence = try XCTUnwrap(pin.evidence(.schedule))
-        XCTAssertTrue(evidence.contains("Receipt present"))
-        XCTAssertFalse(evidence.contains("Recent scheduled attempts"))
+        XCTAssertTrue(try XCTUnwrap(pin.evidence(.schedule)).contains("Disabled"))
     }
 
     func testBoundedPreviewAndSeparateConversations() throws {

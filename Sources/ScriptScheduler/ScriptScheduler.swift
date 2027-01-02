@@ -236,6 +236,21 @@ struct State: Codable, Equatable {
     /// Slots at or before this time are never considered again, whatever the clock does.
     var handledThrough: Int64
     var latest: Run?
+    // Optional for earlier files. Only latest and handledThrough govern claims.
+    var previous: [Run]?
+
+    mutating func recordClaim(_ run: Run) {
+        // A pre-history activation with a recorded slot stays latest-only.
+        // Start the history marker at the first claim, not when reading old state.
+        if latest == nil {
+            previous = []
+        } else if var last = latest, let prior = previous {
+            last.detail = nil // Do not retain free-form diagnostic text in history.
+            previous = [last] + prior.prefix(8)
+        }
+        latest = run
+        handledThrough = run.slot
+    }
 
     init(plan: Plan, enabledAt: Int64, handledThrough: Int64) {
         format = plan.stateFormat
@@ -251,6 +266,13 @@ struct State: Codable, Equatable {
     /// So is a format that does not match the plan, in either direction.
     func validate() throws {
         try plan.validate()
+        var before = handledThrough
+        guard (previous?.count ?? 0) <= 9 else { throw SchedulerError("inconsistent history") }
+        for run in previous ?? [] {
+            guard run.valid, run.outcome != nil, run.slot < before, run.slot > enabledAt,
+                  run.detail == nil else { throw SchedulerError("inconsistent history") }
+            before = run.slot
+        }
         guard format == plan.stateFormat, Scheduler.clockRange.contains(enabledAt), enabled == (disabledAt == nil),
               latest?.valid != false, handledThrough == latest?.slot ?? enabledAt,
               latest == nil || handledThrough > enabledAt, Scheduler.clockRange.contains(handledThrough) else {
@@ -484,8 +506,7 @@ struct Scheduler {
                 run.finishedAt = time
                 run.detail = "First seen \(time - slot) seconds after the slot. The limit is \(state.plan.graceSeconds). Not run."
             }
-            state.latest = run
-            state.handledThrough = slot
+            state.recordClaim(run)
             try directory.publish(state)
             if run.outcome == nil { claimed = (run, state.plan) }
             return .recorded(run)
@@ -665,6 +686,7 @@ struct StatusReport: Codable, Equatable {
     let unhandledSlot: String?
     let clockBehind: Bool
     let latestRun: RunReport?
+    let previousRuns: [RunReport]
 
     init(_ state: State, now: Int64) {
         enabled = state.enabled
@@ -674,6 +696,7 @@ struct StatusReport: Codable, Equatable {
         disabledAt = state.disabledAt.map(timestamp)
         clockBehind = now < state.handledThrough
         latestRun = state.latest.map(RunReport.init)
+        previousRuns = (state.previous ?? []).map(RunReport.init)
         let active = state.enabled && !state.held
         nextSlot = !active ? nil : state.plan.schedule?
             .nextThree(after: Date(timeIntervalSince1970: Double(now)),

@@ -84,7 +84,7 @@ Quit with **⌘Q** before switching to local mode.
 ## Run a daily script
 
 In a staged **Freehand Workspace Preview** on the internal disk, go to
-**Schedules → Native**, choose a daily or weekly Script draft, and select **Review and
+**Schedules**, choose a daily or weekly Script draft, and select **Review and
 enable…**. Manage each script independently. Check its next slot and
 last result in Workspace; the app can be closed between runs. See the
 [setup and limits](docs/daily-script-scheduler.md). Existing timers are not
@@ -93,36 +93,28 @@ imported, and a bare source build cannot enable a schedule.
 ## Browse and resume local sessions
 
 In current source (not v0.6.0), **Projects** and **Schedules** are tabs at
-the top of the local sidebar. **Schedules → Native** opens the
+the top of the local sidebar. **Schedules** opens the
 [native dashboard](tickets/022-native-schedules.md#native-dashboard) for saved
 drafts. Select a row to see its calendar and choose **Scripts** to check
 the enabled revision.
 Requested access is not granted access. Refresh after a save
-from another process. **Registered** is a separate read-only view of existing
-registrations. Switching to Native stops registered Watch. Use ⌘F to search. Ask your assistant to [propose a disabled schedule](tickets/022-native-schedules.md#prompt-first-cli)
+from another process. Use ⌘F to search. Ask your assistant to [propose a disabled schedule](tickets/022-native-schedules.md#prompt-first-cli)
 through the native CLI, then review it in the separate local window. No chat
 integration is installed automatically. For manual fallback choose **New schedule…**
-or **Drafts…** without reading registered schedules. The [native draft library](tickets/022-native-schedules.md#local-disabled-drafts)
+or **Drafts…**. The [native draft library](tickets/022-native-schedules.md#local-disabled-drafts)
 uses macOS Keychain on first save, not a separate passphrase or Python.
 Existing passphrase libraries still need their original passphrase. Saving or
 browsing never starts a job. In a staged Preview on macOS 14.4+, **Test helper**
 checks the [bundled Swift helper](tickets/022-native-schedules.md#preview-helper-check)
 with a three-second sleep only. It does not test or execute the selected draft.
 
-For **Schedules → Registered**, [check the prerequisites](tickets/016-schedules-view.md#operational-boundary)
-for the trusted runtime (uv Scheduler 0.5.2 in `swift run`, Homebrew Python
-3.14 in [packaged local apps](tickets/020-engine-package.md#local-workspace)). Choose **Read schedules** once while idle, or
-[Watch](tickets/017-watch-schedules.md) to follow a run timeline. Returning to
-Projects stops Watch unless you enable [Watch in Projects](tickets/017-watch-schedules.md#overview-and-background-watch).
-An open record does not prove a process is still running.
-The [headless engine source](Scheduler/README.md) adds [run events](tickets/018-engine-events.md)
-and [runner status](tickets/019-runner-health.md) for new scheduled attempts;
-building Workspace does not transfer or change existing timers.
-An optional [local Preview package](tickets/020-engine-package.md) includes
-the engine source for isolated handoff tests and needs Homebrew Python 3.14.
+Under **Scripts**, choose **Watch** to refresh script status without reopening
+saved drafts. Returning to Projects stops Watch unless you select **Watch in
+Projects**. Pending means no result was recorded, not necessarily a live process.
+See [script history and limits](docs/daily-script-scheduler.md#monitor-scripts).
 
 [Ask Freehand](tickets/021-ask-freehand.md) pins the selected sample. Review
-one scheduled attempt or up to four outcomes. Only **Send to OpenAI** uses
+the latest slot or up to ten records from this activation. Only **Send to OpenAI** uses
 the active Freehand profile’s ChatGPT login and quota (uv Freehand 0.2.0,
 including in Preview). Check sharing permissions and keep secrets out of your
 question. No tools or job changes. Closing Ask discards the conversation.

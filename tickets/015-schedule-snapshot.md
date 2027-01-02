@@ -1,15 +1,19 @@
 # FW-015 · Read-only schedule snapshot
 
+> Historical record. The registered inventory and its reader have been
+> retired. The UI and checks below describe the former integration, not
+> current instructions. See [native monitoring](../docs/daily-script-scheduler.md#monitor-scripts).
+
 **Source prototype, now used by [FW-016](016-schedules-view.md), not a release.** Keep [the demo](014-schedules-demo.md)
 fictional. This is a manual bridge from a trusted, installed Freehand Scheduler
-0.5.2 to [FreehandCore](../Sources/FreehandCore/ScheduleSnapshot.swift), not a
+0.5.2 to FreehandCore, not a
 new agent, polling service or control path. The existing session badges do not
 use this contract. No project assignment, raw diagnostics, session links, live
 progress, delivery verification or execution controls in v1.
 
 ## Capture boundary
 
-Only an authorized operator should run [the exporter](../Tools/schedule_snapshot.py).
+Only an authorized operator should run the exporter.
 Use the trusted Python 3.11+ interpreter in the exact Scheduler environment,
 with `-IB` and the script as its only input. The script takes no arguments.
 It checks the installed distribution version, uses its private `local_script`
@@ -73,14 +77,14 @@ unfamiliar errors and ambiguous matches leave the outcome intact without a reaso
 Never copy paths, identifiers from the error, raw messages or reports into the payload.
 A category summarizes what was recorded, not independent proof of cause.
 See [the UI](016-schedules-view.md#diagnostics) and the
-[decoder](../Sources/FreehandCore/ScheduleSnapshot.swift).
+decoder.
 
 ## Offline checks
 
 Run `python3 -IB -m unittest discover -s Tools -p 'test_schedule_snapshot.py'`
-and `swift test --filter ScheduleSnapshotTests`. The [Python tests](../Tools/test_schedule_snapshot.py)
+and `swift test --filter ScheduleSnapshotTests`. The Python tests
 use synthetic SQLite files, a fake inventory and validation functions from
 this checkout’s Scheduler. They do not run jobs. The generic `Invalid input:`
 pattern uses synthetic text, not a verified engine-specific error producer.
-[Swift tests](../Tests/FreehandCoreTests/ScheduleSnapshotTests.swift)
+Swift tests
 exercise the decoding and evidence rules. Neither test suite needs a registered timer.

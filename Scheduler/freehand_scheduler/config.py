@@ -1,6 +1,7 @@
 """Read TOML job definitions and calculate local calendar occurrences."""
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import tomllib
@@ -291,3 +292,129 @@ def due_slot(job: Job, now: datetime, zone: ZoneInfo, grace: timedelta) -> datet
         if now - grace <= slot <= now:
             return slot
     return None
+
+
+PROMPT_LIMIT = 64 * 1024
+
+
+def decode_prompt(payload: bytes, job: Job) -> str:
+    require(len(payload) <= PROMPT_LIMIT, f"{job.id}: prompt exceeds 64 KiB")
+    if job.mode == "native":
+        require(hashlib.sha256(payload).hexdigest() == job.prompt_sha256,
+                f"{job.id}: native prompt does not match approved SHA-256")
+    prompt = payload.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").strip()
+    require(bool(prompt), f"{job.id}: prompt is empty")
+    return prompt
+
+
+MAX_TIMEOUT = 12 * 3600
+FIELDS = {"id", "enabled", "allow_script", "script", "arguments", "sha256",
+          "timezone", "weekdays", "at", "grace_minutes", "timeout_seconds"}
+
+
+@dataclass(frozen=True)
+class ScriptJob:
+    path: Path
+    id: str
+    enabled: bool
+    allow_script: bool
+    script: Path
+    arguments: tuple[str, ...]
+    sha256: str
+    zone: ZoneInfo
+    weekdays: tuple[int, ...]
+    at: time
+    grace: timedelta
+    timeout_seconds: int
+
+    def calendar_job(self) -> Job:
+        """Adapt to config.Job so the scheduler's due_slot rules are reused unchanged."""
+        return Job(self.id, self.at, self.weekdays, Path("."), Path("."), self.enabled, 1)
+
+    @property
+    def state_directory(self) -> Path:
+        return self.path.parent / ".local-script-state" / self.id
+
+
+def parse_script(payload: bytes, path: Path) -> ScriptJob:
+    try:
+        cfg = tomllib.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        raise ValueError("Local script config is not valid UTF-8 TOML") from None
+    unknown = cfg.keys() - FIELDS
+    require(not unknown, f"Unknown local script keys: {', '.join(sorted(unknown))}")
+    missing = (FIELDS - {"arguments"}) - cfg.keys()
+    require(not missing, f"Missing local script keys: {', '.join(sorted(missing))}")
+    ident = cfg["id"]
+    require(isinstance(ident, str) and bool(JOB_ID.fullmatch(ident)), "Invalid local script id")
+    enabled, allowed = cfg["enabled"], cfg["allow_script"]
+    require(type(enabled) is bool and type(allowed) is bool, f"{ident}: enabled and allow_script must be booleans")
+    require(not enabled or allowed, f"{ident}: enabled local scripts require allow_script = true")
+    script = cfg["script"]
+    require(isinstance(script, str) and Path(script).is_absolute() and "\x00" not in script,
+            f"{ident}: script must be an absolute path")
+    arguments = cfg.get("arguments", [])
+    require(isinstance(arguments, list) and len(arguments) <= 32
+            and all(isinstance(a, str) and "\x00" not in a and len(a) <= 4096 for a in arguments),
+            f"{ident}: arguments must be at most 32 literal strings")
+    digest = cfg["sha256"]
+    require(isinstance(digest, str) and bool(re.fullmatch(r"[a-f0-9]{64}", digest)), f"{ident}: invalid sha256")
+    zone = cfg["timezone"]
+    require(isinstance(zone, str) and bool(ZONE_NAME.fullmatch(zone)), f"{ident}: invalid timezone")
+    try:
+        zone_info = ZoneInfo(zone)
+    except (KeyError, ValueError, OSError):
+        raise ValueError(f"{ident}: unknown timezone") from None
+    days = cfg["weekdays"]
+    require(isinstance(days, list) and bool(days) and all(d in WEEKDAYS for d in days) and len(set(days)) == len(days),
+            f"{ident}: weekdays must use mon through sun")
+    at = cfg["at"]
+    require(isinstance(at, str) and bool(HHMM.fullmatch(at)), f"{ident}: at must be HH:MM")
+    grace, timeout = cfg["grace_minutes"], cfg["timeout_seconds"]
+    require(type(grace) is int and 1 <= grace <= 60, f"{ident}: grace_minutes must be 1–60")
+    require(type(timeout) is int and 1 <= timeout <= MAX_TIMEOUT, f"{ident}: timeout_seconds must be 1–{MAX_TIMEOUT}")
+    return ScriptJob(path, ident, enabled, allowed, Path(script), tuple(arguments), digest, zone_info,
+                     tuple(sorted(WEEKDAYS.index(d) for d in days)), time.fromisoformat(at),
+                     timedelta(minutes=grace), timeout)
+
+
+LABEL_PREFIX = "io.freehand-scheduler."
+
+
+@dataclass(frozen=True)
+class Entry:
+    id: str
+    kind: str
+    zone: ZoneInfo
+    weekdays: tuple[int, ...]
+    at: time
+    catch_up: timedelta = timedelta(0)
+    plist_sha256: str | None = None
+    config: Path | None = None
+    config_sha256: str | None = None
+    report_directory: Path | None = None
+    label_suffix: str | None = None
+
+    @property
+    def label(self) -> str:
+        return LABEL_PREFIX + (self.label_suffix or self.id)
+
+    def calendar_job(self) -> Job:
+        return Job(self.id, self.at, self.weekdays, Path("."), Path("."), True, 1)
+
+
+def nominal_slots(entry: Entry, now: datetime, step: int):
+    today = now.astimezone(entry.zone).date()
+    # A weekly wall time may not exist on the spring-forward date. Include day 14.
+    for offset in range(15):
+        day = today + timedelta(days=offset * step)
+        if day.weekday() not in entry.weekdays:
+            continue
+        local = datetime.combine(day, entry.at, entry.zone)
+        slot = local.astimezone(UTC)
+        if slot.astimezone(entry.zone).replace(tzinfo=None) == local.replace(tzinfo=None):
+            yield slot
+
+
+def next_slot(entry: Entry, now: datetime) -> datetime | None:
+    return next((s for s in nominal_slots(entry, now, 1) if s > now), None)

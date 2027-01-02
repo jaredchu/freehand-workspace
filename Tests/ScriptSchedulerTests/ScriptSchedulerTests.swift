@@ -109,6 +109,25 @@ final class ScriptSchedulerTests: XCTestCase {
         XCTAssertNil(report.unhandledSlot)
     }
 
+    func testHistoryIsBoundedAndDoesNotChangeClaims() throws {
+        try enable("2027-01-01T08:00:00Z")
+        for day in 1...12 {
+            let time = String(format: "2027-01-%02dT09:00:00Z", day)
+            _ = try recorded(scheduler(time) { _ in .notStarted("private reason") }.tick(state))
+            XCTAssertEqual(try quietTick(time), .idle)
+        }
+        let report = try status("2027-01-12T10:00:00Z")
+        XCTAssertEqual(report.latestRun?.slot, "2027-01-12T09:00:00Z")
+        XCTAssertEqual(report.previousRuns.count, 9)
+        XCTAssertEqual(report.previousRuns.first?.slot, "2027-01-11T09:00:00Z")
+        XCTAssertEqual(report.previousRuns.last?.slot, "2027-01-03T09:00:00Z")
+        XCTAssertTrue(report.previousRuns.allSatisfy { $0.detail == nil })
+        XCTAssertEqual(report.nextSlot, "2027-01-13T09:00:00Z")
+        var stored = try JSONDecoder().decode(State.self, from: Data(contentsOf: URL(fileURLWithPath: stateFile)))
+        stored.previous = [try XCTUnwrap(stored.latest)]
+        XCTAssertThrowsError(try stored.validate())
+    }
+
     func testBeyondGraceRecordsOnlyTheNewestMiss() throws {
         try enable("2027-01-02T08:00:00Z")
         XCTAssertEqual(try status("2027-01-06T09:10:01Z").unhandledSlot, "2027-01-06T09:00:00Z")

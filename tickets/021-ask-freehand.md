@@ -6,17 +6,16 @@ share operational data.
 
 ## Try it
 
-In local Schedules, read a sample or opt into Watch. Select a non-draft row
-and choose **Ask Freehand**. Evidence stays visible locally without login.
-Close and reopen to pick up a different sample; Watch cannot retarget a question.
+In **Schedules → Scripts**, choose **Ask Freehand** on a script with known
+status. Evidence stays local until Send. Close and reopen for a newer sample;
+Watch cannot retarget a question. The script name is local only.
 
-- **This run** uses the latest scheduled attempt in the pinned snapshot,
-  including available milestone times and runner evidence. No run mode for
-  receipts, missing history or uninspected schedules. This is not a run picker.
-- **Schedule** shows timer and configuration facts, nominal times and up to
-  four recent scheduled outcomes, newest start first. One nominal time not in
-  this sample is a gap in evidence, not a proven miss. No manual attempts.
-  Local timers have receipt metadata only. Success does not prove delivery.
+- **This run** uses the latest recorded slot if present. A pending result
+  does not prove the script is still running.
+- **Schedule** shows status, next and unhandled times when available, and up
+  to ten records for this activation, newest slot first. Timestamps, result
+  categories, exit codes and signals are included, not commands or errors.
+  Missing data does not prove a miss. Success does not prove delivery.
 - Each scope keeps its own draft and last eight exchanges in memory until
   closed. **Review** shows the model, instruction, evidence, last same-scope
   question and up to 2,000 bytes of its answer if present, then the new
@@ -28,7 +27,7 @@ Close and reopen to pick up a different sample; Watch cannot retarget a question
 
 The local inventory is account-wide, **not** isolated by `FREEHAND_HOME`.
 The user must check the selected Freehand profile, provider and permission to
-share even anonymized metadata (times, zone, cadence and results can identify
+share even anonymized metadata (times and results can identify
 a job). Never paste secrets. User text and quoted replies are not redacted.
 No automatic inclusion of job names, session IDs, paths, content, logs, prompts,
 raw errors or artifacts. A reply is untrusted plain text, not an action or
@@ -74,7 +73,7 @@ check the actual request body, no tools, no trace, no fallback and rejection
 of a tool response. The fake opener sees only one call for each of HTTP
 401, 429 and 503. Recheck the private runtime interface before supporting
 another version. [Swift tests](../Tests/FreehandWorkspaceTests/ScheduleAskTests.swift)
-cover pinning, receipt-only jobs, history bounds, follow-ups, separate drafts
+cover field filtering, missing history, follow-ups, separate drafts
 and stdin. On macOS the 16 KiB echo failed with an 8 KiB default socket buffer;
 keep explicit sizing until the boundary test passes without it.
 

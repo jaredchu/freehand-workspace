@@ -1,5 +1,9 @@
 # FW-016 · Read-only Schedules in local Workspace
 
+> Historical record. The registered inventory and its reader have been
+> retired. The UI and checks below describe the former integration, not
+> current instructions. See [native monitoring](../docs/daily-script-scheduler.md#monitor-scripts).
+
 **Manual mode in current source.** This ticket describes Read schedules and
 Refresh only. For opt-in updates see [Watch](017-watch-schedules.md). The
 account-wide inventory is separate from saved-session badges.
@@ -69,7 +73,7 @@ the [capture helper](../Tools/ScheduleCapture.swift) needs the default uv tool
 installation at `~/.local/share/uv/tools/freehand-scheduler/bin/python3` and
 Scheduler **0.5.2**. No PATH or shell fallback. The installed Python and its
 packages are trusted user-level code, not a sandbox. SwiftPM copies the
-[exporter](../Tools/schedule_snapshot.py) into `FreehandWorkspace_ScheduleBridge.bundle`.
+exporter into `FreehandWorkspace_ScheduleBridge.bundle`.
 Keep the bundle beside the built executable or in the app's Resources folder.
 Both flat and `Contents/Resources` layouts are supported. The version check
 is for the installed Scheduler, not the Swift toolchain. Missing or changed
@@ -103,7 +107,7 @@ SCHEDULE_TEST_FIXTURE="$(cd Tools && python3 -B test_schedule_snapshot.py)" swif
 
 This [test suite](../Tests/FreehandWorkspaceTests/ScheduleInventoryTests.swift)
 uses synthetic rows and disposable process checks. Verify first-read, refresh,
-failure and expiry in [the inventory](../Sources/FreehandWorkspace/ScheduleInventory.swift)
+failure and expiry in the inventory
 with an injected capture before any operator-authorized local comparison.
 
 December 30 source checks (Swift 6.4.4): the isolated suite passed 265 Swift

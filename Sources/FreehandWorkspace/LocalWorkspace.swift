@@ -1157,11 +1157,9 @@ struct ParkedProject {
 
 struct LocalWorkspace: View {
     @State private var tab = WorkspaceTab.projects
-    @State private var inventory = ScheduleInventory()
     @State private var dashboard = NativeDashboard()
-    @State private var source = ScheduleSource.native
+    @State private var watch = ScriptWatch.off
     @State private var parked: ParkedProject?
-    @State private var investigation: Investigation?
     @State private var draftRoute: NativeDraftActions.Route?
 
     private var canChangeTab: Bool { resume.canSwitch && resume.exitReturn == nil }
@@ -1177,7 +1175,6 @@ struct LocalWorkspace: View {
             // Detach rather than obscure a live terminal. Unread activity must accrue while away.
             guard resume.select(nil) else { return }
             parked = entry != nil || shell != nil ? target : nil
-            inventory.returnToSchedules()
             tab = .schedules
         } else {
             let target = parked
@@ -1200,7 +1197,7 @@ struct LocalWorkspace: View {
     private func showProjects() {
         guard tab != .projects else { return }
         dashboard.close()
-        inventory.leaveSchedules()
+        watch = watch.leavingSchedules
         parked = nil
         tab = .projects
     }
@@ -1421,22 +1418,31 @@ struct LocalWorkspace: View {
     }
 
     var body: some View {
-        let request = inventory.request
         workspace
-            .task(id: request) { await inventory.read(request) }
+            .task(id: watch) {
+                guard watch.active else { return }
+                let pilot = NativeScriptPilotModel.shared
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(5))
+                    guard !Task.isCancelled, watch.active else { return }
+                    // Leave action errors visible for manual review; never retry an action.
+                    if pilot.message != nil { watch = .stopped; return }
+                    await pilot.refresh()?.value
+                    if !Task.isCancelled, pilot.message != nil { watch = .stopped; return }
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
-                if let window = note.object as? NSWindow, window === resume.window { dashboard.close(); inventory.stop() }
+                if let window = note.object as? NSWindow, window === resume.window { dashboard.close(); watch = .off }
             }
             .sheet(item: $draftRoute, onDismiss: {
-                if tab == .schedules && source == .native { dashboard.refresh(home: store.home?.path) }
+                if tab == .schedules { dashboard.refresh(home: store.home?.path) }
             }) { entry in
                 NativeDraftView(home: entry.home, projects: entry.projects, new: entry.new)
             }
-            .sheet(item: $investigation) { ScheduleAsk(pin: $0) }
             .onChange(of: scheduledItems, initial: true) { _, items in
                 if resume.scheduledActivity != items { resume.scheduledActivity = items }
             }
-            .onDisappear { dashboard.close(); inventory.stop(); resume.scheduledActivity = [] }
+            .onDisappear { dashboard.close(); watch = .off; resume.scheduledActivity = [] }
             .onReceive(resume.openScheduled) { openScheduled($0) }
             .onReceive(resume.reviewScheduled) { if resume.canSwitch { pendingReview = $0 } }
             .alert("Mark all scheduled results as reviewed?", isPresented: Binding(
@@ -1465,14 +1471,11 @@ struct LocalWorkspace: View {
         let sections = sidebarSections()
         return VStack(spacing: 0) {
             // Outside the List and its `.id(focusMode)`: a rename survives its row leaving and the List being replaced.
-            if inventory.watching {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    let counts = inventory.counts(at: Date())
-                    WatchStrip(title: counts == nil ? "Waiting for sample…" : "Watching schedules",
-                               counts: counts, stop: inventory.stop)
-                }
-            } else if inventory.problem != nil {
-                WatchStrip(title: "Watch unavailable", counts: nil, stop: inventory.stop)
+            if watch == .stopped {
+                WatchStrip(title: "Watch stopped", counts: "Check Schedules", actionTitle: "Dismiss", stop: { watch = .off })
+            } else if watch == .projects {
+                let pilot = NativeScriptPilotModel.shared
+                WatchStrip(title: "Watching scripts", counts: pilot.title, stop: { watch = .off })
             }
             renameBar
             List(selection: guardedSelection) {
@@ -1547,33 +1550,14 @@ struct LocalWorkspace: View {
         }
     }
 
-    private func changeSource(_ next: ScheduleSource) {
-        guard next != source else { return }
-        if next == .native { inventory.stop() } else { dashboard.close() }
-        source = next
-    }
-
     private var workspace: some View {
         WorkspaceSplit(tab: Binding(get: { tab }, set: changeTab),
-                       query: tab == .projects ? $query : (source == .native ? $dashboard.query : $inventory.query),
+                       query: tab == .projects ? $query : $dashboard.query,
                        canSwitch: canChangeTab, localToolbar: true) {
             if tab == .projects {
                 projectSidebar
             } else {
-                VStack(spacing: 8) {
-                    Picker("Schedule source", selection: Binding(get: { source }, set: changeSource)) {
-                        Text("Native").tag(ScheduleSource.native)
-                        Text("Registered").tag(ScheduleSource.registered)
-                    }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 12)
-                    if inventory.watching && source == .registered {
-                        Text("Switching to Native stops Watch.").font(.caption).foregroundStyle(.secondary)
-                    }
-                    if source == .native {
-                        NativeScheduleSidebar(dashboard: dashboard)
-                    } else {
-                        ScheduleSidebar(inventory: inventory)
-                    }
-                }
+                NativeScheduleSidebar(dashboard: dashboard)
             }
         } actions: {
             if tab == .projects {
@@ -1595,11 +1579,7 @@ struct LocalWorkspace: View {
                 ZStack {
                     projectDetail
                     if tab == .schedules {
-                        if source == .native {
-                            NativeScheduleDetail(dashboard: dashboard, store: store, draftRoute: $draftRoute)
-                        } else {
-                            ScheduleDetail(inventory: inventory, investigation: $investigation)
-                        }
+                        NativeScheduleDetail(dashboard: dashboard, store: store, draftRoute: $draftRoute, watch: $watch)
                     }
                 }
             }

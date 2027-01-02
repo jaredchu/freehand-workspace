@@ -4,7 +4,7 @@ A staged **Freehand Workspace Preview** on your Mac's internal disk can manage
 multiple enabled scripts, each with its own status and controls. The app does not have to stay
 open. You do not need a separate CLI or a Python scheduler to use this path.
 
-1. Open **Schedules → Native** and save or select a **Script** draft with daily or
+1. Open **Schedules** and save or select a **Script** draft with daily or
    selected-weekday recurrence. Use a trusted executable, a listed project as
    the working folder, and a timeout of 1–43200 seconds.
 2. Choose **Review and enable…**. Confirm the exact executable, arguments,
@@ -35,6 +35,25 @@ Scripts should stay in the foreground. The panel reports the outcome, not
 script output. This path is intended for an awake, logged-in Mac. There is no
 bulk catch-up or generic AI activation on the script-draft path. Existing passphrase-based libraries can still be
 browsed but cannot enable a script in this version.
+
+## Monitor scripts
+
+**Scripts** shows the last recorded slot. Expand **Run history** when there
+are earlier records. The Swift runner keeps up to ten slots per activation,
+newest first, including missed slots. History starts on the first claim.
+Existing activations with a latest-only record stay latest-only. Re-enabling
+starts a new history. Earlier runners can drop the extra records when writing
+state. A pending claim is not proof of a live process.
+
+**Watch** polls script status every five seconds after the previous read,
+not the draft library. **Watch in Projects** opts into continued checks after
+leaving Schedules. Stop Watch or close the window to end polling; an in-flight
+check may finish. A failed refresh stops Watch. Review errors manually.
+Counts during checks refer to the last sample. Wait for a check to finish
+before disabling a script. [Ask](../tickets/021-ask-freehand.md)
+pins a sample for review and never sends automatically. Script status is
+account-wide, not isolated by `FREEHAND_HOME`. Activity still refers to saved
+sessions; script exits are not sessions or proof of delivery.
 
 ## Standalone runner for development
 

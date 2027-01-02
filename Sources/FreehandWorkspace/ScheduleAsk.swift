@@ -5,47 +5,37 @@ import SwiftUI
 /// Value capture, intentionally not a binding to the continuously refreshing list.
 struct Investigation: Identifiable {
     let id = UUID()
-    let job: ScheduleSnapshot.Job
-    let observed: Int
+    let name: String
+    let job: NativeScriptPilot.Job
+    let phase: NativeScriptPilot.Phase
+    let observed: Date
     enum Scope: String, CaseIterable { case run = "This run", schedule = "Schedule" }
-    var scopes: [Scope] { job.latest == nil ? [.schedule] : [.run, .schedule] }
+    var scopes: [Scope] { job.latestRun == nil ? [.schedule] : [.run, .schedule] }
 
-    private func utc(_ epoch: Int) -> String {
-        Date(timeIntervalSince1970: Double(epoch)).ISO8601Format()
+    // Reformat timestamps and map unknown results rather than forwarding arbitrary strings.
+    private func utc(_ value: String?) -> String {
+        guard let value, let date = try? Date(value, strategy: .iso8601) else { return "unavailable" }
+        return date.ISO8601Format()
     }
 
-    private func describe(_ attempt: ScheduleSnapshot.Attempt) -> String {
-        let end = attempt.finished.map(utc) ?? "no finish recorded"
-        let status = attempt.status == .uncertain ? "open; runner: " + (attempt.runner?.rawValue ?? "unknown") : attempt.status.rawValue
-        return "Slot \(utc(attempt.slot)) · started \(utc(attempt.started)) · \(status) · \(end)"
+    private func describe(_ run: NativeScriptPilot.Job.Run) -> String {
+        let known = ["pending", "missed", "succeeded", "failed", "signaled", "timedOut", "notStarted"]
+        let result = known.contains(run.result) ? run.result : "unknown"
+        let exit = run.exitCode.map { " · exit \($0)" } ?? ""
+        let signal = run.signal.map { " · signal \($0)" } ?? ""
+        return "Slot \(utc(run.slot)) · \(result)\(exit)\(signal) · finish \(utc(run.finishedAt))"
     }
 
-    // Construct from typed, allowlisted fields. Job names are only for the local header.
     func evidence(_ scope: Scope) -> String? {
-        var lines = ["\(scope.rawValue) · \(job.kind.rawValue) · observed \(utc(observed))"]
+        var lines = ["\(scope.rawValue) · script · observed \(observed.ISO8601Format())"]
         switch scope {
         case .run:
-            guard let attempt = job.latest else { return nil }
-            lines.append(describe(attempt))
-            if let diagnostic = job.failureDiagnostic {
-                lines.append("Recorded failure category: \(diagnostic.title). Root cause not verified. \(job.uncheckedInputs)")
-            }
-            for event in attempt.events ?? [] { lines.append("\(utc(event.at)) · \(event.stage.rawValue)") }
-            if attempt.sessionRecorded == true { lines.append("Session recorded") }
+            guard let run = job.latestRun else { return nil }
+            lines.append(describe(run))
         case .schedule:
-            lines.append("Timer: \(job.timerTitle) · configuration: \(job.configuration.rawValue) · \(job.cadence) · grace \(job.graceMinutes) min")
-            lines.append("Registration at sample: \(job.registeredChecks). \(job.verificationLimits)")
-            lines.append("Last nominal: \(job.nominal.map(utc) ?? "unknown") · next nominal: \(job.nextNominal.map(utc) ?? "unknown")")
-            let attempts = [job.latest].compactMap { $0 } + (job.previous ?? [])
-            if job.history == .recorded || job.history == .noRecord {
-                lines.append("Recent scheduled attempts (sample, newest start first): \(attempts.count)")
-                lines += attempts.map(describe)
-                if let nominal = job.nominal, !attempts.contains(where: { $0.slot == nominal }) {
-                    lines.append("No attempt shown for last nominal time. Not proof of a missed run.")
-                }
-            } else {
-                lines.append("Attempt history not available in this sample. Evidence: \(job.evidenceTitle).")
-            }
+            lines.append("Status: \(phase.rawValue) · next slot \(utc(job.nextSlot)) · unhandled slot \(utc(job.unhandledSlot))")
+            lines.append("Recent records for this activation, newest first. Pending does not establish liveness.")
+            lines += job.recent.map(describe)
         }
         return lines.joined(separator: "\n")
     }
@@ -107,7 +97,7 @@ struct ScheduleAsk: View {
                 Spacer()
                 Button("Close") { pending = nil; dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Text(verbatim: "\(pin.job.id) · Pinned \(pin.job.localTime(pin.observed))").font(.callout)
+            Text(verbatim: "\(pin.name) · Pinned \(pin.observed.formatted())").font(.callout)
             Picker("Scope", selection: $scope) {
                 ForEach(pin.scopes, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented).disabled(review != nil)
