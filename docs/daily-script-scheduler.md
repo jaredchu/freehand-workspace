@@ -36,6 +36,26 @@ script output. This path is intended for an awake, logged-in Mac. There is no
 bulk catch-up or generic AI activation on the script-draft path. Existing passphrase-based libraries can still be
 browsed but cannot enable a script in this version.
 
+## Script options
+
+The editor and `schedules preview`, `create` and `update` accept two optional
+script settings. Use strings in the CLI JSON, for example
+`"graceMinutes":"5","jobID":"daily-summary"`. Updates replace the whole
+proposal. Leave both out for the original defaults.
+
+- **Allowed delay** (`graceMinutes`): 0–60 whole minutes, default 10.
+  Zero permits only the first 60 seconds of the scheduled minute. Only the
+  latest due slot is eligible. This does not extend the execution timeout.
+- **Job ID** (`jobID`): 1–64 lowercase ASCII letters, digits or hyphens,
+  no leading hyphen. When set, the script receives `SCHEDULED_JOB` (this ID)
+  and `SCHEDULED_SLOT` (the scheduled UTC minute, not the launch time).
+  Neither variable grants permission. Do not use a secret or assume the ID is unique.
+
+Check both settings before saving and again before enabling. Older Workspace
+builds cannot open a library containing a revision with either option. Keep
+such drafts in a separate profile if you need the old reader. The old format
+is still used for libraries with no extended revisions.
+
 ## Monitor scripts
 
 **Scripts** shows the last recorded slot. Expand **Run history** when there
@@ -110,8 +130,8 @@ registration below is not needed when using the Workspace UI.
    with `launchctl bootout "gui/$(id -u)/$LABEL"`, then remove only your own
    plist if you no longer need it. Retain the old state for diagnosis.
 
-Only the latest due slot is considered; there is no backlog. Up to ten
-minutes late can still run; later than that is recorded as missed. Expect
+Only the latest due slot is considered; there is no backlog. The default
+late window is ten minutes; slots beyond the configured window are missed. Expect
 no execution while asleep, shut down or logged out. Read the last exit or
 hold in `status`; a claim left behind by an interruption is not proof the
 script is still running, and is never replayed automatically. This is

@@ -62,7 +62,8 @@ struct NativeScriptApproval: Equatable, Sendable {
         command = Command(time: plan.time, zone: plan.zone, executable: plan.executable,
                           arguments: plan.arguments.isEmpty ? [] : plan.arguments.components(separatedBy: "\n"),
                           workingDirectory: plan.project, timeoutSeconds: Int(plan.timeout) ?? 0,
-                          weekdays: plan.weekdays.count == 7 ? nil : NativeSchedule.days.filter(plan.weekdays.contains))
+                          weekdays: plan.weekdays.count == 7 ? nil : NativeSchedule.days.filter(plan.weekdays.contains),
+                          graceMinutes: plan.graceMinutes.flatMap(Int.init), jobID: plan.jobID)
     }
 
     /// Time, weekdays and timeout are already limited to what the runner accepts by `NativePlan.problem`.
@@ -943,11 +944,15 @@ struct NativeScriptPilotReview: View {
             }
             field("Working folder", command.workingDirectory)
             field("Timeout", "\(command.timeoutSeconds) seconds")
+            field("Allowed delay", NativePlan.lateWindow(command.graceMinutes))
+            if let id = command.jobID {
+                field("Job context", "SCHEDULED_JOB=\(id) · SCHEDULED_SLOT=scheduled time in UTC")
+            }
             Divider()
             Text("This script runs as you, with your access to this Mac. It is not sandboxed, and the draft's requested access (\(approval.access)) is not enforced.").bold()
             Text("The enabled plan is stored on this Mac without the draft library's encryption. Don't enable a command that contains secrets.")
             Text("Later draft edits don't change the enabled plan. Changes to the program file itself do take effect.")
-            Text("It runs only while you're logged in and the Mac is awake, up to 10 minutes late. Missed times are not replayed. Script output is discarded.")
+            Text("It runs only while you're logged in and the Mac is awake, within the allowed delay. Missed times are not replayed. Script output is discarded.")
             Text("Disable stops new runs, not one that already started.")
         }.frame(maxWidth: .infinity, alignment: .leading).padding(20).textSelection(.enabled)
     }

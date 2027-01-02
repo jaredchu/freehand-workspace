@@ -226,6 +226,15 @@ struct NativePlanForm: View {
             } else {
                 Section("Direct script · No AI") {
                     TextField("Absolute executable path", text: $plan.executable)
+                    TextField("Allowed delay (minutes)", text: Binding(get: { plan.graceMinutes ?? "" }, set: {
+                        plan.graceMinutes = $0.isEmpty ? nil : $0
+                    }), prompt: Text("10"))
+                    Text("0–60 minutes. Zero means less than one minute late.").foregroundStyle(.secondary)
+                    TextField("Job ID", text: Binding(get: { plan.jobID ?? "" }, set: {
+                        plan.jobID = $0.isEmpty ? nil : $0
+                    }), prompt: Text("Optional"))
+                    Text("With an ID, the script receives SCHEDULED_JOB and SCHEDULED_SLOT (UTC).")
+                        .foregroundStyle(.secondary)
                     Text("Optional arguments · One literal per line, no shell quoting")
                     TextEditor(text: $plan.arguments).frame(height: 70).font(.body.monospaced()).disableAutocorrection(true)
                 }
@@ -270,6 +279,11 @@ struct NativePlanSummary: View {
                     Text("Model: \(plan.model) · Reasoning: \(plan.effort)").bold()
                     Text(verbatim: plan.prompt)
                 } else {
+                    Text("Allowed delay: \(NativePlan.lateWindow(plan.graceMinutes.flatMap(Int.init)))")
+                    if let id = plan.jobID { Text(verbatim: "SCHEDULED_JOB=\(id) · SCHEDULED_SLOT=scheduled time in UTC") }
+                    if plan.usesScriptOptions {
+                        Text("Saving these options makes this library unreadable by older versions of Workspace.").bold()
+                    }
                     Text("Executable · Not approved").bold()
                     Text(verbatim: plan.executable).monospaced()
                     Text(plan.arguments.isEmpty ? "No arguments" : "Arguments · One per line").bold()

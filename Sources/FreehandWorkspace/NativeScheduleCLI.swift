@@ -22,6 +22,7 @@ enum NativeScheduleCLI {
     One JSON object of strings. Required: name, project (absolute), time (HH:mm), zone.
     Optional: kind (agent or script), weekdays (Mon,Tue,...; default daily), access (none or read), timeout (seconds).
     Agent: model, prompt, optional effort. Script: executable, optional arguments (one per line).
+    Script only: graceMinutes (0–60, default 10; 0 means under a minute), jobID (sets SCHEDULED_JOB and SCHEDULED_SLOT).
     Preview is offline. Other commands require approval in a local window. Disabled drafts only.
     """
 
@@ -54,6 +55,8 @@ enum NativeScheduleCLI {
             plan.model = take("model"); plan.prompt = take("prompt"); plan.effort = take("effort", "medium")
         case "script":
             plan.kind = .script; plan.executable = take("executable"); plan.arguments = take("arguments")
+            plan.graceMinutes = values.removeValue(forKey: "graceMinutes")
+            plan.jobID = values.removeValue(forKey: "jobID")
         default: throw Issue.invalidProposal
         }
         guard values.isEmpty, plan.weekdays.count == days.count, plan.problem == nil else { throw Issue.invalidProposal }

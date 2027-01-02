@@ -13,6 +13,10 @@ holds and duplicate identities, but depended on an external registry and
 its execution adapters. It is superseded. Keep source-specific conversions,
 permissions and rollout checks outside Workspace. Registration is not import.
 
+- [Script options](../docs/daily-script-scheduler.md#script-options) are included
+  in the reviewed command and receipt digest. Check `NativeScheduleCLITests`
+  for invalid options, old reader refusal, encrypted round trips and redaction.
+  Saving a draft must not touch launchd.
 - Run `swift test --filter NativeScriptPilotTests` with the
   [fake registration service](../Tests/FreehandWorkspaceTests/NativeScriptPilotTests.swift).
   Check empty, locked and populated libraries at compact sizes. Browsing must

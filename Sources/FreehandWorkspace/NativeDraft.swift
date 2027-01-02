@@ -19,6 +19,18 @@ struct NativePlan: Codable, Equatable {
     var prompt = ""
     var executable = ""
     var arguments = ""
+    var graceMinutes: String?
+    var jobID: String?
+
+    var usesScriptOptions: Bool { graceMinutes != nil || jobID != nil }
+
+    static func lateWindow(_ minutes: Int?) -> String {
+        switch minutes ?? 10 {
+        case 0: "Less than one minute"
+        case 1: "Up to one minute"
+        case let n: "Up to \(n) minutes"
+        }
+    }
 
     var cadence: String {
         let days = weekdays.count == 7 ? "Daily" : NativeSchedule.days.filter(weekdays.contains).joined(separator: ", ")
@@ -57,6 +69,12 @@ struct NativePlan: Codable, Equatable {
                 return "Enter a prompt up to 64 KiB. No format or control characters except tabs and line breaks."
             }
         case .script:
+            if let value = graceMinutes, Int(value).map({ (0...60).contains($0) && String($0) == value }) != true {
+                return "Use a whole late window from 0 to 60 minutes, or leave it blank."
+            }
+            if let jobID, !jobID.utf8.allSatisfy({ $0 < 128 }) || jobID.wholeMatch(of: #/[a-z0-9][a-z0-9-]{0,63}/#) == nil {
+                return "Use 1–64 lowercase letters, digits or hyphens for the job ID. Don't start with a hyphen."
+            }
             if !Self.path(executable) { return "Use an absolute executable path, without . or .. components." }
             if arguments.utf8.count > 16384 || (!arguments.isEmpty && arguments.components(separatedBy: "\n").contains {
                 $0.isEmpty || $0 != TextSafety.singleLine($0) || TextSafety.containsControlCharacters($0)
@@ -67,8 +85,10 @@ struct NativePlan: Codable, Equatable {
 
     var effective: Self {
         var plan = self
-        if kind == .agent { plan.prompt = normalizedPrompt; plan.executable = ""; plan.arguments = "" }
-        else { plan.model = ""; plan.effort = ""; plan.prompt = "" }
+        if kind == .agent {
+            plan.prompt = normalizedPrompt; plan.executable = ""; plan.arguments = ""
+            plan.graceMinutes = nil; plan.jobID = nil
+        } else { plan.model = ""; plan.effort = ""; plan.prompt = "" }
         return plan
     }
 }
@@ -150,8 +170,31 @@ struct NativeDraftStore {
         return create ? try store.published() : store
     }
 
+    // Older readers ignore unknown plan keys. Use a distinct payload shape only when
+    // necessary, so they cannot silently approve an extended plan with defaults.
+    private struct ExtendedLibrary: Codable {
+        let version: Int
+        let revisions: [NativeDraft]
+    }
+
+    static func payload(_ revisions: [NativeDraft]) throws -> Data {
+        if revisions.contains(where: { $0.plan.usesScriptOptions }) {
+            return try JSONEncoder().encode(ExtendedLibrary(version: 2, revisions: revisions))
+        }
+        return try JSONEncoder().encode(revisions)
+    }
+
     private static func decoded(_ file: EncryptedDraftFile, _ clear: Data?) throws -> Self {
-        let revisions = try clear.map { try JSONDecoder().decode([NativeDraft].self, from: $0) } ?? []
+        let revisions: [NativeDraft] = try clear.map { data in
+            let decoder = JSONDecoder()
+            if let legacy = try? decoder.decode([NativeDraft].self, from: data) {
+                guard !legacy.contains(where: { $0.plan.usesScriptOptions }) else { throw Failure.validation }
+                return legacy
+            }
+            let library = try decoder.decode(ExtendedLibrary.self, from: data)
+            guard library.version == 2 else { throw Failure.validation }
+            return library.revisions
+        } ?? []
         var counts: [UUID: Int] = [:]
         for item in revisions {
             counts[item.id, default: 0] += 1
@@ -180,7 +223,7 @@ struct NativeDraftStore {
 
     private func published() throws -> Self {
         var copy = self
-        copy.file = try file.saving(JSONEncoder().encode(revisions))
+        copy.file = try file.saving(Self.payload(revisions))
         return copy
     }
 }

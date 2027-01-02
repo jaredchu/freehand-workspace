@@ -35,6 +35,8 @@ from other systems outside the product. A child exit is not proof of delivery.
 - Prefer the [prompt-first CLI](../tickets/022-native-schedules.md#prompt-first-cli)
   for proposals and Workspace for review and monitoring. A saved proposal is
   disabled; requested access is not granted access. Keep the manual editor.
+  Scripts can request a [late window and job context](daily-script-scheduler.md#script-options).
+  Check library compatibility before using these options.
   [Conversation drafts](../tickets/014-schedules-demo.md#picker-boundaries)
   use samples. Personal History requires explicit approval and project mapping.
 - New [draft libraries](../tickets/022-native-schedules.md#local-disabled-drafts)
