@@ -19,8 +19,8 @@ BRIDGE = 'FreehandWorkspace_ScheduleBridge.bundle'
 PYTHON = Path('/opt/homebrew/opt/python@3.14/bin/python3.14')
 MODULES = ('__init__', '__main__', 'acp', 'agent', 'config', 'draft', 'events', 'evidence',
            'health', 'local_script', 'maintenance', 'reader', 'updates', 'workspace')
-# Not in MODULES: rehearse.py also extracts that list from the 0.5.2 release, which lacks these.
-ADDED_MODULES = ('claimed_workload',)
+# Preview only. rehearse.py uses MODULES to rebuild the historic release, so keep these apart.
+ADDED_MODULES = ('claimed_workload', 'claimed_report', 'workspace_dispatch')
 
 
 def copy(source, target, executable=False):
@@ -92,7 +92,8 @@ def stage(scratch: Path, output: Path) -> Path:
     for module in (*MODULES, *ADDED_MODULES):
         rel = Path('freehand_scheduler') / (module + '.py')
         copy(source / rel, engine / rel)
-    (engine / '__main__.py').write_text('from freehand_scheduler.__main__ import main\nraise SystemExit(main())\n')
+    (engine / '__main__.py').write_text(
+        'from freehand_scheduler.workspace_dispatch import main\nraise SystemExit(main())\n')
     metadata = engine / f'freehand_scheduler-{VERSION}.dist-info'
     metadata.mkdir()
     (metadata / 'METADATA').write_text(f'Metadata-Version: 2.1\nName: freehand-scheduler\nVersion: {VERSION}\n\n')
