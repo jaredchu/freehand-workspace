@@ -147,7 +147,7 @@ struct NativeScheduleDetail: View {
     }
 
     var body: some View {
-        let pilot = NativeScriptPilotModel.shared
+        let pilot = NativeScriptPilotModel.shared, cutover = NativeCutoverModel.shared
         VStack(spacing: 0) {
             HStack {
                 Label("Native schedules", systemImage: "calendar.badge.clock").font(WorkspaceType.title)
@@ -160,7 +160,7 @@ struct NativeScheduleDetail: View {
             }.paneHeaderRow(singleLine: true)
             if case .ready(let date) = dashboard.state {
                 HStack {
-                    Text("Local drafts · Only enabled scripts can run")
+                    Text("Local drafts and migration plans · Only what you enable can run")
                     Spacer()
                     Text(date, format: .dateTime.hour().minute().second()).help("Last read · Mac local time")
                 }.font(.callout).paneHeaderDetail()
@@ -172,7 +172,16 @@ struct NativeScheduleDetail: View {
             // Independent of the drafts below: a locked, edited or deleted draft never hides what is enabled.
             NativeScriptPilotArea(pilot: pilot, drafts: savedDrafts)
             Divider()
-            contents.frame(maxWidth: .infinity, maxHeight: .infinity)
+            NativeCutoverBar(cutover: cutover)
+            Divider()
+            Group {
+                // In place of the draft overview only. Selecting a draft still shows it.
+                if let review = cutover.review, dashboard.selectedRow == nil {
+                    NativeCutoverList(review: review, pilot: pilot) { item in
+                        if let plan = cutover.selection(item) { enabling = .init(source: .migration(plan)) }
+                    }
+                } else { contents }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear {
             dashboard.refresh(home: store.home?.path)
@@ -264,7 +273,7 @@ struct NativeScheduleDetail: View {
                             Text("Review the exact command and time, then enable revision \(row.revision) on this Mac. Other enabled scripts don't change.")
                             Button("Review and enable…") {
                                 guard let home = store.home?.path else { return }
-                                enabling = .init(home: home, draft: row.id, revision: row.revision)
+                                enabling = .init(source: .draft(row.id, revision: row.revision, home: home))
                             }.disabled(pilot.activity != nil)
                         } else if let receipt = pilot.job(for: row.id)?.snapshot?.receipt {
                             Text("Revision \(receipt.revision) was approved. Its status and controls are above. To enable a changed draft, disable it first.")

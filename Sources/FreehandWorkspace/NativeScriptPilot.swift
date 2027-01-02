@@ -27,6 +27,9 @@ struct NativeScriptApproval: Equatable, Sendable {
         let timeoutSeconds: Int
         /// Mon...Sun order. Nil, and absent from the JSON, when daily: digests of earlier daily plans stay valid.
         let weekdays: [String]?
+        /// Only for migrated jobs. Absent from the JSON otherwise, for the same reason.
+        var graceMinutes: Int?
+        var jobID: String?
 
         var days: String { weekdays?.joined(separator: ", ") ?? "Daily" }
 
@@ -91,8 +94,8 @@ struct NativeScriptPilot: Sendable {
     }
 
     static let launchctl = "/bin/launchctl"
-    private static let domain = "gui/\(getuid())"
-    private static let serviceNotFound: Int32 = 113
+    static let domain = "gui/\(getuid())"
+    static let serviceNotFound: Int32 = 113
 
     struct Output: Sendable {
         let code: Int32
@@ -389,8 +392,13 @@ struct NativeScriptPilot: Sendable {
                                      + (reason ?? "Finish disabling that first."))
     }
 
-    /// A failure after the receipt is written leaves visible evidence. Nothing is retried or rolled back.
     func enable(_ reviewed: NativeScriptApproval, home: String) throws {
+        try enable(reviewed) { try approval(home: home, draft: reviewed.draft, revision: reviewed.revision) }
+    }
+
+    /// `current` reads the source of the approval again, under this job's lock. It must equal what was reviewed.
+    /// A failure after the receipt is written leaves visible evidence. Nothing is retried or rolled back.
+    func enable(_ reviewed: NativeScriptApproval, confirming current: () throws -> NativeScriptApproval) throws {
         guard identity.draft == reviewed.draft else {
             throw NativeScriptPilotError("A script can only be enabled as its own schedule. Nothing was enabled.")
         }
@@ -401,8 +409,8 @@ struct NativeScriptPilot: Sendable {
                 throw NativeScriptPilotError("Nothing was enabled. " + (before.explanation ?? "Disable this script first."))
             }
             try checkPilotOverlap(reviewed.draft)
-            guard try approval(home: home, draft: reviewed.draft, revision: reviewed.revision) == reviewed else {
-                throw NativeScriptPilotError("This draft no longer matches what you reviewed. Nothing was enabled.")
+            guard try current() == reviewed else {
+                throw NativeScriptPilotError("This schedule no longer matches what you reviewed. Nothing was enabled.")
             }
             if let old = before.receipt {
                 let archive = folder + "/receipt-" + old.generation.uuidString + ".json"
@@ -553,7 +561,7 @@ struct NativeScriptPilot: Sendable {
         var info = stat()
         var volume = statfs()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, info.st_uid == geteuid(),
-              info.st_mode & 0o122 == 0o100, signed(path) else {
+              info.st_mode & 0o122 == 0o100, signed(path, as: NativeHelper.previewID + ".ScriptScheduler") else {
             throw NativeScriptPilotError("The bundled script runner is not the one signed with this app." + advice)
         }
         let unusable = UInt32(MNT_IGNORE_OWNERSHIP) | UInt32(MNT_RDONLY)
@@ -566,12 +574,13 @@ struct NativeScriptPilot: Sendable {
         return path
     }
 
-    private static func signed(_ path: String) -> Bool {
+    /// For an app, this also covers its sealed resources.
+    static func signed(_ path: String, as identifier: String) -> Bool {
         var code: SecStaticCode?, dictionary: CFDictionary?
         guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess, let code,
               SecStaticCodeCheckValidity(code, [], nil) == errSecSuccess,
               SecCodeCopySigningInformation(code, [], &dictionary) == errSecSuccess, let dictionary else { return false }
-        return (dictionary as NSDictionary)[kSecCodeInfoIdentifier] as? String == NativeHelper.previewID + ".ScriptScheduler"
+        return (dictionary as NSDictionary)[kSecCodeInfoIdentifier] as? String == identifier
     }
 
     /// For short commands only, never `tick`. Ended after a limit, and then the outcome is unknown.
@@ -665,14 +674,24 @@ struct NativeScriptPilot: Sendable {
     }
 
     /// A draft is enabled only as the exact revision in the receipt.
-    func label(for row: NativeDashboardRow) -> String {
+    func label(for row: NativeDashboardRow) -> String { label(row.id, revision: row.revision) }
+
+    /// Plans from a migration file have no revisions, so compare the approved command itself.
+    func label(for item: NativeCutover.Item) -> String {
+        let title = label(item.id, revision: NativeScriptApproval.migrationRevision)
+        guard let receipt = job(for: item.id)?.snapshot?.receipt, let command = item.approval?.command,
+              (try? command.digest()) != receipt.digest else { return title }
+        return "Earlier plan: " + title
+    }
+
+    private func label(_ draft: UUID, revision: Int) -> String {
         guard jobs != nil else { return checked == nil ? "Not checked" : "Status unknown" }
-        guard let job = self.job(for: row.id) else { return "Not enabled" }
+        guard let job = self.job(for: draft) else { return "Not enabled" }
         // Without a receipt, the original pilot could be running this draft or another.
         guard let snapshot = job.snapshot, job.id != .pilot || snapshot.receipt != nil else { return "Status unknown" }
         guard let receipt = snapshot.receipt else { return snapshot.phase == .empty ? "Not enabled" : snapshot.phase.rawValue }
         let title = snapshot.phase.rawValue
-        return receipt.revision == row.revision ? title : "Revision \(receipt.revision): \(title)"
+        return receipt.revision == revision ? title : "Revision \(receipt.revision): \(title)"
     }
 
     func review(home: String, draft: UUID, revision: Int) async throws -> NativeScriptApproval {
@@ -681,11 +700,22 @@ struct NativeScriptPilot: Sendable {
         }.value
     }
 
+    func review(_ plan: NativeCutover.Selection) async throws -> NativeScriptApproval {
+        try await Task.detached(priority: .userInitiated) { [pilot] in try plan.approval(for: pilot()) }.value
+    }
+
     @discardableResult func refresh() -> Task<Void, Never>? { perform(.checking, nil) { _ in } }
 
     @discardableResult func enable(_ approval: NativeScriptApproval, home: String) -> Task<Void, Never>? {
         let id = NativeScriptPilot.Identity(draft: approval.draft)
         return perform(.enabling, id) { try $0.at(id).enable(approval, home: home) }
+    }
+
+    @discardableResult func enable(_ approval: NativeScriptApproval, plan: NativeCutover.Selection) -> Task<Void, Never>? {
+        let id = NativeScriptPilot.Identity(draft: approval.draft)
+        return perform(.enabling, id) { pilot in
+            try pilot.at(id).enable(approval) { try plan.approval(for: pilot) }
+        }
     }
 
     @discardableResult func disable(_ id: NativeScriptPilot.Identity) -> Task<Void, Never>? {
@@ -778,9 +808,11 @@ struct NativeScriptJobRow: View {
             }.disabled(pilot.activity != nil)
             if let receipt = snapshot?.receipt {
                 let origin: String? = job.id == .pilot ? "Earlier daily script" : nil
-                Text(verbatim: ["Revision \(receipt.revision)", snapshot?.cadence, origin].compactMap { $0 }.joined(separator: " · "))
+                let migrated = receipt.revision == NativeScriptApproval.migrationRevision
+                Text(verbatim: [migrated ? "Migration plan" : "Revision \(receipt.revision)", snapshot?.cadence, origin]
+                    .compactMap { $0 }.joined(separator: " · "))
                     .help(receipt.draft.uuidString)
-                if snapshot?.canDisable == true, let drafts, !drafts.contains(receipt.draft) {
+                if snapshot?.canDisable == true, !migrated, let drafts, !drafts.contains(receipt.draft) {
                     Text("Its draft isn't in this library. Deleting a draft doesn't disable the approved revision.")
                 }
             }
@@ -829,10 +861,17 @@ struct NativeScriptJobRow: View {
 
 struct NativeScriptPilotReview: View {
     struct Request: Identifiable {
+        enum Source {
+            case draft(UUID, revision: Int, home: String)
+            case migration(NativeCutover.Selection)
+        }
         let id = UUID()
-        let home: String
-        let draft: UUID
-        let revision: Int
+        let source: Source
+
+        var row: NativeCutoverCatalog.Row? {
+            if case .migration(let plan) = source { return plan.row }
+            return nil
+        }
     }
     let request: Request
     let pilot: NativeScriptPilotModel
@@ -848,7 +887,7 @@ struct NativeScriptPilotReview: View {
             Divider()
             ScrollView {
                 if let approval { details(approval) }
-                else if problem == nil { ProgressView("Reading the saved draft…").padding(40) }
+                else if problem == nil { ProgressView("Reading the saved plan…").padding(40) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             if let text = problem ?? (attempted ? pilot.message : nil) {
@@ -860,7 +899,7 @@ struct NativeScriptPilotReview: View {
                 Button(attempted ? "Close" : "Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction).disabled(attempted && pilot.activity != nil)
                 Button("Enable script") {
-                    guard let approval, let task = pilot.enable(approval, home: request.home) else { return }
+                    guard let approval, let task = enable(approval) else { return }
                     attempted = true
                     Task {
                         await task.value
@@ -871,16 +910,38 @@ struct NativeScriptPilotReview: View {
         }
         .frame(width: 600, height: 560).interactiveDismissDisabled()
         .task {
-            do { approval = try await pilot.review(home: request.home, draft: request.draft, revision: request.revision) }
+            do { approval = try await read() }
             catch { problem = NativeScriptPilotError.text(error) }
         }
     }
 
+    private func read() async throws -> NativeScriptApproval {
+        switch request.source {
+        case .draft(let id, let revision, let home): return try await pilot.review(home: home, draft: id, revision: revision)
+        case .migration(let plan): return try await pilot.review(plan)
+        }
+    }
+
+    private func enable(_ approval: NativeScriptApproval) -> Task<Void, Never>? {
+        switch request.source {
+        case .draft(_, _, let home): return pilot.enable(approval, home: home)
+        case .migration(let plan): return pilot.enable(approval, plan: plan)
+        }
+    }
+
     private func details(_ approval: NativeScriptApproval) -> some View {
-        let command = approval.command
+        let command = approval.command, row = request.row
+        let late = command.graceMinutes ?? 10
         return VStack(alignment: .leading, spacing: 10) {
             Text(verbatim: approval.name).font(.title2.bold())
-            Text(verbatim: "Revision \(approval.revision) · \(approval.draft.uuidString)").font(.caption.monospaced())
+            Text(verbatim: (row == nil ? "Revision \(approval.revision)" : "Migration plan") + " · \(approval.draft.uuidString)")
+                .font(.caption.monospaced())
+            if let row {
+                field("Replaces", row.label)
+                field("Type", row.summary)
+                field("Source pins (SHA-256)", row.pinLines.joined(separator: "\n"))
+                field("Recorded authority", TextSafety.singleLine(row.ownerApproval))
+            }
             field("Runs", "\(command.days) at \(command.time) · \(command.zone)")
             field("Executable", command.executable)
             VStack(alignment: .leading, spacing: 3) {
@@ -892,10 +953,16 @@ struct NativeScriptPilotReview: View {
             field("Working folder", command.workingDirectory)
             field("Timeout", "\(command.timeoutSeconds) seconds")
             Divider()
-            Text("This script runs as you, with your access to this Mac. It is not sandboxed, and the draft's requested access (\(approval.access)) is not enforced.").bold()
-            Text("The enabled plan is stored on this Mac without the draft library's encryption. Don't enable a command that contains secrets.")
-            Text("Later draft edits don't change the enabled plan. Changes to the program file itself do take effect.")
-            Text("It runs only while you're logged in and the Mac is awake, up to 10 minutes late. Missed times are not replayed. Script output is discarded.")
+            if row == nil {
+                Text("This script runs as you, with your access to this Mac. It is not sandboxed, and the draft's requested access (\(approval.access)) is not enforced.").bold()
+                Text("The enabled plan is stored on this Mac without the draft library's encryption. Don't enable a command that contains secrets.")
+                Text("Later draft edits don't change the enabled plan. Changes to the program file itself do take effect.")
+            } else {
+                Text("This job runs as you, with your access to this Mac. Workspace doesn't sandbox it. Its old timer must stay paused, or the job can run twice.").bold()
+                Text("Only times after you enable it can run. Nothing is carried over from the old timer.")
+                Text("Later changes to the migration file don't change the enabled plan. Workspace checks the old plist and configuration against their pins now, not before each run.")
+            }
+            Text("It runs only while you're logged in and the Mac is awake, \(late == 0 ? "within its scheduled minute" : "up to \(late) minutes late"). Missed times are not replayed. Script output is discarded.")
             Text("Disable stops new runs, not one that already started.")
         }.frame(maxWidth: .infinity, alignment: .leading).padding(20).textSelection(.enabled)
     }
