@@ -454,12 +454,22 @@ approval specific to the replacement. Keep the old data; do not carry forward
 permits, run a catch-up attempt, or introduce deletion as part of this
 procedure. None of those replacement controls are implemented or approved.
 
-Validate this procedure with a synthetic hold and the observed
-[fixture states](#signed-enrollment-adapter-trial) plus missing pre-write
-correlation, wrong item policy, wrong context and an unresolved writer. A
-completed inspection must show no store mutation, new
-key, grant or dispatch. Host, service and lock/logout verification remain
-separate approval gates.
+### Synthetic owner reconciliation rehearsal
+
+**January 2, 2027 · XCTest only.** The [in-memory rehearsal](../Tests/ScheduleHelperTests/EnrollmentReconciliationRehearsalTests.swift)
+exercises the decision table with synthetic host facts and the existing
+helper key verifier. It distinguishes pre-write receipt, absent receipt and
+a slot learned from an error. It checks pending, absent, wrong context,
+wrong policy, unverified keys and exact publication. Nine tests passed.
+They check exact read order and unchanged fake records. A separate synthetic
+gate refuses the granted-but-held namespace before and after every
+inspection, including when storage is confirmed.
+
+The fixture supplies host facts and writer exclusion, and the holds are
+fixed. No real host record, process exclusion, product admission, Keychain
+access, lock/logout or service behavior was tested. No approval, hold
+release, replacement or dispatch action is implemented. Host trials still
+need separate approval.
 
 ## Preview helper check
 
@@ -1035,10 +1045,10 @@ one fictional agent and one script in memory. No real timer or AI was used.
 1. Build on the [signed Data Protection Keychain trial](#signed-data-protection-keychain-trial)
    for a user-session helper. The [enrollment binding](#offline-enrollment-binding)
    is modeled offline and exercised in a [signed standalone adapter](#signed-enrollment-adapter-trial).
-   Rehearse [read-only owner reconciliation](#proposed-owner-reconciliation)
-   with synthetic state, not a recovery or reset action. Verify locked and
-   logged-out behavior and the intended service packaging with separate host
-   approval. Keep signer custody, service authentication
+   The [synthetic reconciliation rehearsal](#synthetic-owner-reconciliation-rehearsal)
+   passed; actual host records, writer exclusion and admission stay open.
+   Verify locked and logged-out behavior and intended service packaging
+   with separate host approval. Keep signer custody, service authentication
    and rollback checks separate. No draft key handoff to the helper,
    silent key creation on failed reads or real grants in the probe. Design
    containment and independently verifiable stop evidence for descendants. A fixture

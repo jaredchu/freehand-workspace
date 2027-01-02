@@ -14,10 +14,11 @@ The signed fixture exercises the existing enrollment flow with real Data
 Protection Keychain key and binding items. Twelve isolated cases passed,
 including interrupted writes, a lost publication reply and competing
 processes. Cleanup verified. No product route calls the adapter.
-[Owner reconciliation](../tickets/022-native-schedules.md#proposed-owner-reconciliation)
-is proposed as read-only, with admission held and no automatic retry.
-Next: rehearse the hold with synthetic state. Lock, logout and intended
-service packaging need separate host approval. No timer changes.
+The [read-only reconciliation rehearsal](../tickets/022-native-schedules.md#synthetic-owner-reconciliation-rehearsal)
+passed nine in-memory tests. The fixed fixture hold refused admission even
+when storage was confirmed. No product admission or trusted host record
+was tested. Next: lock, logout and intended service packaging with separate
+host approval. No timer changes.
 
 **January 1 · [Signed helper key trial](../tickets/022-native-schedules.md#signed-data-protection-keychain-trial).**
 A dedicated Developer ID profile authorized the helper fixture's exact Data
