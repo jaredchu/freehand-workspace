@@ -77,7 +77,8 @@ struct NativeScriptPilot: Sendable {
         static let pilot = Self(draft: nil)
 
         var label: String {
-            "com.jaredchu.FreehandWorkspace." + (draft.map { "Schedule." + $0.uuidString.lowercased() } ?? "DailyScriptPilot")
+            draft.map { "com.jaredchu.FreehandWorkspace.Schedule." + $0.uuidString.lowercased() }
+                ?? "com.jaredchu.FreehandWorkspace.DailyScriptPilot"
         }
         var folder: String { draft.map { "Schedule-" + $0.uuidString } ?? "DailyScriptPilot" }
 
