@@ -12,15 +12,20 @@ open. You do not need a separate CLI or a Python scheduler to use this path.
    draft alone never starts anything. The script runs as you, not in a sandbox.
    Don't put secrets in its arguments: the enabled plan is stored locally
    without the draft library's encryption.
-3. The scheduled scripts panel shows registration, the next slot and the last
-   outcome. Use **Check status** to refresh. The panel stays visible even if
-   the draft is edited, deleted or locked. An edit does not change an enabled
+3. Choose **Scripts** in the toolbar to jump to registration status, the next
+   slot and the last outcome. The refresh icon there checks scripts only;
+   **Refresh** in the header also reopens the draft library. Script controls
+   remain available even if the draft is edited, deleted or locked. An edit does not change an enabled
    plan; changes to the executable at its path do take effect.
 4. **Disable** stops future claims and does not interrupt a claimed run. If a
    run is still pending, check again after it ends and choose **Finish
    disabling**. A different script can be enabled independently. To replace a revision of
    the same draft, wait until its previous run settles and its registration is gone. If no result was recorded after interruption,
    Workspace shows that state rather than automatically running it again.
+
+Before replacing a Preview, check enabled commands for dependencies on
+helpers inside the old bundle. Disable affected scripts first: registration
+alone does not mean a replacement still supports the old command.
 
 Use a stable path for the Preview while the script is enabled; launchd
 starts the bundled runner at that path. A bare source build, an external

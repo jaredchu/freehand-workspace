@@ -84,9 +84,9 @@ Quit with **⌘Q** before switching to local mode.
 ## Run a daily script
 
 In a staged **Freehand Workspace Preview** on the internal disk, go to
-**Schedules → Native**, choose a daily Script draft, and select **Review and
-enable…**. Manage one enabled script per Mac account and check its next slot
-and last result in Workspace; the app can be closed between runs. See the
+**Schedules → Native**, choose a daily or weekly Script draft, and select **Review and
+enable…**. Manage each script independently. Check its next slot and
+last result in Workspace; the app can be closed between runs. See the
 [setup and limits](docs/daily-script-scheduler.md). Existing timers are not
 imported, and a bare source build cannot enable a schedule.
 
@@ -95,8 +95,8 @@ imported, and a bare source build cannot enable a schedule.
 In current source (not v0.6.0), **Projects** and **Schedules** are tabs at
 the top of the local sidebar. **Schedules → Native** opens the
 [native dashboard](tickets/022-native-schedules.md#native-dashboard) for saved
-drafts. Select a row to see its calendar and check the Daily script panel
-for the enabled revision.
+drafts. Select a row to see its calendar and choose **Scripts** to check
+the enabled revision.
 Requested access is not granted access. Refresh after a save
 from another process. **Registered** is a separate read-only view of existing
 registrations. Switching to Native stops registered Watch. Use ⌘F to search. Ask your assistant to [propose a disabled schedule](tickets/022-native-schedules.md#prompt-first-cli)

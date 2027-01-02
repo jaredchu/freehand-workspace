@@ -3,7 +3,7 @@
 Historical evidence, not a test plan or authorization to repeat a host check.
 For current work see [project context](context.md). Public archive checks are
 in the [release record](first-release.md) and [v0.6.0 notes](release-0.6.0.md).
-[FW-022](../tickets/022-native-schedules.md#disabled-catalog-readiness) records
+[FW-022](../tickets/022-native-schedules.md#schedule-checks) records
 the limits of offline schedule checks.
 
 ## Packaging checks

@@ -20,11 +20,9 @@ struct NativeDraftActions: View {
     var body: some View {
         HStack {
             Button("New schedule…", systemImage: "plus") { present(new: true) }
+                .buttonStyle(.borderedProminent)
             Button("Drafts…", systemImage: "lock") { present(new: false) }
-            Spacer()
-            Text("Saving a draft does not enable it").font(.callout).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8).disabled(store.home == nil)
+        }.disabled(store.home == nil)
     }
 }
 

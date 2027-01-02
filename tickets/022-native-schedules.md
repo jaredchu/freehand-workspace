@@ -5,31 +5,25 @@ agents by default and independent scripts. Start from disabled proposals.
 Do not port the Python scheduler, adopt its timers, import its registry or
 replay its history. Held entries must never be eligible to run.
 
-## Disabled catalog readiness
+## Schedule checks
 
-**January 2, 2027 · Contributor checks.** Complete catalog coverage supersedes
-single-script-only testing. Use synthetic scripts, reports and agent plans.
-Check the [Native catalog UI](../Sources/FreehandWorkspace/NativeCutover.swift)
-with mixed held and eligible entries. Loading must not enable anything.
-Verify independent controls and refusal of held, duplicate or ambiguous work.
-Exercise ordinary, missed, late and interrupted outcomes without live jobs.
+**January 2, 2027 · Product boundary.** Workspace manages its own drafts
+and script registrations. The separate plan-file experiment checked for
+holds and duplicate identities, but depended on an external registry and
+its execution adapters. It is superseded. Keep source-specific conversions,
+permissions and rollout checks outside Workspace. Registration is not import.
 
-Run `swift test --filter NativeCutoverTests` on macOS using the
-[synthetic catalog and fake launchd](../Tests/FreehandWorkspaceTests/NativeCutoverTests.swift).
-The fixture supplies source IDs in a separate disabled plan file, not a live
-registry. Deriving a stable ID does not register or adopt a timer.
-
-- Recompute migration UUIDs from the supplied source IDs to prevent cross-catalog
-  duplication. Preserve input pins, permissions, destination constraints,
-  claims and checkpoints. Never silently repin or backfill. A report timeout
-  must be explicit and bound to its input; an unknown bound is not consent.
-- Verify weekly subsets, per-job late windows, the 12-hour timeout cap and
-  exact claimed-slot context. Expect legacy unextended state to remain readable.
-  Review caught a compatibility issue: extended plans use a distinct state
-  format so older runners cannot reinterpret a weekly plan as daily.
-- Follow-up review and 35 runner tests passed. Offline packaged adapter checks
-  and staged signature verification are not evidence of live delivery or
-  authorization. Keep actual inventories and operational results private.
+- Run `swift test --filter NativeScriptPilotTests` with the
+  [fake registration service](../Tests/FreehandWorkspaceTests/NativeScriptPilotTests.swift).
+  Check empty, locked and populated libraries at compact sizes. Browsing must
+  not register, disable or run anything. Review the exact draft revision
+  again before enabling. Keep independent status and disable controls.
+- Exercise the [runner](../Sources/ScriptScheduler/ScriptScheduler.swift)
+  with disposable inputs. Check weekdays, late windows, timeout bounds,
+  exact slot context and duplicate, missed and interrupted claims. The earlier
+  runner review and 35 checks covered extended state: older runners must not
+  reinterpret a weekly plan as daily. Legacy daily state remains readable.
+- Package verification and simulated checks do not establish actual delivery.
 
 ## Single-owner script pilot
 
@@ -62,8 +56,8 @@ lock, logout, GUI quit, installation or power loss.
 ### Workspace controls
 
 The same runner now ships in the staged Preview. Under **Schedules → Native**,
-review and enable one saved daily script; the exact latest revision is checked
-again on confirmation. The Daily script panel shows the registered state, next
+review and enable each saved daily or weekly script separately; the exact latest revision is checked
+again on confirmation. The Scheduled scripts panel shows the registered state, next
 slot and last result. Disable remains available if the draft was edited,
 deleted or locked. It prevents new claims before attempting to remove the
 registration and does not unload the job while a claim is pending. A stable
@@ -83,7 +77,7 @@ state and plist were gone at exit. This controller-level test did not exercise
 SwiftUI clicks or the draft library end to end.
 No install, real schedule, legacy timer change, lock or logout test.
 
-For further coverage use the [synthetic catalog checks](#disabled-catalog-readiness).
+For current coverage see [schedule checks](#schedule-checks).
 
 ## Prompt-first CLI
 
@@ -599,7 +593,7 @@ against expiry. This ledger is not opened by **Test helper**.
 **December 31 · Offline service rehearsal only.** Saving a revision does not
 register a service or authorize execution. Neither this experimental helper
 nor its fixed sleep check runs proposed jobs. Independently, the staged
-Preview can [enable one daily script](#workspace-controls) after explicit
+Preview can [enable individual scripts](#workspace-controls) after explicit
 review and confirmation. The following tests concern the service only:
 
 1. **Peer identity.** The [candidate signing policy](../Sources/FreehandWorkspace/NativeExecutionIdentity.swift)

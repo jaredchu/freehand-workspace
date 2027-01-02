@@ -110,5 +110,5 @@ concurrent timer ownership, an installed bundle swap, real ACP or delivery.
 
 Keep this compatibility test on disposable fixtures. It cannot establish
 exclusive timer ownership or authorize installation, registration, activation
-or retirement of any runtime. See [catalog tests](022-native-schedules.md#disabled-catalog-readiness)
+or retirement of any runtime. See [schedule checks](022-native-schedules.md#schedule-checks)
 for synthetic checks of the separate Swift path.

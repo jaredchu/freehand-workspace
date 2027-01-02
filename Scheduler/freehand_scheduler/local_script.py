@@ -185,24 +185,15 @@ def within_grace(job: ScriptJob, slot_time: datetime, current: datetime) -> bool
 
 
 def execute_script(job: ScriptJob, payload: bytes, slot: str, *, slot_time: datetime,
-                   clock, record: Milestones, named: bool = False) -> tuple[str, str | None]:
+                   clock, record: Milestones) -> tuple[str, str | None]:
     """Run the verified bytes from an inherited descriptor; stdin is /dev/null and output is discarded.
 
     The bytes go to an anonymous 0600 file in the private state directory, so the
     mutable source is never reopened and children cannot consume the script via stdin.
     The claimed slot's window is rechecked after the file is prepared, directly before spawning.
-
-    `named` is for claimed_workload only: Bash can hang opening /dev/fd/N on some macOS volumes, so
-    it gets a private named copy, removed once its process group has been stopped and reaped.
     """
     env = {"HOME": str(Path.home()), "PATH": SAFE_PATH, "TZ": job.zone.key, "LANG": "C",
            "SCHEDULED_JOB": job.id, "SCHEDULED_SLOT": slot}
-    if named:
-        with tempfile.NamedTemporaryFile(dir=job.state_directory, prefix="claimed-") as source:
-            os.fchmod(source.fileno(), 0o600)
-            source.write(payload)
-            source.flush()
-            return launch_script(job, Path(source.name), env, slot_time, clock, record)
     with tempfile.TemporaryFile(dir=job.state_directory) as source:
         fd = source.fileno()
         os.fchmod(fd, 0o600)
@@ -238,19 +229,17 @@ def defer_launch_stop():
             raise KeyboardInterrupt
 
 
-def launch_script(job: ScriptJob, source: int | Path, env: dict[str, str], slot_time: datetime,
+def launch_script(job: ScriptJob, fd: int, env: dict[str, str], slot_time: datetime,
                   clock, record: Milestones) -> tuple[str, str | None]:
-    # An inherited descriptor, or the private named copy of a claimed run.
-    operand, fds = (f"/dev/fd/{source}", (source,)) if isinstance(source, int) else (str(source), ())
     # Check grace after preparation, immediately before entering the launch section.
     if not within_grace(job, slot_time, clock()):
         return "failed", LATE
     child = None
     try:
         with defer_launch_stop():
-            child = subprocess.Popen([BASH, operand, *job.arguments], stdin=subprocess.DEVNULL,
+            child = subprocess.Popen([BASH, f"/dev/fd/{fd}", *job.arguments], stdin=subprocess.DEVNULL,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=env["HOME"],
-                                     env=env, start_new_session=True, close_fds=True, pass_fds=fds)
+                                     env=env, start_new_session=True, close_fds=True, pass_fds=(fd,))
         deadline = monotonic() + job.timeout_seconds
         record(Stage.SCRIPT_SPAWNED)
         child.wait(timeout=max(0, deadline - monotonic()))
@@ -278,26 +267,14 @@ def launch_script(job: ScriptJob, source: int | Path, env: dict[str, str], slot_
     return "failed", f"Exit status {child.returncode}"
 
 
-class NotRun(ValueError):
-    """A claimed slot was refused before its workload started. Never reported as success."""
-
-
-def tick(path: Path, *, now: datetime | None = None, claimed: tuple[ScriptJob, datetime] | None = None) -> int:
-    """Run the due slot once. `claimed` is private to claimed_workload: an already verified job
-    and the only slot it may run. Every quiet no-op of an ordinary tick then raises NotRun.
-    """
-    def skip(reason: str) -> int:
-        if claimed is not None:
-            raise NotRun(reason)
-        return 0
-
-    job = claimed[0] if claimed is not None else read_config(path)
+def tick(path: Path, *, now: datetime | None = None) -> int:
+    job = read_config(path)
     if not job.enabled:
-        return skip("the job is disabled")
+        return 0
     require(job.allow_script, f"{job.id}: local script is not authorized")
     slot_time = due_slot(job.calendar_job(), now or utcnow(), job.zone, job.grace)
-    if slot_time is None or (claimed is not None and slot_time != claimed[1]):
-        return skip("the claimed slot is not the eligible scheduled slot")
+    if slot_time is None:
+        return 0
     state = job.state_directory
     state.parent.mkdir(mode=0o700, exist_ok=True)
     state.mkdir(mode=0o700, exist_ok=True)
@@ -307,7 +284,7 @@ def tick(path: Path, *, now: datetime | None = None, claimed: tuple[ScriptJob, d
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return skip("another tick holds the runner lock")  # Never overlap.
+            return 0  # Another tick is running; never overlap.
         with contextlib.closing(sqlite3.connect(state / "runs.sqlite3")) as db:
             db.execute(TABLE)
             db.execute("UPDATE runs SET status='interrupted', finished_at=?, error=? WHERE status='running'",
@@ -317,12 +294,12 @@ def tick(path: Path, *, now: datetime | None = None, claimed: tuple[ScriptJob, d
             key = (job.id, slot, "scheduled")
             # Claim before any verification or execution: one attempt per slot, even after failure.
             started = timestamp()
-            inserted = db.execute("INSERT INTO runs(job_id,slot,trigger,started_at,status) "
-                                  "VALUES (?, ?, ?, ?, 'running') ON CONFLICT(job_id,slot,trigger) DO NOTHING",
-                                  (*key, started)).rowcount
+            claimed = db.execute("INSERT INTO runs(job_id,slot,trigger,started_at,status) "
+                                 "VALUES (?, ?, ?, ?, 'running') ON CONFLICT(job_id,slot,trigger) DO NOTHING",
+                                 (*key, started)).rowcount
             db.commit()
-            if not inserted:
-                return skip("the ledger already has a run for this slot")
+            if not claimed:
+                return 0
             record = Milestones(db, key, started)
             status, error = "failed", None
             try:
@@ -334,8 +311,7 @@ def tick(path: Path, *, now: datetime | None = None, claimed: tuple[ScriptJob, d
                 if not within_grace(job, slot_time, clock()):
                     status, error = "failed", LATE
                 else:
-                    status, error = execute_script(job, payload, slot, slot_time=slot_time, clock=clock, record=record,
-                                                   named=claimed is not None)
+                    status, error = execute_script(job, payload, slot, slot_time=slot_time, clock=clock, record=record)
             except KeyboardInterrupt:
                 status, error = "interrupted", "Tick received a stop signal"
                 raise

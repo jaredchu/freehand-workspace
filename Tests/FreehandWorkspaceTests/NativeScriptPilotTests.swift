@@ -1,4 +1,6 @@
 import Darwin
+import SwiftUI
+import FreehandCore
 import XCTest
 @testable import FreehandWorkspace
 
@@ -224,6 +226,63 @@ final class NativeScriptPilotTests: XCTestCase {
         do { try body() } catch { return NativeScriptPilotError.text(error) }
         XCTFail("Expected an error")
         return ""
+    }
+
+    /// Only the window and scroll views are real. No system runner, keychain, or LaunchAgents.
+    @MainActor func testCompactSchedulesKeepScriptControlsScrollable() throws {
+        _ = NSApplication.shared
+        let mac = try makeMac()
+        let items = (1...8).map { draft("Sample report \($0)") }
+        mac.drafts = items
+        for item in items { try enable(item, on: mac) }
+        let before = mac.changes
+        let rows = items.map(NativeDashboardRow.init)
+        let store = SessionStore(environment: ["FREEHAND_HOME": mac.root], storage: MemoryPinStorage())
+        for mode in ["empty", "locked", "saved"] {
+            let dashboard = NativeDashboard { _, _ in
+                if mode == "locked" { throw NativeDraftAccess.passphraseRequired }
+                return mode == "empty" ? [] : rows
+            }
+            let pilot = NativeScriptPilotModel { mac.pilot }
+            let view = NativeScheduleDetail(dashboard: dashboard, store: store, draftRoute: .constant(nil), pilot: pilot)
+            let host = NSHostingView(rootView: view)
+            host.sizingOptions = []
+            let window = NSWindow(contentRect: .init(x: -6000, y: -6000, width: 420, height: 340),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.contentView = host
+            window.orderBack(nil)
+            for _ in 0..<150 where pilot.checked == nil || [.idle, .loading].contains(dashboard.state) {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            }
+            XCTAssertEqual(pilot.title, "8 enabled")
+            if mode == "locked" { XCTAssertEqual(dashboard.state, .locked) }
+            else { XCTAssertEqual(dashboard.rows.count, mode == "empty" ? 0 : rows.count) }
+            func scrolls(in view: NSView) -> [NSScrollView] {
+                if let scroll = view as? NSScrollView { return [scroll] }
+                return view.subviews.flatMap { scrolls(in: $0) }
+            }
+            func checkViewport() throws {
+                host.layoutSubtreeIfNeeded()
+                let panes = scrolls(in: host)
+                XCTAssertEqual(panes.count, 1)
+                let scroll = try XCTUnwrap(panes.first)
+                let doc = try XCTUnwrap(scroll.documentView)
+                XCTAssertGreaterThan(scroll.contentSize.height, 120)
+                XCTAssertGreaterThan(doc.bounds.height, scroll.contentSize.height)
+                XCTAssertLessThanOrEqual(scroll.convert(scroll.bounds, to: host).maxX, host.bounds.width + 1)
+                doc.scroll(.init(x: 0, y: doc.bounds.height - scroll.contentSize.height))
+                XCTAssertEqual(scroll.documentVisibleRect.maxY, doc.bounds.maxY, accuracy: 1)
+            }
+            try checkViewport()
+            if mode == "saved" {
+                dashboard.select(rows.last?.id)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                try checkViewport()
+            }
+            XCTAssertEqual(mac.changes, before)
+        }
     }
 
     func testEnableBindsReviewedDraftToItsOwnRegistrationAndReopens() throws {

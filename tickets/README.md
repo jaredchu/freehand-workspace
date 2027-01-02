@@ -26,7 +26,7 @@ and verification in each ticket before closing it.
   after observer exit. A [helper key rehearsal](022-native-schedules.md#execution-key-rehearsal)
   reopened a fixture after process restart with a temporary file Keychain only.
   The service rehearsal does not enroll a service. On a separate path, staged
-  Preview can [enable one daily script](022-native-schedules.md#workspace-controls)
+  Preview can [enable individual scripts](022-native-schedules.md#workspace-controls)
   after explicit review and confirmation.
 - [FW-021 · Ask Freehand](021-ask-freehand.md) — review a pinned sample
   before asking about a scheduled attempt or a short schedule history.

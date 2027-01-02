@@ -9,11 +9,11 @@ monitor work in Workspace without depending on an open window for execution.
 
 ## Next session
 
-Test [disabled catalog review](../tickets/022-native-schedules.md#disabled-catalog-readiness)
-in Native using a synthetic mix of blocked and eligible entries. Check
-independent controls and ordinary, late, duplicate, interrupted and held
-outcomes offline. Reading a catalog or saving a draft must never grant
-execution permission. A child exit is not proof of delivery.
+Verify [Native schedules](../tickets/022-native-schedules.md#schedule-checks)
+in a compact window with a new library, saved drafts and an unavailable
+library. Check that the controls for enabled scripts remain reachable.
+Browsing or saving a draft never grants execution permission. Keep conversions
+from other systems outside the product. A child exit is not proof of delivery.
 
 ## Current state
 
@@ -31,7 +31,7 @@ execution permission. A child exit is not proof of delivery.
   AI dependency. Do not adopt legacy timers, import the registry or replay
   history. The [legacy engine](../Scheduler/README.md) and [packaging trials](../tickets/020-engine-package.md)
   are references. The [staged Preview](daily-script-scheduler.md) can enable
-  a saved daily script only after a separate review and confirmation.
+  daily or weekly scripts individually, only after a separate review and confirmation.
 - Prefer the [prompt-first CLI](../tickets/022-native-schedules.md#prompt-first-cli)
   for proposals and Workspace for review and monitoring. A saved proposal is
   disabled; requested access is not granted access. Keep the manual editor.
