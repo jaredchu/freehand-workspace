@@ -18,7 +18,8 @@ let package = Package(
         // Standalone daily script runner. Explicit enable and disable, one plan per state directory. No UI or installer.
         .executableTarget(name: "ScriptScheduler", dependencies: ["FreehandCore"]),
         .target(name: "ScheduleBridge", dependencies: ["FreehandCore"], path: "Tools",
-                exclude: ["test_schedule_snapshot.py", "test_schedule_ask.py"], resources: [.copy("schedule_snapshot.py"), .copy("schedule_ask.py")]),
+                exclude: ["test_schedule_snapshot.py", "test_schedule_ask.py",
+                          "prepare_schedule_cutover.py", "test_prepare_schedule_cutover.py"], resources: [.copy("schedule_snapshot.py"), .copy("schedule_ask.py")]),
         .executableTarget(name: "FreehandWorkspace",
                           dependencies: ["FreehandCore", "ScheduleBridge", .product(name: "SwiftTerm", package: "SwiftTerm")]),
         .testTarget(name: "ScheduleHelperTests", dependencies: ["ScheduleHelper"]),
