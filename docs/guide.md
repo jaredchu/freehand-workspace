@@ -71,7 +71,7 @@ session text keep their usual behavior.
 
 ### Delete a session
 
-In current source (after Build 14), right-click a saved sidebar row and choose
+In current source, right-click a saved sidebar row and choose
 **Delete…**. Check the title and full session ID, then choose **Move to
 Trash** or **Cancel**. The action applies to the row you clicked, even if another
 conversation is open. The project folder, project settings and Scheduler run

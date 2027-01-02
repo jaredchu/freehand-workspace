@@ -1,6 +1,6 @@
 # FW-017 · Watch scheduled attempts
 
-**Current source, not the installed app or v0.6.0.** In local Workspace open
+**Current source, not v0.6.0.** In local Workspace open
 **Schedules → Watch** to follow this account's registered timers, across
 projects and profiles. Opening the tab alone still reads nothing. Keep the
 [trusted local installation and packaging requirements](016-schedules-view.md#operational-boundary).

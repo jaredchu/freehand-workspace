@@ -2,9 +2,17 @@
 
 **Local test build only.** The [staging tool](../Packaging/stage_preview.py)
 creates a separate `Freehand Workspace Preview.app` with an ad hoc signature,
-not a release, installer, self-contained Python distribution or timer service.
-It carries the optimized Swift executable, reviewed exporter, license notices
-and `0.5.2+workspace.2` Python modules. The packaged reader needs trusted Apple silicon Homebrew Python 3.14 at the path
+not a release, installer or self-contained Python distribution.
+It includes the Swift app, `freehand-script-scheduler` runner, reviewed
+exporter, license notices and `0.5.2+workspace.2` Python modules.
+
+**Preview can run real scripts.** In local mode, confirming [Review and
+enable](022-native-schedules.md#workspace-controls) can register a launchd
+job that runs outside the window with the account's privileges. Neither
+opening the app nor reading schedules authorizes that action. The offline
+Python compatibility checks below do not exercise this runner.
+
+The packaged reader needs trusted Apple silicon Homebrew Python 3.14 at the path
 below with SQLite deserialization support. It does not search PATH or fall
 back to uv. Unbundled SwiftPM builds still use [the uv reader](016-schedules-view.md#operational-boundary).
 
@@ -25,9 +33,9 @@ writers do not gain events or runner health just because a new reader exists.
 
 ## Local Workspace
 
-Local Build 22 uses the same Scheduler modules and bridge resources as
-Preview for **Read schedules** and **Watch**. This is a local app update,
-not a release or a change of timer owner. For the two exact app identifiers
+The main bundle and Preview use the same Scheduler modules and bridge
+resources for **Read schedules** and **Watch**. Packaging a reader does not
+change timer ownership. For the two exact app identifiers
 `com.jaredchu.FreehandWorkspace` and `com.jaredchu.FreehandWorkspace.SchedulerPreview`,
 package `Scheduler` and `FreehandWorkspace_ScheduleBridge.bundle` in
 `Contents/Resources` before signing. Include the licenses. Use the matching
@@ -40,7 +48,7 @@ Test the local reader by adding `WORKSPACE_TEST_APP` pointing to the staged
 main app alongside `WORKSPACE_TEST_PREVIEW` below. The bridge tests use the
 bundle IDs and resources against a disposable draft; the signed local app was
 separately launched with `--demo`. Neither check is an installed live run.
-Build 21 was restored to a private test location. Disposable installs checked
+A test restore used the previous bundle. Disposable installs checked
 normal replacement, changed app refusal, early and late reopening, keeping
 the old app on immediate restart and swapping back on a simulated failure.
 
@@ -48,7 +56,7 @@ the old app on immediate restart and swapping back on a simulated failure.
 
 **December 31 rehearsal caveat:** the legacy module loop in `rehearse.py`
 requests `draft.py`, which the pinned 0.5.2 release does not contain. The
-Build 22 check used a private script copy excluding `draft` alongside `events`
+packaging check used a script copy excluding `draft` alongside `events`
 and `health` **only when reconstructing 0.5.2**. All packaged modules were
 still compared. Fix that loop and rerun the unmodified command below before
 retiring this workaround. The current unmodified rehearsal fails at extraction.
@@ -100,7 +108,7 @@ ACP and bridge checks passed. Strict signature verification passed and staging
 refused an existing output. This checks disposable ledger compatibility, not
 concurrent timer ownership, an installed bundle swap, real ACP or delivery.
 
-**Next gate:** rehearse the actual disabled single-owner transition on a
-fixture with explicit permission before any launchd work. Keep originals,
-state paths and spent slots. Do not install, re-pin, enable, register a second
-timer, remove the standalone runtime or archive its repository from this test.
+Keep this compatibility test on disposable fixtures. It cannot establish
+exclusive timer ownership or authorize installation, registration, activation
+or retirement of any runtime. See [catalog tests](022-native-schedules.md#disabled-catalog-readiness)
+for synthetic checks of the separate Swift path.

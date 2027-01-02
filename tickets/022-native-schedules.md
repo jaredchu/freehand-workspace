@@ -1,20 +1,40 @@
 # FW-022 · Native schedules
 
-**Owner decision · December 31, 2026.** Build scheduling in Swift. Default to
-an AI agent; support direct scripts without an AI dependency. Recreate only
-selected automations from fresh, disabled proposals. Do not port the Python
-Scheduler, import its registry, adopt its timers or replay its history. This
-supersedes the Python handoff direction, not the existing operational holds.
-Keep originals and evidence intact. No archive or installation is implied.
+**Project decision · December 31, 2026.** Build scheduling in Swift with AI
+agents by default and independent scripts. Start from disabled proposals.
+Do not port the Python scheduler, adopt its timers, import its registry or
+replay its history. Held entries must never be eligible to run.
 
 ## Disabled catalog readiness
 
-Review complete disabled catalogs with synthetic fixtures. Preserve holds and checkpoints. No replay or implicit activation.
+**January 2, 2027 · Contributor checks.** Complete catalog coverage supersedes
+single-script-only testing. Use synthetic scripts, reports and agent plans.
+Check the [Native catalog UI](../Sources/FreehandWorkspace/NativeCutover.swift)
+with mixed held and eligible entries. Loading must not enable anything.
+Verify independent controls and refusal of held, duplicate or ambiguous work.
+Exercise ordinary, missed, late and interrupted outcomes without live jobs.
+
+Run `swift test --filter NativeCutoverTests` on macOS using the
+[synthetic catalog and fake launchd](../Tests/FreehandWorkspaceTests/NativeCutoverTests.swift).
+The fixture supplies source IDs in a separate disabled plan file, not a live
+registry. Deriving a stable ID does not register or adopt a timer.
+
+- Recompute migration UUIDs from the supplied source IDs to prevent cross-catalog
+  duplication. Preserve input pins, permissions, destination constraints,
+  claims and checkpoints. Never silently repin or backfill. A report timeout
+  must be explicit and bound to its input; an unknown bound is not consent.
+- Verify weekly subsets, per-job late windows, the 12-hour timeout cap and
+  exact claimed-slot context. Expect legacy unextended state to remain readable.
+  Review caught a compatibility issue: extended plans use a distinct state
+  format so older runners cannot reinterpret a weekly plan as daily.
+- Follow-up review and 35 runner tests passed. Offline packaged adapter checks
+  and staged signature verification are not evidence of live delivery or
+  authorization. Keep actual inventories and operational results private.
 
 ## Single-owner script pilot
 
-**January 2, 2027 · Initial runner.** The owner prioritized stable schedules
-on one Mac account, not isolation from that owner. First deliver one daily
+**January 2, 2027 · Initial runner.** The runner targets one trusted Mac
+account, not isolation from that account. The initial scope was one daily
 foreground script with the UI-independent Swift
 [`freehand-script-scheduler`](../docs/daily-script-scheduler.md) CLI. Do not
 make execution-key provisioning, XPC peer checks, anti-rollback or signer
@@ -31,10 +51,10 @@ owner. The initial CLI had no UI integration or automatic registration.
 An enabled plan is not a secret store.
 
 23 scheduler tests passed. The real-time CLI fixture preserved the
-enabled plan despite a manifest edit and ran once under two wakes. On a test Mac,
+enabled plan despite a manifest edit and ran once under two wakes. In an isolated test,
 user-domain launchd first ran a system control, then drove the release CLI
 for one inert script on its own. It wrote one expected result, with the
-first claim 19 seconds after its minute. The owner-approved temporary
+first claim 19 seconds after its minute. The temporary
 internal binary and plist were removed and launchd confirmed the fixture
 label absent. That is a logged-in, awake fixture, not verification across
 lock, logout, GUI quit, installation or power loss.
@@ -52,20 +72,18 @@ No AI, existing timer migration or execution-key enrollment is on this path.
 
 The Swift suite recorded 508 cases (2 skipped, no failures), including 17 pilot
 cases and the staged runner with a fake job transport. The signed Preview and
-nested binary passed strict code-signing verification. On a test Mac, an
-owner-approved fixture used the same Workspace model and controller, bundled
+nested binary passed strict code-signing verification. An
+isolated fixture used the same Workspace model and controller, bundled
 runner and actual launchd from a private temporary internal location. A
 synthetic draft bypassed the draft library; files and the registration were
 isolated. After the enabling process exited, launchd started the script once.
 A new controller process read the successful result; an extra tick did not
 repeat it, and a tick after Disable was refused. The job and temporary app,
-state and plist were gone at exit. The host did not grant GUI automation, so
-this did not exercise SwiftUI clicks or the real draft library end to end.
+state and plist were gone at exit. This controller-level test did not exercise
+SwiftUI clicks or the draft library end to end.
 No install, real schedule, legacy timer change, lock or logout test.
 
-Next: test the UI in a stable internal Preview and choose one real foreground
-script for separately approved activation. Check ordinary operation before
-adding a read-only AI job. Do not resume or import legacy timers.
+For further coverage use the [synthetic catalog checks](#disabled-catalog-readiness).
 
 ## Prompt-first CLI
 
@@ -78,7 +96,7 @@ built from user text, or an older installed app. In source, after `swift build`:
 
 ```sh
 .build/debug/freehand-workspace schedules preview --stdin <<'JSON'
-{"name":"Daily report","project":"/Projects/Harbor","time":"08:00","zone":"Asia/Ho_Chi_Minh","model":"example","prompt":"Summarize the project."}
+{"name":"Daily report","project":"/Projects/Harbor","time":"08:00","zone":"Etc/UTC","model":"example","prompt":"Summarize the project."}
 JSON
 ```
 
@@ -194,8 +212,9 @@ after recording a synthetic stop (three trials each). A fresh process saw no
 claim in the first case; in both others the unresolved claim blocked the next
 slot. A pre-rename interruption may leave an encrypted staging file. This was
 not a power-loss or reboot test. Releasing a reference is **not quitting the
-app**. No process-group containment, force-kill policy, unattended key access,
-owner recovery UI or live worker exists yet.
+app**. This experimental worker provides no process-group containment,
+force-kill policy, unattended key access, recovery UI or live job execution.
+It is separate from the [Preview script runner](#workspace-controls).
 
 ## Service rehearsal
 
@@ -246,7 +265,9 @@ opened the monitor on a synthetic ledger, then closed the observer window and
 exited that process before the independent helper finished. A fresh reader saw
 success. In a separate trial abrupt helper exit left the next sample blocked.
 This is not a test of installed Workspace quit, reboot, login, power loss or
-control of descendants. No actual recovery or activation controls are shipped.
+control of descendants. This service rehearsal has no recovery or activation
+controls for real jobs. The [Preview script runner](#workspace-controls) has
+its own explicit enable and disable controls.
 
 ## Service coordination
 
@@ -388,11 +409,11 @@ logged-out and actual service packaging checks still need separate host approval
 
 ## Signed Data Protection Keychain trial
 
-**January 1, 2027 · Isolated fixture on a test Mac, macOS 27.3.1 arm64.** The trial used a
-Developer ID Application provisioning profile using the existing identity. The
-local profile matched the exact App ID, team and signing certificate. Its
-allowlist covers a team wildcard; only the signed helper fixtures claimed the
-exact per-helper access group. The profile and fixture code are not in Git.
+**January 1, 2027 · Isolated fixture on macOS 27.3.1 arm64.** The test used a
+Developer ID Application profile matching the helper App ID, team and signing
+certificate. The profile allowed a team wildcard, but only the signed helper
+fixtures claimed the exact per-helper access group. The profile and fixture
+code are not in Git.
 
 Two independently built, hardened Developer ID test bundles with the helper
 ID embedded the profile. The test used `SecItem` with the Data Protection
@@ -415,7 +436,7 @@ for the user-login-context requirement.
 
 ### Conditional Keychain publication trial
 
-**January 1, 2027 · Signed fixture on a test Mac, macOS 27.3.1 arm64.** Use
+**January 1, 2027 · Signed fixture on macOS 27.3.1 arm64.** Use
 one generic-password item at a fixed account in the helper's exact access
 group. The trial picked a fresh service namespace per run. `SecItemAdd`
 reserved it, storing a synthetic binding as the value and an exact copy
@@ -446,7 +467,7 @@ updates read-only for reconciliation; no automatic recreation or retry.
 
 ### Signed enrollment adapter trial
 
-**January 2, 2027 · Standalone fixture on a test Mac.** The
+**January 2, 2027 · Standalone fixture.** The
 [Packaging adapter](../Packaging/ExecutionEnrollmentKeychainProbe.swift)
 implements the offline store contract over Data Protection Keychain. It is
 not a SwiftPM target or part of either product. It uses separate services
@@ -575,11 +596,11 @@ against expiry. This ledger is not opened by **Test helper**.
 
 ## Execution authorization rehearsal
 
-**December 31 · Offline only.** In Native, saved revisions show **Execution
-not authorized**. Requested access is not granted access. There is no owner
-approval action, service registration, permission inherited from saving, or
-way for an AI or script to run from a draft. The fixed Preview helper check
-remains separate. Two independent tests prepare for a future service:
+**December 31 · Offline service rehearsal only.** Saving a revision does not
+register a service or authorize execution. Neither this experimental helper
+nor its fixed sleep check runs proposed jobs. Independently, the staged
+Preview can [enable one daily script](#workspace-controls) after explicit
+review and confirmation. The following tests concern the service only:
 
 1. **Peer identity.** The [candidate signing policy](../Sources/FreehandWorkspace/NativeExecutionIdentity.swift)
    requires an Apple Developer ID Application certificate, an explicitly
@@ -592,7 +613,7 @@ remains separate. Two independent tests prepare for a future service:
    macOS 27.3.1. Neither ad hoc Preview binary met either role. Ad hoc fixtures with the
    exact role identifiers also failed the policy despite valid signatures.
    This is not a positive test of a trusted pair. Before sharing data,
-   verify both peers with a non-sensitive handshake. No real service exports an interface. No certificate was provisioned in that rehearsal.
+   verify both peers with a non-sensitive handshake. This rehearsal exposes no production endpoint. No certificate was provisioned in that rehearsal.
 2. **Grant lifecycle.** [NativeExecution](../Sources/FreehandWorkspace/NativeExecution.swift)
    tests explicit bootstrap, registration of one immutable revision per vault,
    separate time-limited approval, then separate enable. Reopen on each
@@ -627,8 +648,8 @@ an XPC disconnect, a missing record or a timeout as permission to retry.
 
 ## Local signing experiment
 
-**December 31 · Proof of concept only.** The owner approved a temporary local
-signing trial, not persistent enrollment. On macOS 27.3.1 (arm64), two
+**December 31 · Proof of concept only.** The temporary local signing
+trial did not enroll a service. On macOS 27.3.1 (arm64), two
 separately built sample app / embedded XPC service pairs exchanged a random
 challenge under the same local certificate pin. This did not require an Apple
 Developer ID, adding a trusted root or changing system trust settings. The
@@ -720,24 +741,19 @@ to provision one, or permission to sign, notarize, install or launch jobs.
 
 ### Developer ID signing trial
 
-**December 31 · Staged only, macOS 27.3.1 arm64.** The signing trial covered the two staged roles. It did not authorize installation, service enrollment,
-notarization or distribution. No team is configured in the source. The
-[Preview builder](../Packaging/stage_preview.py) still signs ad hoc.
+**December 31 · Staged only, macOS 27.3.1 arm64.** The trial covered static
+verification, not installation, service enrollment, notarization or distribution.
+No team is configured in source. The [Preview builder](../Packaging/stage_preview.py)
+still signs ad hoc.
 
-- A private host tool generated a signing-only RSA key in the login Keychain.
-  It checked the permanent, sensitive and non-extractable flags. For issuance, a
-  signed request, not the key, went to Apple. The Developer ID Application leaf
-  matched the request public key and the independently confirmed team. The
-  signing key is not a library or execution key. Losing it would require a
-  separate recovery decision; the certificate alone cannot restore it.
-- On this host the certificate and key matched and a code-signing trust
-  evaluation succeeded, yet the valid-identity list omitted the pair and
-  `codesign` could not build a chain for the helper. A temporary
-  Keychain outside the search list did not resolve it. With approval, installing the verified public
-  Developer ID Certification Authority G2 intermediate in the login Keychain
-  restored one valid match. No trust override or new root. On a future setup,
-  skip this step if the exact identity already validates and signs. Do not
-  issue another leaf or change trust settings to resolve a missing intermediate.
+- Verify the signing chain and expected team independently. Signing credentials
+  are not draft or execution keys.
+- A successful trust evaluation did not guarantee that `codesign` could build
+  the chain. A temporary Keychain outside the search list did not help. The
+  verified public Developer ID Certification Authority G2 intermediate restored
+  a valid match without a trust override or new root. Skip this step if the
+  exact identity already validates and signs. Do not issue another leaf or
+  change trust settings to resolve a missing intermediate.
 - An isolated Release build from `a1f7808` used the two exact product role IDs
   in a private copy of the staged layout. The host signed the helper, verified
   it, updated `ScheduleHelperCDHash`, then signed the outer app. Strict nested
@@ -755,8 +771,6 @@ notarization or distribution. No team is configured in the source. The
 
 The temporary Keychain was removed. Default Keychain and search list matched
 before and after that temporary test, not a comparison of the entire trial.
-Credential custody details omitted. The signed pair
-and baseline ad hoc controls were retained in private staging outside Git.
 The signed pair was not launched. The [helper probe](../Sources/FreehandWorkspace/NativeHelper.swift)
 still expects Preview IDs. No claim of Gatekeeper acceptance, authenticated
 service transport, silent Keychain upgrades or protection from signed rollback.
@@ -820,18 +834,13 @@ Require per-reader expectations in any future upgrade gate. The creators
 deleted both items; separate processes confirmed absence.
 Default Keychain and search list matched before and after. Temporary test
 bundles and synthetic libraries were removed. This was not a personal draft
-read, an ACL change, a reboot or a certificate rotation test. Keep the exact
-old reader and library. Do not replace an inaccessible key. No production
-team configuration, independent background service, install, notarization
-or dispatch.
+read, an ACL change, a reboot or a certificate rotation test. The trial did
+not establish production authorization, service enrollment or dispatch.
 
-**December 31 · Owner decision after the trial.** Skip building an ad hoc
-library migration tool. After a regular Developer ID build is available,
-propose a fresh disabled draft from the prompt instead. This supersedes the
-proposed handoff rehearsal. Preserve the original reader and data. Use a
-distinct destination rather than treating an inaccessible library as empty.
-Do not assume that the sample was the only draft. No data copy, deletion,
-key change or execution approval follows from this decision.
+**December 31 · Design decision.** Prefer fresh disabled proposals over an
+ad hoc migration tool. Use a distinct destination: inaccessible data is not
+an empty library. Never overwrite an existing key or assume access across
+signing changes. This supersedes the proposed handoff rehearsal.
 
 ## Local identity and upgrades
 
@@ -980,8 +989,9 @@ Overview counts the visible rows by route. Use ⌘F for name, project folder
 name, type, cadence or ID. Select a row for the requested access, timeout,
 revision, UUID and three calendar previews in the schedule's time zone.
 These are not dispatches or evidence of execution. An older registered job
-with a similar name is independent. No registration, activation or history
-lookup follows from a draft. Use its UUID to distinguish similar entries.
+with a similar name is independent. Viewing or saving alone never registers
+or activates a draft. See [Workspace controls](#workspace-controls) for the
+separate script confirmation flow. Use UUIDs to distinguish similar entries.
 
 - The snapshot loads when entering this view, after closing its editor and
   on **Refresh**. Refresh after a save through the CLI or another window.

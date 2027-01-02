@@ -42,7 +42,7 @@ Opening sidebar search is explicit; restoring a tab must not steal focus.
 
 ## Diagnostics
 
-In source after Build 22, Read and Watch put a short explanation in **Needs
+In current source, Read and Watch put a short explanation in **Needs
 attention**. Select the job for guidance on the latest failed scheduled
 attempt. Unrecognized failures say **Cause unknown**. A script exit status
 has no universal meaning. Compare it with the script's own checks.

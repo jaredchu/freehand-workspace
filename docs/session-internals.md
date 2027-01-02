@@ -56,7 +56,7 @@ See [limitations](#limitations) before interpreting results.
   [Activity.swift](../Sources/FreehandWorkspace/Activity.swift) builds the toolbar
   Activity menu from the tabs and project shells.
 - [FocusMode.swift](../Sources/FreehandWorkspace/FocusMode.swift) holds the pure
-  sidebar filter for [Focus Mode](context.md#feature-backlog) and section paging.
+  sidebar filter for [Focus Mode](#focus-and-selection) and section paging.
 
 ## Freehand 0.1.5 format assumptions
 
@@ -202,7 +202,7 @@ See [limitations](#limitations) before interpreting results.
 
 ### Command lookup
 
-Build 16 (December 21). On macOS, Workspace
+December 21, 2026: on macOS, Workspace
 could find Freehand 0.1.6 in `~/.local/bin` even when its child login shell
 could not find the same command or companion tools. New and resumed embedded
 Freehand sessions now append that directory to PATH if absent, preserving
@@ -562,14 +562,14 @@ passed (114 Workspace, 46 Core), including [key routing](../Tests/FreehandWorksp
 A native Freehand prompt fixture verified both keys, Option+Return, plain Return
 submission, other-control focus and switching to History and back.
 
-**Vietnamese input (December 23, after Build 17):** Apple’s
+**Vietnamese input (December 23, 2026):** Apple’s
 Vietnamese input methods can keep the last word marked. Shift+Return now
 clears that preview and sends the word with Control-J. Other input methods
 retain control during composition. The keyboard tests use synthetic marked
 text and check exact UTF-8 bytes. All 238 tests and independent source review
 passed. A Freehand 0.1.6 prompt fixture kept both lines together with composed
-and decomposed accents. The owner confirmed Shift+Return worked with Vietnamese
-input in the separate debug app. Physical keypad Enter was not separately confirmed.
+and decomposed accents. A manual check confirmed Shift+Return with Vietnamese
+input in a separate debug app. Physical keypad Enter was not separately confirmed.
 
 ### Links
 

@@ -25,11 +25,13 @@ and verification in each ticket before closing it.
   handles one synthetic wake at a time and verifies the recorded result
   after observer exit. A [helper key rehearsal](022-native-schedules.md#execution-key-rehearsal)
   reopened a fixture after process restart with a temporary file Keychain only.
-  No service enrollment or live runner.
+  The service rehearsal does not enroll a service. On a separate path, staged
+  Preview can [enable one daily script](022-native-schedules.md#workspace-controls)
+  after explicit review and confirmation.
 - [FW-021 · Ask Freehand](021-ask-freehand.md) — review a pinned sample
   before asking about a scheduled attempt or a short schedule history.
-- [FW-020 · Preview package](020-engine-package.md) — stage the app and test
-  headless engine handoff without registration or installation.
+- [FW-020 · Preview package](020-engine-package.md) — offline engine checks do not
+  register timers. The packaged script runner is a separate live capability.
 - [FW-019 · Runner health](019-runner-health.md) — distinguish the scheduled
   parent process from an open ledger row in Watch.
 - [FW-018 · Engine events](018-engine-events.md) — headless Python source and
@@ -56,7 +58,7 @@ and verification in each ticket before closing it.
 - [FW-010 · Terminal comfort and typography](010-terminal-comfort.md) — shared
   text size, steady cursor, silent bell and longer Project Terminal scrollback.
 - [FW-011 · Focus Mode](011-focus-mode.md) — list only live, running and unread
-  conversations in the sidebar (⇧⌘F). Not in Build 8.
+  conversations in the sidebar (⇧⌘F).
 - [FW-008 · Resume in one click after exit](008-resume-after-exit.md) — normally
   return to available History after a foreground exit; an active [project shell](../docs/guide.md#project-terminal) can stay in front.
 - [FW-009 · Activity switcher](009-activity-switcher.md) — replace the tab strip

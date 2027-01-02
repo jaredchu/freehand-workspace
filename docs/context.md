@@ -9,23 +9,29 @@ monitor work in Workspace without depending on an open window for execution.
 
 ## Next session
 
-Review disabled plans using synthetic fixtures. Do not register, replay or enable jobs.
+Test [disabled catalog review](../tickets/022-native-schedules.md#disabled-catalog-readiness)
+in Native using a synthetic mix of blocked and eligible entries. Check
+independent controls and ordinary, late, duplicate, interrupted and held
+outcomes offline. Reading a catalog or saving a draft must never grant
+execution permission. A child exit is not proof of delivery.
 
 ## Current state
 
 | Surface | What is established |
 | --- | --- |
 | [Public v0.6.0](release-0.6.0.md) | December 29 source prerelease with question badges and Finder drops. No prebuilt app or native schedules in this release. |
+| [Packaged reader](../tickets/020-engine-package.md#local-workspace) | The main and Preview bundles share reader resources. [Packaging checks](verification.md#packaging-checks) do not establish live operation. |
 | [Native schedules](../tickets/022-native-schedules.md#native-dashboard) | Swift drafts, calendar, dashboard and runner in source. A bare SwiftPM build does not install the app or enable schedules. |
 | [Registered schedules](../tickets/016-schedules-view.md) | Read-only view of existing registrations. [Watch](../tickets/017-watch-schedules.md) samples history; an open ledger row alone is not evidence of liveness. |
 | [Demo](../README.md#try-the-demo) | Generated sessions, simulated controls and sample history. Not a live connection. |
 
 ### Scheduling decisions
 
-- The owner chose Swift, AI agents by default and independent scripts without
-  an AI dependency. Cover the complete set without adopting Python timers,
-  importing the old registry or migrating run history. The [legacy engine](../Scheduler/README.md)
-  and [packaging trials](../tickets/020-engine-package.md) are references.
+- Use Swift, with AI agents by default and independent scripts without an
+  AI dependency. Do not adopt legacy timers, import the registry or replay
+  history. The [legacy engine](../Scheduler/README.md) and [packaging trials](../tickets/020-engine-package.md)
+  are references. The [staged Preview](daily-script-scheduler.md) can enable
+  a saved daily script only after a separate review and confirmation.
 - Prefer the [prompt-first CLI](../tickets/022-native-schedules.md#prompt-first-cli)
   for proposals and Workspace for review and monitoring. A saved proposal is
   disabled; requested access is not granted access. Keep the manual editor.
@@ -33,14 +39,14 @@ Review disabled plans using synthetic fixtures. Do not register, replay or enabl
   use samples. Personal History requires explicit approval and project mapping.
 - New [draft libraries](../tickets/022-native-schedules.md#local-disabled-drafts)
   use Keychain; existing passphrase libraries still need their passphrase.
-  Use Developer ID Application for both roles, not self-signing. Keep the
-  original reader and data. In the [synthetic upgrade trial](../tickets/022-native-schedules.md#developer-id-peer-and-upgrade-trial),
+  Use Developer ID Application for both roles, not self-signing. In a
+  [synthetic upgrade trial](../tickets/022-native-schedules.md#developer-id-peer-and-upgrade-trial),
   both Developer ID builds were denied noninteractive access to the ad hoc
-  item. Interactive recovery was not tested. The owner chose fresh proposals.
-- [Script controls](daily-script-scheduler.md): the [historical launchd check](../tickets/022-native-schedules.md#single-owner-script-pilot)
-  did not verify GUI operation or live delivery. Its proposed real-script
-  pilot is superseded. The owner did not require execution-key provisioning,
-  XPC peer checks, anti-rollback or signer custody for the single-account runner.
+  item. Interactive recovery was not tested. Never overwrite inaccessible data.
+- The [launchd fixture](../tickets/022-native-schedules.md#single-owner-script-pilot)
+  did not verify GUI operation or live delivery. The single-account runner
+  does not require the experimental service's execution-key provisioning,
+  XPC peer checks, anti-rollback or signer custody.
 - The [signed enrollment adapter](../tickets/022-native-schedules.md#signed-enrollment-adapter-trial)
   is a fixture, not a product route. Separate [service work](../tickets/022-native-schedules.md#proposed-next-steps)
   remains open: trusted host records, writer exclusion, authentication,
@@ -57,7 +63,7 @@ Schedules demo evidence. Keep completed milestones out of the next-session list.
 - **Activity:** Decide whether a compact shell or History takes precedence if
   Freehand exits during selection. Observe shell-only output marks, which can
   follow selection rather than the visible pane. [FW-009](../tickets/009-activity-switcher.md)
-- **Daily use:** The owner skipped the v0.3.0 manual checklist. Investigate
+- **Manual checks:** The full v0.3.0 checklist was not run. Investigate
   rapid relaunch, shell shutdown and discovery issues as reported. Check
   physical Finder drag, F2/F3, keypad Enter, native menu tracking, keyboard
   traversal and VoiceOver labels; synthetic inputs do not establish these.
