@@ -384,6 +384,40 @@ logout or background service behavior. No real execution key, ledger, app
 installation, service registration or timer change. Keep failed or uncertain
 updates read-only for reconciliation; no automatic recreation or retry.
 
+### Signed enrollment adapter trial
+
+**January 2, 2027 · Standalone fixture on a test Mac.** The
+[Packaging adapter](../Packaging/ExecutionEnrollmentKeychainProbe.swift)
+implements the offline store contract over Data Protection Keychain. It is
+not a SwiftPM target or part of either product. It uses separate services
+for the binding and random 256-bit key, a fresh namespace per fixture, the
+helper's exact access group, no synchronization and no authentication UI.
+The binding canonically encodes the UUID and fingerprint; publication uses
+one conditional update of the pending marker, not a read-then-write pair.
+The adapter never deletes, enumerates or retries.
+
+Twelve fresh signed fixtures passed the standalone harness:
+
+- A new helper process reopened the enrollment and authenticated a sealed
+  fixed marker. A same-signer Workspace-role control without the group was
+  denied access to both the binding and the key.
+- The writer exited after reservation and separately after key readback but
+  before publication. Both records stayed pending and unreadable. An
+  injected error after successful publication returned an unconfirmed slot;
+  a fresh read resolved the already published enrollment without rewriting.
+- A removed fixture key and a malformed state marker both refused reopening;
+  neither triggered replacement. Six two-process enrollment races each
+  produced one winner and refused the other as already reserved.
+
+The harness removed only its exact sample records and verified absence
+from a fresh helper. The standalone type-check and signatures passed. This
+proves the tested path in a logged-in session, not actual crash or power-loss
+durability, owner reconciliation, packaging for a background service, or
+access under lock or logout. Before promoting the adapter, validate the
+returned accessibility class on both kinds of item rather than assuming the
+class used on creation is still in effect. No product, installation or timer
+changes.
+
 ## Preview helper check
 
 **December 31 · Local consistency check only.** In a trusted, staged Preview on
@@ -957,9 +991,9 @@ one fictional agent and one script in memory. No real timer or AI was used.
 
 1. Build on the [signed Data Protection Keychain trial](#signed-data-protection-keychain-trial)
    for a user-session helper. The [enrollment binding](#offline-enrollment-binding)
-   is modeled offline. Integrate and verify a real store using the candidate
-   [conditional publication](#conditional-keychain-publication-trial), and
-   define owner reconciliation of a pending record. Verify locked and
+   is modeled offline and exercised in a [signed standalone adapter](#signed-enrollment-adapter-trial).
+   Define owner reconciliation of a pending record without automatic retry
+   or replacement. Verify locked and
    logged-out behavior and the intended service packaging
    with separate host approval. Keep signer custody, service authentication
    and rollback checks separate. No draft key handoff to the helper,

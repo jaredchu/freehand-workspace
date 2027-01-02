@@ -9,6 +9,14 @@ desktop workspace.
 
 ## Next session
 
+**January 2 · [Standalone enrollment adapter](../tickets/022-native-schedules.md#signed-enrollment-adapter-trial).**
+The signed fixture exercises the existing enrollment flow with real Data
+Protection Keychain key and binding items. Twelve isolated cases passed,
+including interrupted writes, a lost publication reply and competing
+processes. Cleanup verified. No product route calls the adapter. Next:
+define explicit owner reconciliation, then verify lock, logout and intended
+service packaging with separate host approval. No timer changes.
+
 **January 1 · [Signed helper key trial](../tickets/022-native-schedules.md#signed-data-protection-keychain-trial).**
 A dedicated Developer ID profile authorized the helper fixture's exact Data
 Protection Keychain access group. v2 opened the fixture key from v1; the
