@@ -38,18 +38,34 @@ public struct NativeSchedule: Sendable {
         // by searching from the cutoff partway through a repeated hour.
         for offset in 0...35 {
             guard let day = calendar.date(byAdding: .day, value: offset, to: firstDay),
-                  weekdays.contains(Self.days[(calendar.component(.weekday, from: day) + 5) % 7]) else { continue }
-            var match = calendar.dateComponents([.year, .month, .day], from: day)
-            match.hour = hour
-            match.minute = minute
-            match.second = 0
-            let start = calendar.startOfDay(for: day).addingTimeInterval(-1)
-            if let date = calendar.nextDate(after: start, matching: match, matchingPolicy: .strict,
-                                            repeatedTimePolicy: .first), date > (result.last ?? cutoff) {
-                result.append(date)
-                if result.count == 3 { return result }
-            }
+                  let date = slot(on: day), date > (result.last ?? cutoff) else { continue }
+            result.append(date)
+            if result.count == 3 { return result }
         }
         return []
+    }
+
+    /// The newest slot at or before `now`, if it is later than `handled`. An older slot is never returned instead.
+    /// Looks back 21 days: a weekly slot can lose one week to a spring clock change, never two in a row.
+    public func latest(atOrBefore now: Date, after handled: Date) -> Date? {
+        guard now.timeIntervalSince1970.isFinite, handled.timeIntervalSince1970.isFinite else { return nil }
+        let today = calendar.startOfDay(for: now)
+        for offset in 0...21 {
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: today),
+                  let date = slot(on: day), date <= now else { continue }
+            return date > handled ? date : nil
+        }
+        return nil
+    }
+
+    /// The first occurrence of the wall time on a chosen weekday. Nil on other days and when the time is missing.
+    private func slot(on day: Date) -> Date? {
+        guard weekdays.contains(Self.days[(calendar.component(.weekday, from: day) + 5) % 7]) else { return nil }
+        var match = calendar.dateComponents([.year, .month, .day], from: day)
+        match.hour = hour
+        match.minute = minute
+        match.second = 0
+        let start = calendar.startOfDay(for: day).addingTimeInterval(-1)
+        return calendar.nextDate(after: start, matching: match, matchingPolicy: .strict, repeatedTimePolicy: .first)
     }
 }

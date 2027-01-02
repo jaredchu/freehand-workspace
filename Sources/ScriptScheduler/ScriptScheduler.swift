@@ -13,25 +13,48 @@ struct SchedulerError: Error, CustomStringConvertible {
 
 // MARK: - Plan
 
-/// The approved command and daily time. Copied into the state at enable and never edited afterwards.
+/// The approved command and daily or weekly time. Copied into the state at enable and never edited afterwards.
 struct Plan: Codable, Equatable {
     static let manifestLimit = 65_536
-    static let timeouts = 1...3600
+    static let timeouts = 1...43_200
+    static let graces = 0...60
+    /// Set by the runner only.
+    static let reservedNames: Set = ["PATH", "HOME", "SCHEDULED_JOB", "SCHEDULED_SLOT"]
 
     let time, zone, executable: String
     let arguments: [String]
     let workingDirectory: String
     let timeoutSeconds: Int
+    // Nil means the key was absent. It is then left out of the stored plan too, so older states keep their exact form.
+    var weekdays: [String]?
+    var graceMinutes: Int?
+    var environment: [String: String]?
+    var jobID: String?
 
     private struct Manifest: Decodable {
         let time, zone, executable: String
         let arguments: [String]
         let workingDirectory: String
         let timeoutSeconds: Int?
+        let weekdays: [String]?
+        let graceMinutes: Int?
+        let environment: [String: String]?
+        let jobID: String?
     }
 
     var schedule: NativeSchedule? {
-        NativeSchedule(weekdays: Set(NativeSchedule.days), at: time, zone: zone)
+        NativeSchedule(weekdays: Set(weekdays ?? NativeSchedule.days), at: time, zone: zone)
+    }
+
+    /// The last whole second after a slot that may still launch. Zero minutes means within the slot's own minute.
+    var graceSeconds: Int64 {
+        graceMinutes == 0 ? 59 : Int64(graceMinutes ?? 10) * 60
+    }
+
+    /// The only state format that may hold this plan. Format 1 runners ignore the newer keys, and would for example
+    /// run a weekly plan every day, so a plan with any of them, or a timeout above their limit, needs format 2.
+    var stateFormat: Int {
+        weekdays != nil || graceMinutes != nil || environment != nil || jobID != nil || timeoutSeconds > 3600 ? 2 : 1
     }
 
     static func manifest(at path: String) throws -> Plan {
@@ -55,14 +78,19 @@ struct Plan: Codable, Equatable {
         let keys = Set(object.keys)
         let missing = required.subtracting(keys).sorted()
         guard missing.isEmpty else { throw SchedulerError("Manifest is missing: \(missing.joined(separator: ", ")).") }
-        let unknown = keys.subtracting(required).subtracting(["timeoutSeconds"]).sorted()
+        let extensions = ["weekdays", "graceMinutes", "environment", "jobID"]
+        let unknown = keys.subtracting(required).subtracting(extensions + ["timeoutSeconds"]).sorted()
         guard unknown.isEmpty else { throw SchedulerError("Manifest has unknown keys: \(unknown.joined(separator: ", ")).") }
+        // A null would otherwise read as absent, and null weekdays would run every day.
+        let null = extensions.filter { object[$0] is NSNull }
+        guard null.isEmpty else { throw SchedulerError("Leave out \(null.joined(separator: ", ")) instead of using null.") }
         guard let raw = try? JSONDecoder().decode(Manifest.self, from: data) else {
-            throw SchedulerError("Manifest values have the wrong type. Use strings, an array of strings for arguments "
-                                 + "and a whole number for timeoutSeconds.")
+            throw SchedulerError("Manifest values have the wrong type. Use strings, arrays of strings for arguments and weekdays, "
+                                 + "an object of strings for environment and whole numbers for timeoutSeconds and graceMinutes.")
         }
         let plan = Plan(time: raw.time, zone: raw.zone, executable: raw.executable, arguments: raw.arguments,
-                        workingDirectory: raw.workingDirectory, timeoutSeconds: raw.timeoutSeconds ?? 60)
+                        workingDirectory: raw.workingDirectory, timeoutSeconds: raw.timeoutSeconds ?? 60,
+                        weekdays: raw.weekdays, graceMinutes: raw.graceMinutes, environment: raw.environment, jobID: raw.jobID)
         try plan.validate()
         return plan
     }
@@ -70,6 +98,11 @@ struct Plan: Codable, Equatable {
     /// Form only. Also applied to a stored plan, whose files may be temporarily unavailable.
     func validate() throws {
         guard NativeSchedule.validTime(time) else { throw SchedulerError("time must be HH:mm, from 00:00 to 23:59.") }
+        if let weekdays {
+            guard !weekdays.isEmpty, Set(weekdays).count == weekdays.count, Set(weekdays).isSubset(of: NativeSchedule.days) else {
+                throw SchedulerError("weekdays must name at least one of \(NativeSchedule.days.joined(separator: ", ")), each once.")
+            }
+        }
         guard schedule != nil else {
             throw SchedulerError("zone must be one of: \(NativeSchedule.zones.joined(separator: ", ")).")
         }
@@ -83,6 +116,31 @@ struct Plan: Codable, Equatable {
         guard Self.timeouts.contains(timeoutSeconds) else {
             throw SchedulerError("timeoutSeconds must be from \(Self.timeouts.lowerBound) to \(Self.timeouts.upperBound).")
         }
+        if let graceMinutes, !Self.graces.contains(graceMinutes) {
+            throw SchedulerError("graceMinutes must be from \(Self.graces.lowerBound) to \(Self.graces.upperBound).")
+        }
+        if let environment, !Self.validEnvironment(environment) {
+            throw SchedulerError("environment allows up to 64 variables. Names use letters, digits and '_', do not start with a digit "
+                                 + "and have at most 64 characters. Values have at most 4096 bytes and no NUL. "
+                                 + "Reserved: \(Self.reservedNames.sorted().joined(separator: ", ")).")
+        }
+        if let jobID, !Self.validJobID(jobID) {
+            throw SchedulerError("jobID must be 1 to 64 lowercase letters, digits and '-', and not start with '-'.")
+        }
+    }
+
+    // The byte checks refuse non-ASCII characters that a Swift regex treats as equal to ASCII ones.
+    private static func validEnvironment(_ environment: [String: String]) -> Bool {
+        guard environment.count <= 64 else { return false }
+        for (name, value) in environment {
+            guard name.utf8.allSatisfy({ $0 < 128 }), name.wholeMatch(of: #/[A-Za-z_][A-Za-z0-9_]{0,63}/#) != nil,
+                  !reservedNames.contains(name), value.utf8.count <= 4096, !value.utf8.contains(0) else { return false }
+        }
+        return true
+    }
+
+    private static func validJobID(_ id: String) -> Bool {
+        id.utf8.allSatisfy { $0 < 128 } && id.wholeMatch(of: #/[a-z0-9][a-z0-9\-]{0,63}/#) != nil
     }
 
     /// Checked at enable and again at launch. File contents are not pinned.
@@ -169,21 +227,31 @@ struct Run: Codable, Equatable {
 }
 
 struct State: Codable, Equatable {
-    var format = 1
+    /// Fixed by the plan at enable and never converted.
+    let format: Int
     let plan: Plan
     let enabledAt: Int64
     var disabledAt: Int64?
-    var enabled = true
+    var enabled: Bool
     /// Slots at or before this time are never considered again, whatever the clock does.
     var handledThrough: Int64
     var latest: Run?
 
+    init(plan: Plan, enabledAt: Int64, handledThrough: Int64) {
+        format = plan.stateFormat
+        self.plan = plan
+        self.enabledAt = enabledAt
+        enabled = true
+        self.handledThrough = handledThrough
+    }
+
     var held: Bool { latest.map { $0.outcome == nil } ?? false }
 
     /// A lost or altered run record disagrees with `handledThrough` and is refused.
+    /// So is a format that does not match the plan, in either direction.
     func validate() throws {
         try plan.validate()
-        guard format == 1, Scheduler.clockRange.contains(enabledAt), enabled == (disabledAt == nil),
+        guard format == plan.stateFormat, Scheduler.clockRange.contains(enabledAt), enabled == (disabledAt == nil),
               latest?.valid != false, handledThrough == latest?.slot ?? enabledAt,
               latest == nil || handledThrough > enabledAt, Scheduler.clockRange.contains(handledThrough) else {
             throw SchedulerError("inconsistent fields")
@@ -346,7 +414,6 @@ final class StateDirectory {
 
 struct Scheduler {
     static let clockRange: Range<Int64> = 0..<4_102_444_800
-    static let grace: Int64 = 600
 
     enum Tick: Equatable {
         case idle, disabled
@@ -356,7 +423,8 @@ struct Scheduler {
 
     // Replaced only by unit tests. The command line has no way to set these.
     var now: () -> Date = { Date() }
-    var worker: (Plan) throws -> WorkerResult = { try ForegroundWorker.run($0) }
+    /// Receives the published claim, so the program learns its slot and not the current time.
+    var worker: (Plan, Run) throws -> WorkerResult = { try ForegroundWorker.run($0, slot: $1.slot) }
     var lockWait: Double = 5
 
     private func clock() throws -> Int64 {
@@ -368,12 +436,10 @@ struct Scheduler {
     }
 
     /// The newest slot after `handled` and not after `now`. Older ones are skipped, not queued.
-    /// Consecutive slots are 23 to 49 hours apart, so 50 hours always holds the newest and never more than three.
     static func latestDue(_ plan: Plan, after handled: Int64, now: Int64) -> Int64? {
-        let start = Date(timeIntervalSince1970: Double(max(handled, now - 50 * 3600)))
-        return plan.schedule?.nextThree(after: start)
+        plan.schedule?.latest(atOrBefore: Date(timeIntervalSince1970: Double(now)),
+                              after: Date(timeIntervalSince1970: Double(handled)))
             .map { Int64($0.timeIntervalSince1970.rounded()) }
-            .last(where: { $0 <= now })
     }
 
     func enable(_ path: String, plan: Plan) throws {
@@ -413,10 +479,10 @@ struct Scheduler {
             let time = try clock()
             guard let slot = Self.latestDue(state.plan, after: state.handledThrough, now: time) else { return .idle }
             var run = Run(id: UUID(), slot: slot, claimedAt: time)
-            if time - slot > Self.grace {
+            if time - slot > state.plan.graceSeconds {
                 run.outcome = .missed
                 run.finishedAt = time
-                run.detail = "First seen \(time - slot) seconds after the slot. The limit is \(Self.grace). Not run."
+                run.detail = "First seen \(time - slot) seconds after the slot. The limit is \(state.plan.graceSeconds). Not run."
             }
             state.latest = run
             state.handledThrough = slot
@@ -427,7 +493,7 @@ struct Scheduler {
         // Nothing launches unless the claim was published without an error.
         guard let claimed else { return early }
         do {
-            let result = try worker(claimed.plan)
+            let result = try worker(claimed.plan, claimed.run)
             return .recorded(try settle(claimed.run, result, in: directory))
         } catch {
             throw SchedulerError("Could not confirm the result of the run claimed for \(timestamp(claimed.run.slot)): \(error) "
@@ -465,10 +531,10 @@ enum ForegroundWorker {
     /// Seconds awake. Stops while the Mac sleeps and ignores clock changes.
     static func uptime() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 }
 
-    static func run(_ plan: Plan, stopGrace: Double = 5) throws -> WorkerResult {
+    static func run(_ plan: Plan, slot: Int64, stopGrace: Double = 5) throws -> WorkerResult {
         do { try plan.checkFiles() } catch { return .notStarted("\(error)") }
         let pid: pid_t
-        switch spawn(plan) {
+        switch spawn(plan, slot: slot) {
         case .success(let child): pid = child
         case .failure(let error): return .notStarted("\(error)")
         }
@@ -489,7 +555,7 @@ enum ForegroundWorker {
         return number == 0 ? .exited(code) : .signaled(number)
     }
 
-    private static func spawn(_ plan: Plan) -> Result<pid_t, SchedulerError> {
+    private static func spawn(_ plan: Plan, slot: Int64) -> Result<pid_t, SchedulerError> {
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
         guard posix_spawn_file_actions_init(&actions) == 0 else { return .failure(SchedulerError("Cannot prepare the launch.")) }
@@ -521,6 +587,11 @@ enum ForegroundWorker {
         if let account = getpwuid(getuid()), let home = account.pointee.pw_dir {
             environment.append("HOME=" + String(cString: home))
         }
+        if let jobID = plan.jobID {
+            environment += ["SCHEDULED_JOB=" + jobID, "SCHEDULED_SLOT=" + timestamp(slot)]
+        }
+        // A valid plan cannot name any variable set above.
+        environment += (plan.environment ?? [:]).map { $0.key + "=" + $0.value }
         let argv = cStrings([plan.executable] + plan.arguments)
         let envp = cStrings(environment)
         defer { (argv + envp).forEach { free($0) } }
@@ -622,7 +693,7 @@ struct TickReport: Codable, Equatable {
 
 enum SchedulerCLI {
     static let usage = """
-    Run one program once a day on this Mac.
+    Run one program at a daily or weekly time on this Mac.
 
       freehand-script-scheduler enable STATE MANIFEST.json   approve a copy of the manifest in a new directory
       freehand-script-scheduler disable STATE                stop new runs; safe to repeat
@@ -630,9 +701,15 @@ enum SchedulerCLI {
       freehand-script-scheduler tick STATE                   run the program now if a slot is due
       freehand-script-scheduler agent-plist STATE LABEL      print a launchd agent; installs nothing
 
-    Manifest (timeoutSeconds is optional, 1 to 3600, default 60):
+    Manifest:
       {"time": "09:00", "zone": "Etc/UTC", "executable": "/usr/bin/true",
        "arguments": [], "workingDirectory": "/Users/me/example", "timeoutSeconds": 60}
+      Optional keys:
+        timeoutSeconds   1 to 43200, default 60
+        weekdays         for example ["Mon", "Thu"], from Mon to Sun in the schedule's zone; default every day
+        graceMinutes     0 to 60, default 10; 0 means less than 60 seconds late
+        environment      extra variables, for example {"REPORT_MODE": "short"}; stored and shown by status, so no secrets
+        jobID            lowercase letters, digits and '-', up to 64; also passes SCHEDULED_JOB and SCHEDULED_SLOT
 
     Enable
       STATE is an absolute path that does not exist yet, on a local volume, with no symbolic links. Its parent must
@@ -642,15 +719,18 @@ enum SchedulerCLI {
 
     Timing
       Nothing runs unless something calls tick, for example the launchd agent every 60 seconds while you are logged in
-      and the Mac is awake. A slot seen up to 10 minutes late still runs. Later than that, the newest slot is recorded
-      as missed and not run. Older slots are skipped. A time removed by a clock change is skipped that day, and a
-      repeated time runs once. Turning the clock back never repeats a handled slot.
+      and the Mac is awake. A slot seen up to graceMinutes late still runs. Later than that, the newest slot is
+      recorded as missed and not run. Older slots are skipped. A time removed by a clock change is skipped that day,
+      and a repeated time runs once. Turning the clock back never repeats a handled slot.
 
     Runs
-      The program runs directly, without a shell, with literal arguments, no input, discarded output and only PATH and
-      HOME set. It must stay in the foreground and write its own logs. The timeout counts awake time. At the limit its
-      process group gets TERM, then KILL 5 seconds later, and the run is recorded as timedOut. Processes it leaves in
-      the background or detaches are not tracked. Disable does not stop a run that has already been claimed.
+      The program runs directly, without a shell, with literal arguments, no input and discarded output. Only PATH,
+      HOME and the manifest's environment are set; nothing is inherited. With a jobID it also gets SCHEDULED_JOB and
+      SCHEDULED_SLOT, the claimed slot in UTC such as 2027-01-02T09:00:00Z, not the actual start time. A manifest
+      cannot set these four names. The program must stay in the foreground and write its own logs. The timeout counts
+      awake time. At the limit its process group gets TERM, then KILL 5 seconds later, and the run is recorded as
+      timedOut. Processes it leaves in the background or detaches are not tracked. Disable does not stop a run that
+      has already been claimed.
 
     Held
       Each slot is claimed on disk before launch. If the runner is interrupted, or the result cannot be saved, the
